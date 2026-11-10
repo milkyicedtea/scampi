@@ -1426,7 +1426,7 @@ void MainWindow::applyMenuIcons() {
     }
     if (m_themeButton != nullptr) {
         m_themeButton->setIcon(
-            themedIcon(m_light ? QStringLiteral("sun") : QStringLiteral("moon"),
+            themedIcon(m_light ? QStringLiteral("moon") : QStringLiteral("sun"),
                        m_palette.subtext0, 16));
     }
 }
