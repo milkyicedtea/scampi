@@ -10,6 +10,7 @@
 #include <QMainWindow>
 #include <QMenu>
 #include <QMenuBar>
+#include <QPointer>
 #include <QProgressBar>
 #include <QPushButton>
 #include <QSet>
@@ -86,6 +87,7 @@ private slots:
     void sideBarGroupsAndFilters();
     void sideBarCollapseAndSelection();
     void dashboardDeduplicatesCardsAndWiresActions();
+    void dashboardClickSurvivesRebuild();
     void dashboardShowsNetworkChipsAndTailscaleAction();
     void bitwardenDialogLoadsSavedSettings();
     void menuAndStatusIconsLoad();
@@ -389,6 +391,40 @@ void UiTests::dashboardDeduplicatesCardsAndWiresActions() {
     QCOMPARE(dismissed.at(0).at(0).toLongLong(), 4);
 }
 
+void UiTests::dashboardClickSurvivesRebuild() {
+    Snapshot snapshot;
+    ConnectionRecord pinned = makeConnection(1, QStringLiteral("Alpha"),
+                                             QStringLiteral("ssh"));
+    pinned.pinned = true;
+    snapshot.connections = {pinned, makeConnection(2, QStringLiteral("Beta"),
+                                                   QStringLiteral("ssh"))};
+    DashboardWidget dashboard;
+    dashboard.setSnapshot(snapshot);
+    QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+
+    QSignalSpy activated(&dashboard, &DashboardWidget::connectionActivated);
+    QFrame *alpha = nullptr;
+    for (QFrame *card : dashboard.findChildren<QFrame *>(QStringLiteral("connCard"))) {
+        if (card->property("connectionId").toLongLong() == 1) {
+            alpha = card;
+        }
+    }
+    QVERIFY(alpha != nullptr);
+    QPointer<QFrame> guard(alpha);
+
+    QTest::mouseClick(alpha, Qt::LeftButton);
+    // Activation is deferred so a nested modal loop cannot leave the event
+    // dispatcher on a deleted card.
+    QCOMPARE(activated.count(), 0);
+
+    dashboard.setReachability({1}, {}, {});
+    QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+    QVERIFY(guard.isNull());
+
+    QTRY_COMPARE(activated.count(), 1);
+    QCOMPARE(activated.at(0).at(0).toLongLong(), 1);
+}
+
 void UiTests::dashboardShowsNetworkChipsAndTailscaleAction() {
     DashboardWidget dashboard;
     NetworkInfoRecord network;
@@ -431,7 +467,7 @@ void UiTests::dashboardShowsNetworkChipsAndTailscaleAction() {
     QVERIFY(tailscale != nullptr);
     QSignalSpy toggled(&dashboard, &DashboardWidget::tailscaleToggleRequested);
     QTest::mouseClick(tailscale, Qt::LeftButton);
-    QCOMPARE(toggled.count(), 1);
+    QTRY_COMPARE(toggled.count(), 1);
 }
 
 void UiTests::bitwardenDialogLoadsSavedSettings() {

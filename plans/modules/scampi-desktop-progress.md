@@ -319,3 +319,16 @@ Output against the migrated Python data: `connections: 1`.
   which shells parse as arithmetic expansion, so it aborted before reaching
   tmux. Now `s=$( (…) )`; reproduced and verified against a local sshd with
   tmux 3.8 (`pane_in_mode=1`, `scroll_position=5` after one wheel step).
+
+## 2026-11-10 (crash on prompt cancel)
+
+- Dashboard cards/chips and sidebar double-click now defer activation to a 0 ms
+  timer. The passphrase prompt runs a nested event loop; the reachability
+  poller called `DashboardWidget::rebuild()` during it, which hides and
+  `deleteLater`s every card. When the prompt closed, `QApplication::notify`
+  resumed dispatching the mouse release to the freed card and crashed in
+  `QWidget::setAttribute` — reproduced by the user on cancel/Esc.
+- `DashboardWidget::setReachability` now returns early when the online,
+  unverified and mismatch sets are unchanged (it runs once per second).
+- Regression test `dashboardClickSurvivesRebuild`: click a card, force a rebuild
+  that destroys it, and verify the deferred activation still fires.

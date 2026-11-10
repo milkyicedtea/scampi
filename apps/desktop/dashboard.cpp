@@ -17,6 +17,7 @@
 #include <QPushButton>
 #include <QScreen>
 #include <QScrollArea>
+#include <QTimer>
 #include <QToolButton>
 #include <QVBoxLayout>
 
@@ -141,11 +142,17 @@ public:
 
 protected:
     void mouseReleaseEvent(QMouseEvent *event) override {
-        if (event->button() == Qt::LeftButton &&
-            rect().contains(event->position().toPoint()) && m_onClick) {
-            m_onClick();
-        }
+        const bool activated =
+            event->button() == Qt::LeftButton &&
+            rect().contains(event->position().toPoint()) && m_onClick;
         QFrame::mouseReleaseEvent(event);
+        if (!activated) {
+            return;
+        }
+        // Same as ConnectionCard: never run app actions inside the widget's
+        // own event dispatch, because they may rebuild this chip away.
+        auto callback = m_onClick;
+        QTimer::singleShot(0, [callback = std::move(callback)]() { callback(); });
     }
 
 private:
@@ -308,11 +315,22 @@ public:
 
 protected:
     void mouseReleaseEvent(QMouseEvent *event) override {
-        if (event->button() == Qt::LeftButton &&
-            rect().contains(event->position().toPoint())) {
-            m_onClick(m_id);
-        }
+        const bool activated =
+            event->button() == Qt::LeftButton &&
+            rect().contains(event->position().toPoint());
         QFrame::mouseReleaseEvent(event);
+        if (!activated || !m_onClick) {
+            return;
+        }
+        // The callback opens modal dialogs. Timers (reachability, sessions)
+        // rebuild the dashboard while a modal event loop runs, and the rebuild
+        // deletes this card. Defer the callback so Qt finishes dispatching the
+        // event first; capturing it by value keeps it alive if the card dies.
+        auto callback = m_onClick;
+        const qint64 id = m_id;
+        QTimer::singleShot(0, [callback = std::move(callback), id]() {
+            callback(id);
+        });
     }
 
 private:
@@ -485,6 +503,12 @@ void DashboardWidget::setSnapshot(const Snapshot &snapshot) {
 void DashboardWidget::setReachability(const QSet<qint64> &online,
                                       const QSet<qint64> &unverified,
                                       const QSet<qint64> &mismatch) {
+    // Called once per second by the poller; rebuilding recreates every card and
+    // would destroy widgets that are inside a nested modal event loop.
+    if (m_online == online && m_unverified == unverified &&
+        m_mismatch == mismatch) {
+        return;
+    }
     m_online = online;
     m_unverified = unverified;
     m_mismatch = mismatch;

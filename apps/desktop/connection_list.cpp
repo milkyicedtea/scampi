@@ -20,6 +20,7 @@
 #include <QScrollBar>
 #include <QStyle>
 #include <QStyledItemDelegate>
+#include <QTimer>
 #include <QTreeWidget>
 
 #include <functional>
@@ -1015,7 +1016,12 @@ void ConnectionListWidget::onItemClicked(QTreeWidgetItem *item, int) {
 
 void ConnectionListWidget::onItemDoubleClicked(QTreeWidgetItem *item, int) {
     if (item != nullptr && item->data(0, KindRole).toInt() == ConnectionKind) {
-        emit connectionActivated(item->data(0, IdRole).toLongLong());
+        const qint64 id = item->data(0, IdRole).toLongLong();
+        // Opening a connection can run a modal prompt; rebuilds triggered from
+        // nested event loops delete tree items. Defer so Qt finishes handling
+        // the double click before the item can disappear.
+        QTimer::singleShot(0, this,
+                           [this, id]() { emit connectionActivated(id); });
     }
 }
 
