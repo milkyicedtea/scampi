@@ -1,0 +1,72 @@
+# IDE / editor
+.idea/
+.vscode/
+*.swp
+*.swo
+*~
+.DS_Store
+Thumbs.db
+
+# Build output
+build/
+build-arch/
+build-release/
+build-windows/
+dist/
+stage/
+target/
+CMakeFiles/
+CMakeCache.txt
+cmake_install.cmake
+CTestTestfile.cmake
+install_manifest.txt
+compile_commands.json
+CMakeUserPresets.json
+*_autogen/
+.qt/
+
+# Compiled artifacts and package output
+*.o
+*.obj
+*.a
+*.lib
+*.so
+*.so.*
+*.dylib
+*.dll
+*.exe
+*.pdb
+*.ilk
+*.exp
+*.AppImage
+*.deb
+*.rpm
+*.msi
+scampi-windows-*.zip
+packaging/arch/pkg/
+packaging/arch/src/
+*.pkg.tar.*
+
+# Local databases
+*.db
+*.db-*
+*.db.bak-*
+*.sqlite
+*.sqlite3
+*.sqlite-*
+*.sqlite3-*
+
+# Logs and Python tooling
+*.log
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Rust profiling / coverage
+*.profraw
+*.profdata
+coverage/
