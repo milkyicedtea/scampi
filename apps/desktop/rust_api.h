@@ -1,0 +1,150 @@
+#pragma once
+
+#include <stddef.h>
+#include <stdint.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+typedef struct ScampiTerminal ScampiTerminal;
+typedef struct ScampiSsh ScampiSsh;
+typedef struct ScampiTransfer ScampiTransfer;
+
+typedef struct ScampiCell {
+    uint32_t ch;
+    uint32_t fg;
+    uint32_t bg;
+    uint16_t flags;
+    uint8_t wide;
+    uint8_t reserved;
+} ScampiCell;
+
+typedef struct ScampiFrame {
+    size_t cols;
+    size_t rows;
+    size_t history_size;
+    size_t display_offset;
+    int32_t cursor_row;
+    size_t cursor_col;
+    uint8_t cursor_visible;
+    uint8_t cursor_shape;
+    uint32_t modes;
+    ScampiCell *cells;
+    size_t cell_count;
+} ScampiFrame;
+
+char *scampi_bridge_version(void);
+char *scampi_paths(void);
+char *scampi_snapshot(const char *database_path);
+char *scampi_settings(void);
+int32_t scampi_settings_patch(const char *patch_json);
+char *scampi_password_get(int64_t connection_id);
+int32_t scampi_password_set(int64_t connection_id, const char *password);
+void scampi_password_delete(int64_t connection_id);
+char *scampi_passphrase_get(const char *key_path);
+int32_t scampi_passphrase_set(const char *key_path, const char *passphrase);
+char *scampi_connection_get(int64_t connection_id);
+char *scampi_connection_save(const char *input_json, int64_t connection_id);
+int32_t scampi_connection_delete(int64_t connection_id);
+char *scampi_connection_duplicate(int64_t connection_id);
+int32_t scampi_connection_set_pinned(int64_t connection_id, int pinned);
+int32_t scampi_connection_set_group(int64_t connection_id, int64_t group_id);
+int32_t scampi_connection_set_last_error(int64_t connection_id, const char *message);
+char *scampi_group_create(const char *name);
+int32_t scampi_group_rename(int64_t group_id, const char *name);
+int32_t scampi_group_delete(int64_t group_id);
+char *scampi_last_session_get(void);
+int32_t scampi_last_session_save(const char *ids_json);
+char *scampi_export_json(void);
+char *scampi_import_json(const char *json);
+char *scampi_keys_list(void);
+char *scampi_key_inspect(const char *path);
+char *scampi_key_generate(const char *path, const char *algorithm,
+                          const char *passphrase);
+char *scampi_key_import(const char *source, const char *destination,
+                        const char *passphrase);
+char *scampi_key_export_public(const char *path);
+int32_t scampi_key_delete(const char *path);
+void scampi_string_free(char *pointer);
+
+ScampiTerminal *scampi_terminal_new(uint32_t cols, uint32_t rows);
+ScampiTerminal *scampi_terminal_new_with_palette(uint32_t cols, uint32_t rows,
+                                                 const uint32_t *ansi,
+                                                 uint32_t foreground,
+                                                 uint32_t background,
+                                                 uint32_t cursor);
+void scampi_terminal_free(ScampiTerminal *handle);
+int32_t scampi_terminal_feed(ScampiTerminal *handle, const uint8_t *data, size_t len);
+void scampi_terminal_resize(ScampiTerminal *handle, uint32_t cols, uint32_t rows);
+void scampi_terminal_scroll(ScampiTerminal *handle, int32_t lines);
+uint32_t scampi_terminal_modes(const ScampiTerminal *handle);
+ScampiFrame *scampi_terminal_frame(const ScampiTerminal *handle);
+void scampi_terminal_frame_free(ScampiFrame *frame);
+char *scampi_terminal_text_range(const ScampiTerminal *handle,
+                                 size_t start_row, size_t start_col,
+                                 size_t end_row, size_t end_col);
+
+ScampiSsh *scampi_ssh_connect_json(const char *config_json);
+uint8_t scampi_ssh_status(const ScampiSsh *handle);
+char *scampi_ssh_error(const ScampiSsh *handle);
+char *scampi_ssh_host_key_info(const ScampiSsh *handle);
+int32_t scampi_ssh_trust_host(ScampiSsh *handle);
+int32_t scampi_ssh_scroll(ScampiSsh *handle, int32_t lines);
+char *scampi_ssh_exec(ScampiSsh *handle, const char *command);
+char *scampi_paste_upload(ScampiSsh *handle, const char *items_json);
+ScampiTransfer *scampi_sftp_transfer_new(void);
+void scampi_sftp_transfer_free(ScampiTransfer *transfer);
+void scampi_sftp_transfer_cancel(ScampiTransfer *transfer);
+char *scampi_sftp_transfer_status(ScampiTransfer *transfer);
+char *scampi_sftp_transfer_wait(ScampiTransfer *transfer);
+char *scampi_sftp_transfer_start(ScampiSsh *handle, uint32_t slot,
+                                 const char *operation, const char *local_path,
+                                 const char *remote_path, ScampiTransfer *transfer);
+char *scampi_sftp_list(ScampiSsh *handle, const char *path);
+char *scampi_sftp_mkdir(ScampiSsh *handle, const char *path);
+char *scampi_sftp_chmod(ScampiSsh *handle, const char *path, uint32_t mode);
+char *scampi_sftp_rename(ScampiSsh *handle, const char *old_path, const char *new_path);
+char *scampi_sftp_delete(ScampiSsh *handle, const char *path);
+char *scampi_sftp_upload(ScampiSsh *handle, const char *local_path, const char *remote_path);
+char *scampi_sftp_download(ScampiSsh *handle, const char *remote_path, const char *local_path);
+char *scampi_ssh_create_tunnel(ScampiSsh *handle, uint16_t local_port,
+                               const char *remote_host, uint16_t remote_port);
+int32_t scampi_ssh_stop_tunnel(ScampiSsh *handle, uint16_t local_port);
+int32_t scampi_ssh_tunnel_stats(ScampiSsh *handle, uint16_t local_port,
+                                uint64_t *bytes_in, uint64_t *bytes_out);
+char *scampi_network_info(void);
+char *scampi_tailscale_status(void);
+char *scampi_tailscale_set(int up);
+int32_t scampi_tailscale_down_sync(void);
+typedef struct ScampiReachability ScampiReachability;
+ScampiReachability *scampi_reachability_new(void);
+int32_t scampi_reachability_update(ScampiReachability *handle, const char *targets_json);
+char *scampi_reachability_poll(ScampiReachability *handle);
+void scampi_reachability_free(ScampiReachability *handle);
+typedef struct ScampiRdp ScampiRdp;
+ScampiRdp *scampi_rdp_start(const char *host, uint16_t port, const char *username,
+                            const char *password, const char *domain, uint32_t width,
+                            uint32_t height, int fullscreen, const char *network,
+                            int cert_ignore, const char *security);
+int32_t scampi_rdp_running(ScampiRdp *handle);
+int32_t scampi_rdp_exit_code(ScampiRdp *handle);
+char *scampi_rdp_failure(ScampiRdp *handle);
+int32_t scampi_rdp_toggle_fullscreen(ScampiRdp *handle);
+void scampi_rdp_stop(ScampiRdp *handle);
+void scampi_rdp_free(ScampiRdp *handle);
+int32_t scampi_bitwarden_available(void);
+char *scampi_bitwarden_sync(const char *server, const char *email,
+                            const char *password, int cloud,
+                            const char *method, const char *code);
+char *scampi_bitwarden_auto_sync(void);
+char *scampi_bitwarden_delete_connection(int64_t id);
+intptr_t scampi_ssh_read(ScampiSsh *handle, uint8_t *buffer, size_t capacity);
+int32_t scampi_ssh_write(ScampiSsh *handle, const uint8_t *data, size_t len);
+int32_t scampi_ssh_resize(ScampiSsh *handle, uint32_t cols, uint32_t rows);
+void scampi_ssh_close(ScampiSsh *handle);
+void scampi_ssh_free(ScampiSsh *handle);
+
+#ifdef __cplusplus
+}
+#endif

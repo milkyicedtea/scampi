@@ -1,0 +1,112 @@
+#pragma once
+
+#include <QHash>
+#include <QMainWindow>
+#include <QSet>
+#include <QString>
+
+#include "rust_bridge.h"
+#include "theme.h"
+
+class QAction;
+class QLabel;
+class QProcess;
+class QPushButton;
+class QSplitter;
+class QTabWidget;
+class QTimer;
+class ConnectionListWidget;
+class DashboardWidget;
+
+class MainWindow : public QMainWindow {
+    Q_OBJECT
+
+public:
+    explicit MainWindow(const QString &databasePath = {}, QWidget *parent = nullptr);
+    ~MainWindow() override;
+
+    void loadSnapshot();
+    int connectionCount() const;
+    QString databasePath() const;
+    bool isLightTheme() const;
+
+private:
+    void setupUi();
+    void setupMenus();
+    void setupStatusBar();
+    void applyTheme();
+    void openConnection(qint64 id, bool restoring = false);
+    void connectSelected();
+    void disconnectCurrent();
+    void closeTab(int index);
+    void toggleSidebar(bool visible);
+    void openRdpConnection(qint64 id);
+    void selectConnection(qint64 id);
+    void updateStatusFor(qint64 id);
+    void updateSessionStatus();
+    void updateTailscaleButton();
+    void applyMenuIcons();
+    const ConnectionRecord *findConnection(qint64 id) const;
+    void newConnection();
+    void editConnection(qint64 id);
+    void openSftp(qint64 id);
+    void openTunnelDialog();
+    void openBitwardenDialog();
+    void syncBitwardenInBackground();
+    void openKeyManager();
+    void openCommandPalette();
+    void openAllReachable();
+    void showToast(const QString &message, bool error = false);
+    void dismissError(qint64 id);
+    void toggleTailscale();
+    void closeSftpForSession(ScampiSsh *session);
+    void deleteConnection(qint64 id);
+    void duplicateConnection(qint64 id);
+    void setConnectionPinned(qint64 id, bool pinned);
+    void moveConnectionToGroup(qint64 id, qint64 groupId);
+    void newGroup();
+    void renameGroup(qint64 id);
+    void deleteGroup(qint64 id);
+    void closeTabsForConnection(qint64 id);
+    void restoreLastSession();
+    void saveLastSession();
+    int activeSessionCount() const;
+    void pollReachability();
+    void refreshReachability();
+    void refreshNetwork();
+    void refreshDashboardSessions();
+
+protected:
+    void closeEvent(QCloseEvent *event) override;
+    void resizeEvent(QResizeEvent *event) override;
+
+private:
+    ConnectionListWidget *m_sidebar = nullptr;
+    QTabWidget *m_tabs = nullptr;
+    QSplitter *m_splitter = nullptr;
+    DashboardWidget *m_dashboard = nullptr;
+    QLabel *m_statusLabel = nullptr;
+    QLabel *m_sessionLabel = nullptr;
+    QPushButton *m_themeButton = nullptr;
+    QPushButton *m_tailscaleButton = nullptr;
+    QAction *m_lightThemeAction = nullptr;
+    Snapshot m_snapshot;
+    SettingsRecord m_settings;
+    QString m_databasePath;
+    Palette m_palette;
+    bool m_light = false;
+    ScampiReachability *m_reachability = nullptr;
+    QTimer *m_reachabilityTimer = nullptr;
+    QTimer *m_networkTimer = nullptr;
+    QTimer *m_networkDebounce = nullptr;
+    QProcess *m_networkMonitor = nullptr;
+    QSet<qint64> m_pendingReachability;
+    QTimer *m_sessionTimer = nullptr;
+    QLabel *m_toast = nullptr;
+    QTimer *m_toastTimer = nullptr;
+    bool m_tailscaleBusy = false;
+    bool m_bitwardenSyncRunning = false;
+    bool m_bitwardenSyncPending = false;
+    NetworkInfoRecord m_network;
+    QHash<QAction *, QString> m_menuIcons;
+};

@@ -1,0 +1,115 @@
+#pragma once
+
+#include <QByteArray>
+#include <QFont>
+#include <QHash>
+#include <QPixmap>
+#include <QPoint>
+#include <QVariant>
+#include <QVector>
+#include <QWidget>
+
+#include "rust_api.h"
+#include "rust_bridge.h"
+#include "theme.h"
+
+class QFutureWatcherBase;
+class QInputMethodEvent;
+class QTimer;
+
+class TerminalWidget : public QWidget {
+    Q_OBJECT
+
+public:
+    TerminalWidget(const ConnectionRecord &connection, const QString &password,
+                   const QString &passphrase, const JumpHostRecord &jump,
+                   const Palette &palette, QWidget *parent = nullptr);
+    ~TerminalWidget() override;
+
+    void start();
+    qint64 connectionId() const;
+    bool isConnected() const;
+    qint64 sessionStartedAt() const;
+    ScampiSsh *sshHandle() const;
+
+signals:
+    void sessionEnded(const QString &reason);
+    void connectionStateChanged(bool connected);
+    void connectionFailed(qint64 id, const QString &message);
+    void notification(const QString &message, bool error);
+
+protected:
+    void paintEvent(QPaintEvent *event) override;
+    void resizeEvent(QResizeEvent *event) override;
+    void keyPressEvent(QKeyEvent *event) override;
+    void mousePressEvent(QMouseEvent *event) override;
+    void mouseMoveEvent(QMouseEvent *event) override;
+    void mouseReleaseEvent(QMouseEvent *event) override;
+    void contextMenuEvent(QContextMenuEvent *event) override;
+    void dragEnterEvent(QDragEnterEvent *event) override;
+    void dragMoveEvent(QDragMoveEvent *event) override;
+    void dragLeaveEvent(QDragLeaveEvent *event) override;
+    void dropEvent(QDropEvent *event) override;
+    void wheelEvent(QWheelEvent *event) override;
+    void focusInEvent(QFocusEvent *event) override;
+    void focusOutEvent(QFocusEvent *event) override;
+    void showEvent(QShowEvent *event) override;
+    void inputMethodEvent(QInputMethodEvent *event) override;
+    QVariant inputMethodQuery(Qt::InputMethodQuery query) const override;
+
+private:
+    void poll();
+    void refreshFrame();
+    void resizeTerminal();
+    bool maybeTrustHostKey(const QString &error);
+    QSize terminalSize() const;
+    QByteArray encodeKey(QKeyEvent *event) const;
+    QPoint cellAt(const QPointF &position) const;
+    size_t absoluteRow(int visibleRow) const;
+    bool cellSelected(int column, int row) const;
+    bool hasSelection() const;
+    QString selectionText() const;
+    void copySelection();
+    void pasteClipboard();
+    void pasteText(const QString &text);
+    void startPasteUpload(const QVector<PasteUploadItem> &items,
+                          const QString &label);
+    void clearSelection();
+    bool remoteMouseMode() const;
+    bool bracketedPasteMode() const;
+    void sendMouseEvent(QMouseEvent *event, int button, bool release);
+    void sendWheelEvent(int delta, const QPointF &position);
+    void scrollDisplay(int lines);
+    void resetCursorBlink();
+    QRect frameDamage(const ScampiFrame *previous, const ScampiFrame *current) const;
+    QPixmap glyphPixmap(uint32_t codepoint, const QColor &foreground, quint16 flags);
+
+    ConnectionRecord m_connection;
+    QString m_password;
+    QString m_passphrase;
+    JumpHostRecord m_jump;
+    Palette m_palette;
+    QFont m_font;
+    QTimer *m_timer = nullptr;
+    ScampiTerminal *m_terminal = nullptr;
+    ScampiSsh *m_ssh = nullptr;
+    ScampiFrame *m_frame = nullptr;
+    QSize m_terminalSize;
+    QString m_status;
+    bool m_running = false;
+    bool m_connected = false;
+    qint64 m_sessionStartedAt = 0;
+    QPoint m_selectionStart{-1, -1};
+    QPoint m_selectionEnd{-1, -1};
+    bool m_selecting = false;
+    bool m_hasSelection = false;
+    bool m_uploadBusy = false;
+    bool m_cursorBlinkVisible = true;
+    uint32_t m_terminalBackground = 0x11111b;
+    uint32_t m_terminalCursor = 0xf5e0dc;
+    QString m_imePreedit;
+    QString m_lastStatus;
+    QTimer *m_cursorBlinkTimer = nullptr;
+    QHash<quint64, QPixmap> m_glyphCache;
+    QVector<QFutureWatcherBase *> m_pasteWatchers;
+};

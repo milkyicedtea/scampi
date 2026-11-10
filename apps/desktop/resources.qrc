@@ -1,0 +1,33 @@
+<RCC>
+    <qresource prefix="/">
+        <file alias="resources/scampi.svg">../../assets/scampi.svg</file>
+        <file alias="icons/alert-triangle.svg">../../assets/icons/alert-triangle.svg</file>
+        <file alias="icons/clock.svg">../../assets/icons/clock.svg</file>
+        <file alias="icons/copy.svg">../../assets/icons/copy.svg</file>
+        <file alias="icons/download.svg">../../assets/icons/download.svg</file>
+        <file alias="icons/folder-plus.svg">../../assets/icons/folder-plus.svg</file>
+        <file alias="icons/folder.svg">../../assets/icons/folder.svg</file>
+        <file alias="icons/info.svg">../../assets/icons/info.svg</file>
+        <file alias="icons/key.svg">../../assets/icons/key.svg</file>
+        <file alias="icons/keyboard.svg">../../assets/icons/keyboard.svg</file>
+        <file alias="icons/monitor.svg">../../assets/icons/monitor.svg</file>
+        <file alias="icons/moon.svg">../../assets/icons/moon.svg</file>
+        <file alias="icons/panel-left.svg">../../assets/icons/panel-left.svg</file>
+        <file alias="icons/pencil.svg">../../assets/icons/pencil.svg</file>
+        <file alias="icons/play.svg">../../assets/icons/play.svg</file>
+        <file alias="icons/plus.svg">../../assets/icons/plus.svg</file>
+        <file alias="icons/power.svg">../../assets/icons/power.svg</file>
+        <file alias="icons/refresh.svg">../../assets/icons/refresh.svg</file>
+        <file alias="icons/search.svg">../../assets/icons/search.svg</file>
+        <file alias="icons/shield.svg">../../assets/icons/shield.svg</file>
+        <file alias="icons/star.svg">../../assets/icons/star.svg</file>
+        <file alias="icons/sun.svg">../../assets/icons/sun.svg</file>
+        <file alias="icons/terminal.svg">../../assets/icons/terminal.svg</file>
+        <file alias="icons/trash.svg">../../assets/icons/trash.svg</file>
+        <file alias="icons/tunnel.svg">../../assets/icons/tunnel.svg</file>
+        <file alias="icons/upload.svg">../../assets/icons/upload.svg</file>
+        <file alias="icons/wifi.svg">../../assets/icons/wifi.svg</file>
+        <file>resources/fonts/Inter-Variable.ttf</file>
+        <file>resources/fonts/JetBrainsMono-Variable.ttf</file>
+    </qresource>
+</RCC>

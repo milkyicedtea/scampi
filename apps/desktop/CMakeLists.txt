@@ -1,0 +1,175 @@
+find_program(CARGO_EXECUTABLE cargo REQUIRED)
+
+if(CMAKE_BUILD_TYPE MATCHES "Release|RelWithDebInfo|MinSizeRel")
+    set(RUST_CARGO_ARGS --release)
+    set(RUST_TARGET_DIR "${CMAKE_SOURCE_DIR}/target/release")
+else()
+    set(RUST_CARGO_ARGS)
+    set(RUST_TARGET_DIR "${CMAKE_SOURCE_DIR}/target/debug")
+endif()
+set(RUST_LIBRARY "${RUST_TARGET_DIR}/libscampi_bridge.a")
+
+add_custom_target(scampi_rust_bridge ALL
+    COMMAND "${CARGO_EXECUTABLE}" build -p scampi-bridge ${RUST_CARGO_ARGS}
+    WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
+    COMMENT "Building the Scampi Rust bridge"
+    VERBATIM)
+
+add_library(scampi_bridge STATIC IMPORTED)
+set_target_properties(scampi_bridge PROPERTIES
+    IMPORTED_LOCATION "${RUST_LIBRARY}")
+
+add_executable(scampi
+    main.cpp
+    main_window.cpp
+    main_window.h
+    connection_list.cpp
+    connection_list.h
+    connection_dialog.cpp
+    connection_dialog.h
+    key_manager_dialog.cpp
+    key_manager_dialog.h
+    command_palette.cpp
+    command_palette.h
+    dashboard.cpp
+    dashboard.h
+    terminal_widget.cpp
+    terminal_widget.h
+    terminal_tab.cpp
+    terminal_tab.h
+    sftp_browser.cpp
+    sftp_browser.h
+    tunnel_dialog.cpp
+    tunnel_dialog.h
+    rdp_widget.cpp
+    rdp_widget.h
+    bitwarden_dialog.cpp
+    bitwarden_dialog.h
+    resources.qrc
+    flow_layout.cpp
+    flow_layout.h
+    rust_bridge.cpp
+    rust_bridge.h
+    rust_api.h
+    theme.cpp
+    theme.h)
+
+add_dependencies(scampi scampi_rust_bridge)
+
+add_custom_target(scampi_cli ALL
+    COMMAND "${CARGO_EXECUTABLE}" build -p scampi-cli ${RUST_CARGO_ARGS}
+    WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
+    COMMENT "Building the Scampi CLI"
+    VERBATIM)
+add_dependencies(scampi scampi_cli)
+
+target_compile_definitions(scampi PRIVATE SCAMPI_VERSION="${PROJECT_VERSION}")
+target_include_directories(scampi PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
+
+if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+    target_compile_options(scampi PRIVATE -Wall -Wextra -Wpedantic)
+endif()
+
+target_link_libraries(scampi PRIVATE
+    Qt6::Core
+    Qt6::Gui
+    Qt6::Widgets
+    Qt6::Concurrent
+    Qt6::Svg
+    scampi_bridge
+    ${CMAKE_DL_LIBS}
+    Threads::Threads)
+
+if(WIN32)
+    configure_file("${CMAKE_CURRENT_SOURCE_DIR}/resources/scampi.rc.in"
+                   "${CMAKE_CURRENT_BINARY_DIR}/scampi.rc" @ONLY)
+    target_sources(scampi PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/scampi.rc")
+    set_target_properties(scampi PROPERTIES WIN32_EXECUTABLE TRUE)
+    target_link_libraries(scampi PRIVATE
+        ws2_32 userenv bcrypt ntdll advapi32 crypt32 secur32)
+endif()
+
+if(UNIX AND NOT APPLE)
+    target_link_libraries(scampi PRIVATE m ${DBUS_LIBRARIES})
+    target_include_directories(scampi PRIVATE ${DBUS_INCLUDE_DIRS})
+endif()
+
+install(TARGETS scampi RUNTIME DESTINATION bin)
+if(WIN32)
+    install(PROGRAMS "${RUST_TARGET_DIR}/scampi-cli.exe" DESTINATION bin)
+else()
+    install(PROGRAMS "${RUST_TARGET_DIR}/scampi-cli" DESTINATION bin)
+endif()
+if(UNIX)
+    install(FILES "${CMAKE_SOURCE_DIR}/packaging/linux/scampi.desktop"
+            DESTINATION share/applications)
+    install(FILES "${CMAKE_SOURCE_DIR}/packaging/linux/scampi.metainfo.xml"
+            DESTINATION share/metainfo
+            RENAME io.github.milkyicedtea.Scampi.metainfo.xml)
+    install(FILES "${CMAKE_SOURCE_DIR}/assets/scampi.svg"
+            DESTINATION share/icons/hicolor/scalable/apps)
+endif()
+install(FILES
+        "${CMAKE_SOURCE_DIR}/LICENSE"
+        "${CMAKE_CURRENT_SOURCE_DIR}/resources/licenses/OFL-Inter.txt"
+        "${CMAKE_CURRENT_SOURCE_DIR}/resources/licenses/OFL-JetBrainsMono.txt"
+        DESTINATION share/licenses/scampi)
+
+if(BUILD_TESTING)
+    add_executable(scampi_ui_tests
+        tests/ui_tests.cpp
+        main_window.cpp
+        main_window.h
+        command_palette.cpp
+        command_palette.h
+        key_manager_dialog.cpp
+        key_manager_dialog.h
+        rdp_widget.cpp
+        rdp_widget.h
+        sftp_browser.cpp
+        sftp_browser.h
+        tunnel_dialog.cpp
+        tunnel_dialog.h
+        connection_dialog.cpp
+        connection_dialog.h
+        connection_list.cpp
+        connection_list.h
+        bitwarden_dialog.cpp
+        bitwarden_dialog.h
+        dashboard.cpp
+        dashboard.h
+        terminal_widget.cpp
+        terminal_widget.h
+        terminal_tab.cpp
+        terminal_tab.h
+        flow_layout.cpp
+        flow_layout.h
+        rust_bridge.cpp
+        rust_bridge.h
+        theme.cpp
+        theme.h
+        resources.qrc)
+
+    target_include_directories(scampi_ui_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
+    if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+        target_compile_options(scampi_ui_tests PRIVATE -Wall -Wextra -Wpedantic)
+    endif()
+    target_link_libraries(scampi_ui_tests PRIVATE
+        Qt6::Core
+        Qt6::Gui
+        Qt6::Widgets
+        Qt6::Concurrent
+        Qt6::Svg
+        Qt6::Test
+        scampi_bridge
+        ${CMAKE_DL_LIBS}
+        Threads::Threads)
+    if(UNIX AND NOT APPLE)
+        target_link_libraries(scampi_ui_tests PRIVATE m ${DBUS_LIBRARIES})
+    endif()
+    add_dependencies(scampi_ui_tests scampi_rust_bridge)
+
+    add_test(NAME scampi_ui_tests COMMAND scampi_ui_tests)
+    set_tests_properties(scampi_ui_tests PROPERTIES
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+endif()
