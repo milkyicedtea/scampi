@@ -136,6 +136,13 @@ importare, ispezionare, esportare la chiave pubblica ed eliminare chiavi gestite
 Password e passphrase sono nel keyring di sistema; se non disponibile, Scampi le
 chiede solo per la sessione corrente.
 
+La passphrase della chiave non viene chiesta all'apertura: Scampi la richiede
+solo quando la chiave è cifrata e manca o non è valida. Nel campo «Passphrase»
+dell'editor (autenticazione «Chiave SSH») la casella «Salva nel keyring»
+controlla il salvataggio: una passphrase vuota salvata indica che la chiave non
+è cifrata, mentre togliendo la spunta si elimina la voce salvata. Anche la
+chiave di un jump host chiede la passphrase quando serve.
+
 ### Jump host
 
 Un jump host è un'altra connessione SSH salvata. Scampi si connette al jump host,

@@ -138,6 +138,13 @@ inspect, export public keys, and delete managed keys. Passwords and passphrases
 are stored in the OS keyring; if the keyring is unavailable, Scampi prompts for
 the current session only.
 
+The key passphrase is not requested up front: Scampi asks only when the key is
+encrypted and the passphrase is missing or wrong. In the editor's “Passphrase”
+field (authentication “Key file”), the “Save in keyring” checkbox controls
+storage: a saved empty passphrase records that the key needs none, while
+clearing the checkbox deletes the stored entry. Jump-host keys prompt the same
+way when their passphrase is required.
+
 ### Jump hosts
 
 A jump host is another saved SSH connection. Scampi connects to the jump host,

@@ -44,6 +44,8 @@ int32_t scampi_password_set(int64_t connection_id, const char *password);
 void scampi_password_delete(int64_t connection_id);
 char *scampi_passphrase_get(const char *key_path);
 int32_t scampi_passphrase_set(const char *key_path, const char *passphrase);
+int32_t scampi_passphrase_has(const char *key_path);
+int32_t scampi_passphrase_delete(const char *key_path);
 char *scampi_connection_get(int64_t connection_id);
 char *scampi_connection_save(const char *input_json, int64_t connection_id);
 int32_t scampi_connection_delete(int64_t connection_id);
@@ -98,6 +100,10 @@ typedef enum ScampiSshStatus {
 ScampiSsh *scampi_ssh_connect_json(const char *config_json);
 uint8_t scampi_ssh_status(const ScampiSsh *handle);
 char *scampi_ssh_error(const ScampiSsh *handle);
+int32_t scampi_ssh_error_kind(const ScampiSsh *handle);
+// Values returned by scampi_ssh_error_kind.
+#define SCAMPI_SSH_ERROR_NONE 0
+#define SCAMPI_SSH_ERROR_PASSPHRASE 1
 char *scampi_ssh_host_key_info(const ScampiSsh *handle);
 int32_t scampi_ssh_trust_host(ScampiSsh *handle);
 int32_t scampi_ssh_record_host_fingerprint(const ScampiSsh *handle,

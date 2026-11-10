@@ -471,15 +471,42 @@ pub extern "C" fn scampi_passphrase_set(key_path: *const c_char, passphrase: *co
         Ok(Some(value)) => value,
         _ => return -1,
     };
-    let passphrase = match read_c_string(passphrase, "passphrase") {
-        Ok(Some(value)) => value,
-        _ => return -1,
+    // Empty is meaningful here: it records "this key needs no passphrase".
+    if passphrase.is_null() {
+        return -1;
+    }
+    let passphrase = match unsafe { CStr::from_ptr(passphrase) }.to_str() {
+        Ok(value) => value,
+        Err(_) => return -1,
     };
-    if CredentialManager::set_passphrase(&key_path, &passphrase) {
+    if CredentialManager::set_passphrase(&key_path, passphrase) {
         0
     } else {
         -1
     }
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn scampi_passphrase_has(key_path: *const c_char) -> i32 {
+    let key_path = match read_c_string(key_path, "key_path") {
+        Ok(Some(value)) => value,
+        _ => return -1,
+    };
+    if CredentialManager::has_passphrase(&key_path) {
+        1
+    } else {
+        0
+    }
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn scampi_passphrase_delete(key_path: *const c_char) -> i32 {
+    let key_path = match read_c_string(key_path, "key_path") {
+        Ok(Some(value)) => value,
+        _ => return -1,
+    };
+    CredentialManager::delete_passphrase(&key_path);
+    0
 }
 
 #[unsafe(no_mangle)]
@@ -1794,6 +1821,17 @@ pub extern "C" fn scampi_ssh_error(handle: *const ScampiSsh) -> *mut c_char {
         Err(_) => "SSH session lock poisoned".to_owned(),
     };
     into_c_string(message)
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn scampi_ssh_error_kind(handle: *const ScampiSsh) -> i32 {
+    if handle.is_null() {
+        return 0;
+    }
+    match unsafe { (*handle).session.lock() } {
+        Ok(session) => i32::from(session.error_kind()),
+        Err(_) => 0,
+    }
 }
 
 #[unsafe(no_mangle)]

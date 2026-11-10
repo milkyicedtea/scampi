@@ -285,18 +285,27 @@ bool storePassword(qint64 connectionId, const QString &password) {
     return scampi_password_set(connectionId, value.constData()) == 0;
 }
 
-QString storedPassphrase(const QString &keyPath) {
+StoredPassphrase storedPassphraseInfo(const QString &keyPath) {
+    StoredPassphrase result;
     const QByteArray path = keyPath.toUtf8();
-    return takeString(scampi_passphrase_get(path.constData()));
+    result.present = scampi_passphrase_has(path.constData()) == 1;
+    if (result.present) {
+        result.value = takeString(scampi_passphrase_get(path.constData()));
+    }
+    return result;
 }
 
 bool storePassphrase(const QString &keyPath, const QString &passphrase) {
-    if (passphrase.isEmpty()) {
-        return true;
-    }
+    // Unlike passwords, an empty passphrase is a meaningful value: it records
+    // that the key needs none, so Scampi stops asking.
     const QByteArray path = keyPath.toUtf8();
     const QByteArray value = passphrase.toUtf8();
     return scampi_passphrase_set(path.constData(), value.constData()) == 0;
+}
+
+bool deleteStoredPassphrase(const QString &keyPath) {
+    const QByteArray path = keyPath.toUtf8();
+    return scampi_passphrase_delete(path.constData()) == 0;
 }
 
 QJsonObject getConnection(qint64 connectionId) {
@@ -551,6 +560,11 @@ bool deleteManagedKey(const QString &path, QString *error) {
 ScampiSsh *sshConnect(const QJsonObject &config) {
     const QByteArray json = QJsonDocument(config).toJson(QJsonDocument::Compact);
     return scampi_ssh_connect_json(json.constData());
+}
+
+int sshErrorKind(ScampiSsh *session) {
+    return session == nullptr ? SCAMPI_SSH_ERROR_NONE
+                              : scampi_ssh_error_kind(session);
 }
 
 QString sshExec(ScampiSsh *session, const QString &command, QString *error) {

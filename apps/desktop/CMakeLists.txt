@@ -49,6 +49,8 @@ add_executable(scampi
     rdp_widget.h
     bitwarden_dialog.cpp
     bitwarden_dialog.h
+    passphrase_dialog.cpp
+    passphrase_dialog.h
     xpipe_import_dialog.cpp
     xpipe_import_dialog.h
     toast.cpp
@@ -147,6 +149,8 @@ if(BUILD_TESTING)
         connection_list.h
         bitwarden_dialog.cpp
         bitwarden_dialog.h
+        passphrase_dialog.cpp
+        passphrase_dialog.h
         xpipe_import_dialog.cpp
         xpipe_import_dialog.h
         toast.cpp

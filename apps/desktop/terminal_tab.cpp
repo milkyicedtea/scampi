@@ -519,6 +519,8 @@ TerminalTab::TerminalTab(const ConnectionRecord &connection, const QString &pass
             &TerminalTab::connectionFailed);
     connect(m_terminal, &TerminalWidget::notification, this,
             &TerminalTab::notification);
+    connect(m_terminal, &TerminalWidget::passphraseRequired, this,
+            &TerminalTab::passphraseRequired);
     connect(m_terminal, &TerminalWidget::connectionStateChanged, this,
             [this](bool connected) {
                 if (connected) {
@@ -543,6 +545,14 @@ TerminalTab::~TerminalTab() {
 
 void TerminalTab::start() {
     m_terminal->start();
+}
+
+void TerminalTab::retryWithPassphrase(const QString &passphrase, bool jumpHost) {
+    m_terminal->retryWithPassphrase(passphrase, jumpHost);
+}
+
+void TerminalTab::cancelPassphrasePrompt() {
+    m_terminal->cancelPassphrasePrompt();
 }
 
 qint64 TerminalTab::connectionId() const {

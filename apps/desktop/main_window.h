@@ -18,6 +18,7 @@ class QTabWidget;
 class QTimer;
 class ConnectionListWidget;
 class DashboardWidget;
+class TerminalTab;
 
 class MainWindow : public QMainWindow {
     Q_OBJECT
@@ -37,6 +38,8 @@ private:
     void setupStatusBar();
     void applyTheme();
     void openConnection(qint64 id, bool restoring = false);
+    void promptForPassphrase(TerminalTab *terminal, const QString &keyPath,
+                             bool jumpHost);
     void connectSelected();
     void disconnectCurrent();
     void closeTab(int index);

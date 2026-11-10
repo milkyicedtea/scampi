@@ -120,8 +120,18 @@ impl<B: CredentialBackend> CredentialStore<B> {
         self.read(&account_passphrase(key_path))
     }
 
+    /// Whether a passphrase entry exists, including a stored empty value that
+    /// means "this key needs no passphrase; do not ask again".
+    pub fn has_passphrase(&self, key_path: &str) -> bool {
+        self.read(&account_passphrase(key_path)).is_some()
+    }
+
     pub fn set_passphrase(&self, key_path: &str, passphrase: &str) -> bool {
         self.write(&account_passphrase(key_path), passphrase)
+    }
+
+    pub fn delete_passphrase(&self, key_path: &str) {
+        self.delete(&account_passphrase(key_path));
     }
 
     pub fn secret(&self, name: &str) -> Option<String> {
@@ -180,8 +190,16 @@ impl CredentialManager {
         CredentialStore::new(SystemBackend).passphrase(key_path)
     }
 
+    pub fn has_passphrase(key_path: &str) -> bool {
+        CredentialStore::new(SystemBackend).has_passphrase(key_path)
+    }
+
     pub fn set_passphrase(key_path: &str, passphrase: &str) -> bool {
         CredentialStore::new(SystemBackend).set_passphrase(key_path, passphrase)
+    }
+
+    pub fn delete_passphrase(key_path: &str) {
+        CredentialStore::new(SystemBackend).delete_passphrase(key_path);
     }
 
     pub fn secret(name: &str) -> Option<String> {

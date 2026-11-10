@@ -7,6 +7,7 @@
 #include "crash_reporter.h"
 #include "dashboard.h"
 #include "key_manager_dialog.h"
+#include "passphrase_dialog.h"
 #include "rdp_widget.h"
 #include "sftp_browser.h"
 #include "terminal_tab.h"
@@ -739,7 +740,8 @@ void MainWindow::openConnection(qint64 id, bool restoring) {
                 break;
             case AuthType::Key:
                 if (!jumpConnection->keyPath.isEmpty()) {
-                    jump.passphrase = storedPassphrase(jumpConnection->keyPath);
+                    jump.passphrase =
+                        storedPassphraseInfo(jumpConnection->keyPath).value;
                 }
                 break;
             case AuthType::Agent:
@@ -750,20 +752,10 @@ void MainWindow::openConnection(qint64 id, bool restoring) {
 
     QString passphrase;
     if (connection->authType == AuthType::Key && !connection->keyPath.isEmpty()) {
-        passphrase = storedPassphrase(connection->keyPath);
-        if (passphrase.isEmpty() && !restoring) {
-            bool accepted = false;
-            passphrase = QInputDialog::getText(
-                this, QStringLiteral("Passphrase SSH"),
-                QStringLiteral("Passphrase per la chiave (vuota se non cifrata):"),
-                QLineEdit::Password, QString(), &accepted);
-            if (!accepted) {
-                return;
-            }
-            if (!passphrase.isEmpty()) {
-                storePassphrase(connection->keyPath, passphrase);
-            }
-        }
+        // Prompting happens on demand: the SSH layer reports a typed
+        // passphrase error only for encrypted keys. This avoids asking for
+        // unencrypted keys on every connection.
+        passphrase = storedPassphraseInfo(connection->keyPath).value;
     }
 
     auto *terminal = new TerminalTab(*connection, password, passphrase,
@@ -791,6 +783,10 @@ void MainWindow::openConnection(qint64 id, bool restoring) {
             [this](const QString &message, bool error) {
                 showToast(message, error ? ToastKind::Error : ToastKind::Info);
             });
+    connect(terminal, &TerminalTab::passphraseRequired, this,
+            [this, terminal](qint64, const QString &keyPath, bool jumpHost) {
+                promptForPassphrase(terminal, keyPath, jumpHost);
+            });
     connect(terminal, &TerminalTab::connectionStateChanged, this,
             [this, id, terminal](bool connected) {
                 const int tabIndex = m_tabs->indexOf(terminal);
@@ -811,6 +807,34 @@ void MainWindow::openConnection(qint64 id, bool restoring) {
             });
     m_statusLabel->setText(
         QStringLiteral("Connessione a %1…").arg(connection->host));
+}
+
+void MainWindow::promptForPassphrase(TerminalTab *terminal, const QString &keyPath,
+                                     bool jumpHost) {
+    if (terminal == nullptr) {
+        return;
+    }
+    PassphraseDialog dialog(
+        keyPath,
+        jumpHost ? QStringLiteral("Passphrase jump host")
+                 : QStringLiteral("Passphrase SSH"),
+        jumpHost ? QStringLiteral("Passphrase per la chiave del jump host %1:")
+                       .arg(keyPath)
+                 : QStringLiteral("Passphrase per la chiave %1:").arg(keyPath),
+        true, this);
+    if (dialog.exec() != QDialog::Accepted) {
+        terminal->cancelPassphrasePrompt();
+        return;
+    }
+    if (dialog.saveToKeyring()) {
+        if (!storePassphrase(keyPath, dialog.passphrase())) {
+            showToast(QStringLiteral("Impossibile salvare la passphrase nel keyring."),
+                      ToastKind::Error);
+        }
+    } else {
+        deleteStoredPassphrase(keyPath);
+    }
+    terminal->retryWithPassphrase(dialog.passphrase(), jumpHost);
 }
 
 void MainWindow::connectSelected() {
@@ -923,9 +947,19 @@ void MainWindow::newConnection() {
     if (dialog.savePassword() && !dialog.password().isEmpty()) {
         storePassword(id, dialog.password());
     }
-    if (!dialog.passphrase().isEmpty()) {
-        storePassphrase(data.value(QStringLiteral("key_path")).toString(),
-                        dialog.passphrase());
+    const QString keyPath = data.value(QStringLiteral("key_path")).toString();
+    if (!keyPath.isEmpty() &&
+        data.value(QStringLiteral("auth_type")).toString() ==
+            QStringLiteral("key")) {
+        if (dialog.savePassphrase()) {
+            if (!storePassphrase(keyPath, dialog.passphrase())) {
+                showToast(
+                    QStringLiteral("Impossibile salvare la passphrase nel keyring."),
+                    ToastKind::Error);
+            }
+        } else {
+            deleteStoredPassphrase(keyPath);
+        }
     }
     loadSnapshot();
     syncBitwardenInBackground();
@@ -938,9 +972,10 @@ void MainWindow::editConnection(qint64 id) {
         return;
     }
     const QString keyPath = data.value(QStringLiteral("key_path")).toString();
+    const StoredPassphrase stored = storedPassphraseInfo(keyPath);
     ConnectionDialog dialog(m_snapshot.groups, m_snapshot.connections, data,
-                            storedPassword(id), storedPassphrase(keyPath), id,
-                            this);
+                            storedPassword(id), stored.value, id, this,
+                            stored.present);
     if (dialog.exec() != QDialog::Accepted) {
         return;
     }
@@ -953,9 +988,19 @@ void MainWindow::editConnection(qint64 id) {
     if (dialog.savePassword() && !dialog.password().isEmpty()) {
         storePassword(id, dialog.password());
     }
-    if (!dialog.passphrase().isEmpty()) {
-        storePassphrase(updated.value(QStringLiteral("key_path")).toString(),
-                        dialog.passphrase());
+    const QString updatedKeyPath = updated.value(QStringLiteral("key_path")).toString();
+    if (!updatedKeyPath.isEmpty() &&
+        updated.value(QStringLiteral("auth_type")).toString() ==
+            QStringLiteral("key")) {
+        if (dialog.savePassphrase()) {
+            if (!storePassphrase(updatedKeyPath, dialog.passphrase())) {
+                showToast(
+                    QStringLiteral("Impossibile salvare la passphrase nel keyring."),
+                    ToastKind::Error);
+            }
+        } else {
+            deleteStoredPassphrase(updatedKeyPath);
+        }
     }
     loadSnapshot();
     syncBitwardenInBackground();

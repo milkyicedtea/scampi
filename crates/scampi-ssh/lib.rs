@@ -16,7 +16,8 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use anyhow::{Context, Result, bail};
 use russh::client;
 use russh::keys::{
-    HashAlg, PrivateKeyWithHashAlg, PublicKey, PublicKeyOrCertificate, known_hosts, load_secret_key,
+    HashAlg, PrivateKey, PrivateKeyWithHashAlg, PublicKey, PublicKeyOrCertificate, known_hosts,
+    load_secret_key,
 };
 use russh::{ChannelMsg, Disconnect, Preferred};
 use russh_sftp::client::SftpSession;
@@ -34,6 +35,11 @@ pub const STATUS_CONNECTING: u8 = 0;
 pub const STATUS_CONNECTED: u8 = 1;
 pub const STATUS_DISCONNECTED: u8 = 2;
 pub const STATUS_ERROR: u8 = 3;
+
+/// `SshSession::error_kind` values, exposed through the bridge.
+pub const ERROR_KIND_NONE: u8 = 0;
+/// The private key is encrypted and the passphrase was missing or wrong.
+pub const ERROR_KIND_PASSPHRASE: u8 = 1;
 
 #[derive(Debug, Clone)]
 pub struct PendingHostKey {
@@ -468,12 +474,20 @@ enum SftpRequest {
     },
 }
 
+/// Last worker error, shared with the UI thread. `kind` lets the UI react to
+/// specific failures (e.g. prompt for a passphrase) without parsing strings.
+#[derive(Default)]
+struct SessionError {
+    message: Mutex<Option<String>>,
+    kind: AtomicU8,
+}
+
 pub struct SshSession {
     commands: tokio_mpsc::UnboundedSender<Command>,
     output: Mutex<mpsc::Receiver<Vec<u8>>>,
     pending: Mutex<VecDeque<u8>>,
     status: Arc<AtomicU8>,
-    error: Arc<Mutex<Option<String>>>,
+    error: Arc<SessionError>,
     host_keys: HostKeySlots,
     tmux_wheel: Arc<AtomicBool>,
     known_hosts_path: Option<PathBuf>,
@@ -488,7 +502,7 @@ impl SshSession {
         let (output_tx, output_rx) = mpsc::channel();
         let (sftp_tx, sftp_rx) = tokio_mpsc::unbounded_channel();
         let status = Arc::new(AtomicU8::new(STATUS_CONNECTING));
-        let error = Arc::new(Mutex::new(None));
+        let error = Arc::new(SessionError::default());
         let host_keys = HostKeySlots::default();
 
         let thread_status = Arc::clone(&status);
@@ -533,7 +547,11 @@ impl SshSession {
     }
 
     pub fn error(&self) -> Option<String> {
-        self.error.lock().ok().and_then(|value| value.clone())
+        self.error.message.lock().ok().and_then(|value| value.clone())
+    }
+
+    pub fn error_kind(&self) -> u8 {
+        self.error.kind.load(Ordering::SeqCst)
     }
 
     pub fn pending_host_key(&self) -> Option<PendingHostKey> {
@@ -878,7 +896,7 @@ fn run(
     output: mpsc::Sender<Vec<u8>>,
     sftp: tokio_mpsc::UnboundedReceiver<SftpRequest>,
     status: Arc<AtomicU8>,
-    error: Arc<Mutex<Option<String>>>,
+    error: Arc<SessionError>,
     slots: WorkerSlots,
 ) {
     let runtime = match tokio::runtime::Builder::new_current_thread()
@@ -911,7 +929,11 @@ fn run(
             }
         }
         Err(run_error) => {
+            if run_error.downcast_ref::<PassphraseRequired>().is_some() {
+                error.kind.store(ERROR_KIND_PASSPHRASE, Ordering::SeqCst);
+            }
             let detail = error
+                .message
                 .lock()
                 .ok()
                 .and_then(|value| value.clone())
@@ -1292,6 +1314,66 @@ async fn run_async(
     Ok(())
 }
 
+/// The key could not be decrypted: the UI should ask for a passphrase.
+#[derive(Debug)]
+struct PassphraseRequired {
+    path: PathBuf,
+    incorrect: bool,
+}
+
+impl std::fmt::Display for PassphraseRequired {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        if self.incorrect {
+            write!(
+                formatter,
+                "passphrase non valida per la chiave {}",
+                self.path.display()
+            )
+        } else {
+            write!(
+                formatter,
+                "la chiave {} è cifrata: inserisci la passphrase",
+                self.path.display()
+            )
+        }
+    }
+}
+
+impl std::error::Error for PassphraseRequired {}
+
+/// Load a private key like `russh::keys::load_secret_key`, but report a
+/// missing or wrong passphrase with a typed error so the bridge can expose
+/// `ERROR_KIND_PASSPHRASE` and the UI can prompt and retry.
+fn load_private_key(path: &Path, passphrase: Option<&str>) -> Result<PrivateKey> {
+    let passphrase = passphrase.filter(|value| !value.is_empty());
+    let result = load_secret_key(path, passphrase);
+    match result {
+        Ok(key) => Ok(key),
+        Err(russh::keys::Error::KeyIsEncrypted) => Err(PassphraseRequired {
+            path: path.to_path_buf(),
+            incorrect: false,
+        }
+        .into()),
+        Err(error) => {
+            // A passphrase was supplied and the key still failed to decrypt:
+            // prompt again rather than reporting a corrupt key.
+            let encrypted = matches!(
+                load_secret_key(path, None),
+                Err(russh::keys::Error::KeyIsEncrypted)
+            );
+            if passphrase.is_some() && encrypted {
+                Err(PassphraseRequired {
+                    path: path.to_path_buf(),
+                    incorrect: true,
+                }
+                .into())
+            } else {
+                Err(error).with_context(|| format!("could not load SSH key {}", path.display()))
+            }
+        }
+    }
+}
+
 async fn authenticate(
     session: &mut client::Handle<ClientHandler>,
     username: &str,
@@ -1315,8 +1397,7 @@ async fn authenticate(
             authenticate_keyboard_interactive(session, username, password).await?
         }
         SshAuth::Key { path, passphrase } => {
-            let key = load_secret_key(path, passphrase.as_deref())
-                .with_context(|| format!("could not load SSH key {}", path.display()))?;
+            let key = load_private_key(path, passphrase.as_deref())?;
             let hash = session
                 .best_supported_rsa_hash()
                 .await
@@ -1439,8 +1520,8 @@ fn preferred_algorithms(legacy: bool) -> Preferred {
     preferred
 }
 
-fn store_error(error: &Arc<Mutex<Option<String>>>, message: String) {
-    if let Ok(mut slot) = error.lock() {
+fn store_error(error: &SessionError, message: String) {
+    if let Ok(mut slot) = error.message.lock() {
         *slot = Some(message);
     }
 }
@@ -2668,6 +2749,28 @@ mod tests {
             "20261003-140509-Foto_Gatto.jpg"
         );
         assert!(make_remote_paste_name("zip", "x", "20261003-140509", "").is_err());
+    }
+
+    #[test]
+    fn encrypted_key_reports_a_passphrase_error() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("id_ed25519");
+        let mut rng = rand::rng();
+        let key = PrivateKey::random(&mut rng, russh::keys::Algorithm::Ed25519).unwrap();
+        let encrypted = key.encrypt(&mut rng, "secret").unwrap();
+        std::fs::write(
+            &path,
+            encrypted
+                .to_openssh(russh::keys::ssh_key::LineEnding::LF)
+                .unwrap(),
+        )
+        .unwrap();
+
+        let missing = load_private_key(&path, None).unwrap_err();
+        assert!(missing.downcast_ref::<PassphraseRequired>().is_some());
+        let wrong = load_private_key(&path, Some("wrong")).unwrap_err();
+        assert!(wrong.downcast_ref::<PassphraseRequired>().is_some());
+        assert!(load_private_key(&path, Some("secret")).is_ok());
     }
 
     #[test]

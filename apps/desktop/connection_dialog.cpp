@@ -40,7 +40,8 @@ ConnectionDialog::ConnectionDialog(const QVector<GroupRecord> &groups,
                                    const QString &password,
                                    const QString &passphrase,
                                    qint64 editingId,
-                                   QWidget *parent)
+                                   QWidget *parent,
+                                   bool passphraseStored)
     : QDialog(parent) {
     setWindowTitle(data.isEmpty() ? QStringLiteral("Nuova connessione")
                                   : QStringLiteral("Modifica connessione"));
@@ -51,6 +52,7 @@ ConnectionDialog::ConnectionDialog(const QVector<GroupRecord> &groups,
     m_password->setText(password);
     m_passphrase->setText(passphrase);
     m_savePassword->setChecked(!password.isEmpty());
+    m_savePassphrase->setChecked(passphraseStored || !passphrase.isEmpty());
     updateVisibility();
 }
 
@@ -164,6 +166,16 @@ void ConnectionDialog::setupUi(const QVector<GroupRecord> &groups,
     m_passphrase->setEchoMode(QLineEdit::Password);
     m_passphrase->setPlaceholderText(QStringLiteral("(vuota se non cifrata)"));
     keyForm->addRow(QStringLiteral("Passphrase:"), m_passphrase);
+    m_savePassphrase = new QCheckBox(QStringLiteral("Salva nel keyring"), m_keyGroup);
+    m_savePassphrase->setToolTip(
+        QStringLiteral("Se disattivato la passphrase non viene salvata. Vuota e "
+                       "salvata = la chiave non è cifrata."));
+    keyForm->addRow(QString(), m_savePassphrase);
+    connect(m_passphrase, &QLineEdit::textChanged, this, [this](const QString &text) {
+        if (!text.isEmpty()) {
+            m_savePassphrase->setChecked(true);
+        }
+    });
     layout->addWidget(m_keyGroup);
 
     m_agentGroup = new QGroupBox(QStringLiteral("Agente SSH"), this);
@@ -469,4 +481,8 @@ QString ConnectionDialog::passphrase() const {
 
 bool ConnectionDialog::savePassword() const {
     return m_savePassword->isChecked();
+}
+
+bool ConnectionDialog::savePassphrase() const {
+    return m_savePassphrase->isChecked();
 }

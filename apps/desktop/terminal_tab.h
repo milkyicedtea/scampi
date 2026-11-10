@@ -24,6 +24,8 @@ public:
     ~TerminalTab() override;
 
     void start();
+    void retryWithPassphrase(const QString &passphrase, bool jumpHost);
+    void cancelPassphrasePrompt();
     qint64 connectionId() const;
     bool isConnected() const;
     qint64 sessionStartedAt() const;
@@ -36,6 +38,7 @@ signals:
     void connectionStateChanged(bool connected);
     void connectionFailed(qint64 id, const QString &message);
     void notification(const QString &message, bool error);
+    void passphraseRequired(qint64 id, const QString &keyPath, bool jumpHost);
 
 private:
     void startPolling();

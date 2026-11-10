@@ -193,8 +193,13 @@ SettingsRecord loadSettings();
 bool saveSettings(const QJsonObject &patch);
 QString storedPassword(qint64 connectionId);
 bool storePassword(qint64 connectionId, const QString &password);
-QString storedPassphrase(const QString &keyPath);
+struct StoredPassphrase {
+    bool present = false;
+    QString value;
+};
+StoredPassphrase storedPassphraseInfo(const QString &keyPath);
 bool storePassphrase(const QString &keyPath, const QString &passphrase);
+bool deleteStoredPassphrase(const QString &keyPath);
 QJsonObject getConnection(qint64 connectionId);
 qint64 saveConnection(const QJsonObject &data, qint64 connectionId = 0);
 bool deleteConnection(qint64 connectionId);
@@ -220,6 +225,7 @@ bool importManagedKey(const QString &source, const QString &destination,
 QString exportManagedPublicKey(const QString &path, QString *error = nullptr);
 bool deleteManagedKey(const QString &path, QString *error = nullptr);
 ScampiSsh *sshConnect(const QJsonObject &config);
+int sshErrorKind(ScampiSsh *session);
 QString sshExec(ScampiSsh *session, const QString &command,
                 QString *error = nullptr);
 QVector<QString> pasteUpload(ScampiSsh *session,

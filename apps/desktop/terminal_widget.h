@@ -27,6 +27,8 @@ public:
     ~TerminalWidget() override;
 
     void start();
+    void retryWithPassphrase(const QString &passphrase, bool jumpHost);
+    void cancelPassphrasePrompt();
     qint64 connectionId() const;
     bool isConnected() const;
     qint64 sessionStartedAt() const;
@@ -37,6 +39,9 @@ signals:
     void connectionStateChanged(bool connected);
     void connectionFailed(qint64 id, const QString &message);
     void notification(const QString &message, bool error);
+    // Emitted when the SSH layer reports an encrypted key; the owner should
+    // prompt and call retryWithPassphrase (or cancelPassphrasePrompt).
+    void passphraseRequired(qint64 id, const QString &keyPath, bool jumpHost);
 
 protected:
     void paintEvent(QPaintEvent *event) override;
@@ -66,6 +71,7 @@ private:
     void refreshFrame();
     void resizeTerminal();
     bool maybeTrustHostKey(const QString &error);
+    QString failedPassphraseKeyPath(const QString &error, bool *jumpHost) const;
     QSize terminalSize() const;
     QByteArray encodeKey(QKeyEvent *event) const;
     QPoint cellAt(const QPointF &position) const;
@@ -113,6 +119,7 @@ private:
     uint32_t m_terminalCursor = 0xf5e0dc;
     QString m_imePreedit;
     QString m_lastStatus;
+    QString m_lastError;
     QTimer *m_cursorBlinkTimer = nullptr;
     QHash<quint64, QPixmap> m_glyphCache;
     QVector<QFutureWatcherBase *> m_pasteWatchers;

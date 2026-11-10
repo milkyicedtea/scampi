@@ -376,6 +376,7 @@ void TerminalWidget::start() {
     }
     resizeTerminal();
     m_status = QStringLiteral("Connessione a %1…").arg(m_connection.host);
+    m_lastError.clear();
     const SettingsRecord settings = loadSettings();
 
     const auto authJson = [](const ConnectionRecord &connection,
@@ -426,6 +427,10 @@ void TerminalWidget::start() {
         config.insert(QStringLiteral("jump"), jump);
     }
 
+    if (m_ssh != nullptr) {
+        scampi_ssh_free(m_ssh);
+        m_ssh = nullptr;
+    }
     m_ssh = sshConnect(config);
     if (m_ssh == nullptr) {
         m_status = QStringLiteral("Impossibile avviare la sessione SSH.");
@@ -467,6 +472,7 @@ void TerminalWidget::poll() {
             scampi_string_free(raw);
         }
         m_status = error;
+        m_lastError = error;
         m_running = false;
         if (m_connected) {
             m_connected = false;
@@ -475,6 +481,21 @@ void TerminalWidget::poll() {
         }
         if (maybeTrustHostKey(error)) {
             return;
+        }
+        if (sshErrorKind(m_ssh) == SCAMPI_SSH_ERROR_PASSPHRASE) {
+            bool jumpHost = false;
+            const QString keyPath = failedPassphraseKeyPath(error, &jumpHost);
+            if (!keyPath.isEmpty()) {
+                m_status = QStringLiteral("Passphrase richiesta per %1…")
+                               .arg(QFileInfo(keyPath).fileName());
+                update();
+                // Leave the polling callback before opening a modal prompt.
+                QTimer::singleShot(0, this, [this, id = m_connection.id, keyPath,
+                                             jumpHost]() {
+                    emit passphraseRequired(id, keyPath, jumpHost);
+                });
+                return;
+            }
         }
         emit connectionFailed(m_connection.id, error);
         emit sessionEnded(error);
@@ -581,6 +602,46 @@ QRect TerminalWidget::frameDamage(const ScampiFrame *previous,
     return QRect(minColumn * cellWidth, minRow * cellHeight,
                  (maxColumn - minColumn + 1) * cellWidth,
                  (maxRow - minRow + 1) * cellHeight);
+}
+
+void TerminalWidget::retryWithPassphrase(const QString &passphrase, bool jumpHost) {
+    if (jumpHost) {
+        m_jump.passphrase = passphrase;
+        if (!m_connection.keyPath.isEmpty() &&
+            m_connection.keyPath == m_jump.connection.keyPath) {
+            m_passphrase = passphrase;
+        }
+    } else {
+        m_passphrase = passphrase;
+    }
+    m_status = QStringLiteral("Connessione a %1…").arg(m_connection.host);
+    start();
+}
+
+void TerminalWidget::cancelPassphrasePrompt() {
+    const QString error = m_lastError.isEmpty() ? m_status : m_lastError;
+    m_status = error;
+    update();
+    emit connectionFailed(m_connection.id, error);
+    emit sessionEnded(error);
+}
+
+QString TerminalWidget::failedPassphraseKeyPath(const QString &error,
+                                                bool *jumpHost) const {
+    const QString jumpPath = m_jump.present ? m_jump.connection.keyPath : QString();
+    if (!jumpPath.isEmpty() && error.contains(jumpPath)) {
+        *jumpHost = true;
+        return jumpPath;
+    }
+    if (!m_connection.keyPath.isEmpty()) {
+        *jumpHost = false;
+        return m_connection.keyPath;
+    }
+    if (!jumpPath.isEmpty()) {
+        *jumpHost = true;
+        return jumpPath;
+    }
+    return {};
 }
 
 bool TerminalWidget::maybeTrustHostKey(const QString &error) {

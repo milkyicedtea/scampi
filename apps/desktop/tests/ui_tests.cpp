@@ -1,6 +1,7 @@
 #include <QtTest>
 
 #include <QClipboard>
+#include <QCheckBox>
 #include <QCoreApplication>
 #include <QEvent>
 #include <QFile>
@@ -28,6 +29,7 @@
 #include "connection_dialog.h"
 #include "crash_dialog.h"
 #include "main_window.h"
+#include "passphrase_dialog.h"
 #include "connection_list.h"
 #include "dashboard.h"
 #include "terminal_tab.h"
@@ -88,6 +90,8 @@ private slots:
     void dialogRoundTripsSshData();
     void dialogRoundTripsRdpDataAndDefaults();
     void dialogShowsReviewMarks();
+    void dialogTracksPassphraseSaveChoice();
+    void passphraseDialogReturnsEnteredSecret();
     void sideBarGroupsAndFilters();
     void sideBarCollapseAndSelection();
     void dashboardDeduplicatesCardsAndWiresActions();
@@ -190,6 +194,45 @@ void UiTests::dialogRoundTripsRdpDataAndDefaults() {
              QStringLiteral("password"));
     QVERIFY(defaultOutput.value(QStringLiteral("group")).isNull());
     QVERIFY(defaultOutput.value(QStringLiteral("jump_host_id")).isNull());
+}
+
+void UiTests::dialogTracksPassphraseSaveChoice() {
+    QJsonObject data;
+    data.insert(QStringLiteral("connection_type"), QStringLiteral("ssh"));
+    data.insert(QStringLiteral("name"), QStringLiteral("Key host"));
+    data.insert(QStringLiteral("host"), QStringLiteral("example"));
+    data.insert(QStringLiteral("username"), QStringLiteral("u"));
+    data.insert(QStringLiteral("auth_type"), QStringLiteral("key"));
+    data.insert(QStringLiteral("key_path"),
+                QStringLiteral("/home/u/.ssh/id_ed25519"));
+
+    ConnectionDialog stored({}, {}, data, {}, {}, 1, nullptr, true);
+    QVERIFY(stored.savePassphrase());
+    QCOMPARE(stored.passphrase(), QString());
+
+    ConnectionDialog typed({}, {}, data, {}, QStringLiteral("secret"), 1, nullptr,
+                           false);
+    QVERIFY(typed.savePassphrase());
+    QCOMPARE(typed.passphrase(), QStringLiteral("secret"));
+
+    ConnectionDialog fresh({}, {}, data, {}, {}, 1, nullptr, false);
+    QVERIFY(!fresh.savePassphrase());
+}
+
+void UiTests::passphraseDialogReturnsEnteredSecret() {
+    PassphraseDialog dialog(QStringLiteral("/home/u/.ssh/id_ed25519"),
+                            QStringLiteral("Passphrase SSH"),
+                            QStringLiteral("Prompt"), true);
+    auto *edit = dialog.findChild<QLineEdit *>(QStringLiteral("passphraseEdit"));
+    auto *save =
+        dialog.findChild<QCheckBox *>(QStringLiteral("passphraseSaveCheck"));
+    QVERIFY(edit != nullptr);
+    QVERIFY(save != nullptr);
+    QVERIFY(save->isChecked());
+    edit->setText(QStringLiteral("secret"));
+    QCOMPARE(dialog.passphrase(), QStringLiteral("secret"));
+    save->setChecked(false);
+    QVERIFY(!dialog.saveToKeyring());
 }
 
 void UiTests::dialogShowsReviewMarks() {

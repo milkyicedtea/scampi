@@ -23,12 +23,13 @@ public:
                      const QVector<ConnectionRecord> &connections,
                      const QJsonObject &data, const QString &password,
                      const QString &passphrase, qint64 editingId = 0,
-                     QWidget *parent = nullptr);
+                     QWidget *parent = nullptr, bool passphraseStored = false);
 
     QJsonObject data() const;
     QString password() const;
     QString passphrase() const;
     bool savePassword() const;
+    bool savePassphrase() const;
 
 private:
     void setupUi(const QVector<GroupRecord> &groups,
@@ -51,6 +52,7 @@ private:
     QCheckBox *m_savePassword = nullptr;
     QLineEdit *m_keyPath = nullptr;
     QLineEdit *m_passphrase = nullptr;
+    QCheckBox *m_savePassphrase = nullptr;
     QGroupBox *m_passwordGroup = nullptr;
     QGroupBox *m_keyGroup = nullptr;
     QGroupBox *m_agentGroup = nullptr;
