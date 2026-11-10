@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=Scampi
+GenericName=SSH and RDP connection manager
+Comment=Manage SSH, SFTP and RDP connections
+Exec=scampi
+Icon=scampi
+Terminal=false
+Categories=Network;
+Keywords=ssh;sftp;rdp;terminal;tunnel;bitwarden;
+StartupNotify=true
+StartupWMClass=scampi

@@ -1,0 +1,48 @@
+name: Linux
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy, rustfmt
+      - name: Install Qt and build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y cmake ninja-build pkg-config \
+            qt6-base-dev libqt6svg6-dev libqt6concurrent6 libdbus-1-dev
+      - name: Rust checks
+        run: |
+          cargo fmt --all -- --check
+          cargo clippy --workspace --all-targets -- -D warnings
+          cargo test --workspace --all-targets
+      - name: Build and stage install
+        run: |
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+          cmake --build build
+          DESTDIR="$PWD/stage" cmake --install build --prefix /usr
+          test -x stage/usr/bin/scampi
+          test -x stage/usr/bin/scampi-cli
+          test -f stage/usr/share/applications/scampi.desktop
+          test -f stage/usr/share/icons/hicolor/scalable/apps/scampi.svg
+
+  arch:
+    runs-on: ubuntu-latest
+    container: archlinux:latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Arch build dependencies
+        run: |
+          pacman -Syu --noconfirm base-devel cmake cargo rust pkgconf qt6-base qt6-svg dbus
+          useradd -m builder
+          chown -R builder:builder "$GITHUB_WORKSPACE"
+      - name: Build package
+        run: |
+          su builder -c 'cd "$GITHUB_WORKSPACE/packaging/arch" && makepkg -f --nodeps --noconfirm'
+          ls -lh "$GITHUB_WORKSPACE"/packaging/arch/scampi-*.pkg.tar.zst

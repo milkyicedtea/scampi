@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>io.github.milkyicedtea.Scampi</id>
+  <name>Scampi</name>
+  <summary>SSH, SFTP and RDP connection manager</summary>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>GPL-3.0-or-later</project_license>
+  <description>
+    <p>
+      Scampi is a native Qt desktop client for SSH, SFTP, RDP and SSH tunnels.
+      It uses a Rust core with alacritty_terminal for the terminal and russh for
+      SSH transport.
+    </p>
+  </description>
+  <launchable type="desktop-id">scampi.desktop</launchable>
+  <url type="homepage">https://github.com/milkyicedtea/scampi</url>
+  <developer id="io.github.milkyicedtea">
+    <name>Scampi contributors</name>
+  </developer>
+  <provides>
+    <binary>scampi</binary>
+  </provides>
+  <categories>
+    <category>Network</category>
+    <category>RemoteAccess</category>
+    <category>Utility</category>
+  </categories>
+  <content_rating type="oars-1.1"/>
+</component>

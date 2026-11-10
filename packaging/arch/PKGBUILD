@@ -1,0 +1,36 @@
+# Maintainer: Scampi contributors
+pkgname=scampi
+pkgver=0.1.0
+pkgrel=10
+pkgdesc="SSH/SFTP/RDP connection manager with a native Qt UI and Rust core"
+arch=('x86_64' 'aarch64')
+url="https://github.com/milkyicedtea/scampi"
+license=('GPL-3.0-or-later')
+depends=('qt6-base' 'qt6-svg' 'dbus' 'glibc')
+makedepends=('cmake' 'cargo' 'rust' 'pkgconf' 'git')
+optdepends=(
+    'freerdp: RDP sessions (xfreerdp)'
+    'tmux: persistent remote terminal sessions'
+    'bitwarden-cli: Bitwarden synchronization'
+    'tailscale: Tailscale network status'
+)
+provides=('scampi')
+conflicts=('scampi')
+options=('!debug')
+source=()
+sha256sums=()
+
+build() {
+    cd "$startdir/../.."
+    cmake -S . -B build-arch \
+        -DCMAKE_BUILD_TYPE=Release \
+        -DCMAKE_INSTALL_PREFIX=/usr
+    cmake --build build-arch -j"$(nproc)"
+}
+
+package() {
+    cd "$startdir/../.."
+    DESTDIR="$pkgdir" cmake --install build-arch
+}
+
+# vim: set ft=sh:
