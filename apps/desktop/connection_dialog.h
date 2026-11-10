@@ -11,6 +11,8 @@ class QComboBox;
 class QGroupBox;
 class QLineEdit;
 class QSpinBox;
+class QJsonArray;
+class QLabel;
 class QTextEdit;
 
 class ConnectionDialog : public QDialog {
@@ -35,6 +37,7 @@ private:
     void updateVisibility();
     void validateAndAccept();
     void browseKey();
+    void showReviewMarks(const QJsonArray &marks);
 
     QComboBox *m_type = nullptr;
     QLineEdit *m_name = nullptr;
@@ -62,4 +65,5 @@ private:
     QCheckBox *m_pinned = nullptr;
     QLineEdit *m_color = nullptr;
     QTextEdit *m_description = nullptr;
+    QLabel *m_review = nullptr;
 };

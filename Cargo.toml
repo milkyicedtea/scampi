@@ -3,6 +3,7 @@ resolver = "3"
 members = [
     "crates/scampi-core",
     "crates/scampi-storage",
+    "crates/scampi-xpipe",
     "crates/scampi-credentials",
     "crates/scampi-network",
     "crates/scampi-reachability",

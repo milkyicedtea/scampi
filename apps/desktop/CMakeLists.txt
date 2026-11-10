@@ -45,6 +45,8 @@ add_executable(scampi
     rdp_widget.h
     bitwarden_dialog.cpp
     bitwarden_dialog.h
+    xpipe_import_dialog.cpp
+    xpipe_import_dialog.h
     resources.qrc
     flow_layout.cpp
     flow_layout.h
@@ -136,6 +138,8 @@ if(BUILD_TESTING)
         connection_list.h
         bitwarden_dialog.cpp
         bitwarden_dialog.h
+        xpipe_import_dialog.cpp
+        xpipe_import_dialog.h
         dashboard.cpp
         dashboard.h
         terminal_widget.cpp

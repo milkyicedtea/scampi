@@ -255,9 +255,13 @@ private:
         painter->drawText(chip, Qt::AlignCenter, chipText);
 
         const bool pinned = index.data(PinnedRole).toBool();
+        const bool review = index.data(ReviewRole).toInt() > 0;
         const qreal textX = avatar.right() + 10.0;
         qreal nameLimit = chip.left() - 8.0;
         if (pinned) {
+            nameLimit -= 16.0;
+        }
+        if (review) {
             nameLimit -= 16.0;
         }
         if (active) {
@@ -289,6 +293,14 @@ private:
             const qreal starY =
                 nameBaseline - nameMetrics.ascent() / 2.0 - 5.0;
             painter->drawPixmap(QPointF(cursorX + 5.0, starY), star);
+            cursorX += 16.0;
+        }
+        if (review) {
+            const QPixmap alert =
+                themedPixmap(QStringLiteral("alert-triangle"), m_palette.peach, 11);
+            const qreal alertY =
+                nameBaseline - nameMetrics.ascent() / 2.0 - 5.0;
+            painter->drawPixmap(QPointF(cursorX + 5.0, alertY), alert);
             cursorX += 16.0;
         }
         if (active) {
@@ -742,10 +754,16 @@ void ConnectionListWidget::rebuild() {
                       m_reachability.value(connection.id,
                                            QStringLiteral("unknown")));
         item->setData(0, ActiveRole, m_active.contains(connection.id));
-        item->setToolTip(0, QStringLiteral("%1  %2@%3:%4")
-                                .arg(connection.connectionType.toUpper(),
-                                     connection.username, connection.host)
-                                .arg(connection.port));
+        item->setData(0, ReviewRole, static_cast<int>(connection.reviewMarks.size()));
+        QString tooltip = QStringLiteral("%1  %2@%3:%4")
+                              .arg(connection.connectionType.toUpper(),
+                                   connection.username, connection.host)
+                              .arg(connection.port);
+        if (!connection.reviewMarks.isEmpty()) {
+            tooltip += QStringLiteral("\n\nDa verificare (apri Modifica):\n%1")
+                           .arg(reviewSummary(connection.reviewMarks));
+        }
+        item->setToolTip(0, tooltip);
         item->setFlags(Qt::ItemIsEnabled | Qt::ItemIsSelectable);
         m_items.insert(connection.id, item);
         groupCounts[groupId] += 1;

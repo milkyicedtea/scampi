@@ -10,6 +10,7 @@
 #include "sftp_browser.h"
 #include "terminal_tab.h"
 #include "tunnel_dialog.h"
+#include "xpipe_import_dialog.h"
 
 #include <QAction>
 #include <QApplication>
@@ -401,6 +402,38 @@ void MainWindow::setupMenus() {
                                  QString::fromUtf8(error.what()));
         }
     });
+    QAction *importXpipe = fileMenu->addAction(QStringLiteral("Importa da &XPipe…"));
+    connect(importXpipe, &QAction::triggered, this, [this]() {
+        XpipeImportDialog dialog(this);
+        if (dialog.exec() != QDialog::Accepted) {
+            return;
+        }
+        QString error;
+        const QJsonObject result =
+            importXpipeVault(dialog.storageDir(), dialog.rdpClient(), &error);
+        if (!error.isEmpty()) {
+            QMessageBox::warning(this, QStringLiteral("Importa da XPipe"), error);
+            return;
+        }
+        loadSnapshot();
+        QString message =
+            QStringLiteral("XPipe: importate %1 connessioni, %2 gruppi "
+                           "(%3 già presenti, %4 voci non supportate).")
+                .arg(result.value(QStringLiteral("connections")).toInt())
+                .arg(result.value(QStringLiteral("groups")).toInt())
+                .arg(result.value(QStringLiteral("skipped")).toInt())
+                .arg(result.value(QStringLiteral("unsupported")).toInt());
+        const int review = result.value(QStringLiteral("review")).toInt();
+        if (review > 0) {
+            message += QStringLiteral(" %1 da verificare (icona ⚠ nell'elenco).").arg(review);
+        }
+        const int failed = result.value(QStringLiteral("credentials_failed")).toInt();
+        if (failed > 0) {
+            message +=
+                QStringLiteral(" %1 credenziali non salvate nel keyring.").arg(failed);
+        }
+        showToast(message, failed > 0);
+    });
     QAction *exportJson = fileMenu->addAction(QStringLiteral("&Esporta JSON…"));
     connect(exportJson, &QAction::triggered, this, [this]() {
         const QString path = QFileDialog::getSaveFileName(
@@ -543,6 +576,7 @@ void MainWindow::setupMenus() {
     m_menuIcons.insert(newGroup, QStringLiteral("folder-plus"));
     m_menuIcons.insert(refresh, QStringLiteral("refresh"));
     m_menuIcons.insert(importJson, QStringLiteral("download"));
+    m_menuIcons.insert(importXpipe, QStringLiteral("download"));
     m_menuIcons.insert(exportJson, QStringLiteral("upload"));
     m_menuIcons.insert(search, QStringLiteral("search"));
     m_menuIcons.insert(palette, QStringLiteral("search"));

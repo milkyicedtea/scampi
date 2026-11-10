@@ -31,6 +31,7 @@ enum ConnectionItemRole {
     ExpandedRole,
     ReachabilityRole,
     ActiveRole,
+    ReviewRole,
 };
 
 enum ConnectionItemKind {

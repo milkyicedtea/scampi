@@ -20,6 +20,7 @@ scampi-rdp = { path = "../scampi-rdp" }
 scampi-bitwarden = { path = "../scampi-bitwarden" }
 scampi-terminal = { path = "../scampi-terminal" }
 scampi-ssh = { path = "../scampi-ssh" }
+scampi-xpipe = { path = "../scampi-xpipe" }
 base64 = "0.22"
 log.workspace = true
 serde.workspace = true

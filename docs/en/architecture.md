@@ -39,7 +39,8 @@ Long-lived Rust work runs outside the UI thread:
 | Crate | Responsibility |
 |---|---|
 | `scampi-core` | XDG/`APPDATA` paths, permissions, TOML settings, legacy QSettings INI migration |
-| `scampi-storage` | SQLite schema, CRUD, export/import, legacy Remmona DB import |
+| `scampi-storage` | SQLite schema, CRUD, export/import, legacy Remmona DB import, review marks |
+| `scampi-xpipe` | Read-only XPipe vault import: decryption, SSH/RDP mapping, RDP client detection |
 | `scampi-credentials` | Keyring abstraction, `scampi` service, `remmona` fallback |
 | `scampi-ssh` | russh login, host keys, exec, SFTP, tunnels, key generation/import/export |
 | `scampi-terminal` | `alacritty_terminal` screen model, PTY input, tmux scroll helpers |

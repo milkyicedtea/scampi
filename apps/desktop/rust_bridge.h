@@ -3,10 +3,22 @@
 #include <QString>
 #include <QJsonArray>
 #include <QJsonObject>
+#include <QPair>
 #include <QVector>
 #include <cstdint>
 
 #include "rust_api.h"
+
+struct ReviewMarkRecord {
+    QString field;
+    QString reason;
+};
+
+// Italian label of a connection field named in a review mark.
+QString reviewFieldLabel(const QString &field);
+
+// One "• Campo: motivo" line per mark, for banners and tooltips.
+QString reviewSummary(const QVector<ReviewMarkRecord> &marks);
 
 struct ConnectionRecord {
     qint64 id = 0;
@@ -32,6 +44,7 @@ struct ConnectionRecord {
     qint64 group = -1;
     qint64 jumpHostId = -1;
     bool pinned = false;
+    QVector<ReviewMarkRecord> reviewMarks;
 };
 
 struct GroupRecord {
@@ -52,6 +65,14 @@ struct Snapshot {
     QVector<ConnectionRecord> connections;
     QVector<GroupRecord> groups;
     QVector<TagRecord> tags;
+};
+
+struct XpipeInspection {
+    QString client;    // "mstsc" or "remmina"
+    QString xpipeType; // XPipe rdpClientType; empty when inferred from the OS
+    int ssh = 0;
+    int rdp = 0;
+    QVector<QPair<QString, int>> unsupported;
 };
 
 struct SavedTunnelRecord {
@@ -171,6 +192,9 @@ QJsonArray lastSession();
 bool saveLastSession(const QJsonArray &ids);
 QString exportConnectionsJson();
 QJsonObject importConnectionsJson(const QString &json, QString *error = nullptr);
+XpipeInspection inspectXpipeVault(const QString &storageDir, QString *error);
+QJsonObject importXpipeVault(const QString &storageDir, const QString &rdpClient,
+                             QString *error);
 QVector<ManagedKeyRecord> listManagedKeys();
 bool generateManagedKey(const QString &path, const QString &algorithm,
                         const QString &passphrase, QString *error = nullptr);

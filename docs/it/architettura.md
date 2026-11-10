@@ -40,7 +40,8 @@ Il lavoro Rust di lunga durata non blocca il thread UI:
 | Crate | Responsabilità |
 |---|---|
 | `scampi-core` | percorsi XDG/`APPDATA`, permessi, impostazioni TOML, migrazione QSettings INI |
-| `scampi-storage` | schema SQLite, CRUD, export/import, import del DB Remmona |
+| `scampi-storage` | schema SQLite, CRUD, export/import, import del DB Remmona, avvisi di verifica |
+| `scampi-xpipe` | import in sola lettura del vault XPipe: decifratura, mappatura SSH/RDP, rilevamento client RDP |
 | `scampi-credentials` | astrazione keyring, servizio `scampi`, fallback `remmona` |
 | `scampi-ssh` | login russh, host key, exec, SFTP, tunnel, chiavi |
 | `scampi-terminal` | modello schermo `alacritty_terminal`, input PTY, helper tmux |

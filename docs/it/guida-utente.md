@@ -50,6 +50,37 @@ rollback sono in [Migrazione da Remmona](migrazione-remmona.md).
 
 Senza migrazione l'app parte con database vuoto e impostazioni predefinite.
 
+## Importazione da XPipe
+
+**File → Importa da XPipe…** legge il vault di XPipe (default `~/.xpipe/storage`,
+su Windows `%USERPROFILE%\.xpipe\storage`) senza modificarlo. Importa le
+connessioni SSH, le connessioni RDP dirette (anche quelle create da XPipe a partire
+da file `.rdp`) e RDP su SSH, con categoria (come gruppo), colore, pin, tag e note.
+Password e passphrase salvate nel vault finiscono nel keyring di sistema. I
+gateway SSH diventano jump host. Le connessioni già presenti (stesso nome, host,
+porta e utente) vengono saltate: importare due volte non crea doppioni.
+
+Il dialogo chiede anche quale client RDP usava XPipe. Viene letto dalle
+preferenze di XPipe (`rdpClientType`); se mancano viene dedotto dal sistema
+operativo (mstsc su Windows e macOS, Remmina su Linux). Correggilo se è sbagliato:
+
+- **mstsc / client Microsoft**: le connessioni RDP vengono segnate da verificare.
+  mstsc può aver salvato la password solo nelle credenziali di Windows, che non
+  si possono esportare, e negoziava la sicurezza da solo (Scampi imposta Auto).
+- **Remmina / FreeRDP**: Remmina usa FreeRDP come Scampi; vengono segnati solo i
+  problemi indipendenti dal client.
+
+I campi che Scampi non può riprodurre esattamente vengono segnati invece di essere
+scartati: gateway RD e tunnel RDP (Scampi non tunnela RDP), opzioni `.rdp` senza
+equivalente (copiate nella descrizione), credenziali da password manager o cifrate
+per un altro utente del vault XPipe, file chiave mancanti e agenti SSH non
+supportati. Le connessioni segnate mostrano ⚠ nella sidebar; il tooltip e il
+dialogo di modifica elencano i motivi ed evidenziano i campi. Salvando la
+connessione gli avvisi vengono rimossi.
+
+Container Docker, script, shell, identità, VNC e gli altri tipi di voce XPipe non
+vengono importati; il dialogo li elenca prima dell'importazione.
+
 ## Connessioni
 
 La sidebar raggruppa le connessioni e mostra lo stato di raggiungibilità. Toolbar

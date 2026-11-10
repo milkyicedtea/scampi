@@ -3,6 +3,7 @@
 #include <QCoreApplication>
 #include <QEvent>
 #include <QFrame>
+#include <QJsonArray>
 #include <QJsonObject>
 #include <QLabel>
 #include <QLineEdit>
@@ -77,6 +78,7 @@ class UiTests : public QObject {
 private slots:
     void dialogRoundTripsSshData();
     void dialogRoundTripsRdpDataAndDefaults();
+    void dialogShowsReviewMarks();
     void sideBarGroupsAndFilters();
     void sideBarCollapseAndSelection();
     void dashboardDeduplicatesCardsAndWiresActions();
@@ -175,6 +177,38 @@ void UiTests::dialogRoundTripsRdpDataAndDefaults() {
              QStringLiteral("password"));
     QVERIFY(defaultOutput.value(QStringLiteral("group")).isNull());
     QVERIFY(defaultOutput.value(QStringLiteral("jump_host_id")).isNull());
+}
+
+void UiTests::dialogShowsReviewMarks() {
+    ConnectionDialog plain({}, {}, {}, {}, {}, 0);
+    auto *plainBanner = plain.findChild<QLabel *>(QStringLiteral("reviewBanner"));
+    QVERIFY(plainBanner != nullptr);
+    QVERIFY(!plainBanner->isVisibleTo(&plain));
+
+    QJsonObject data;
+    data.insert(QStringLiteral("connection_type"), QStringLiteral("rdp"));
+    data.insert(QStringLiteral("name"), QStringLiteral("imported"));
+    data.insert(QStringLiteral("host"), QStringLiteral("win.example"));
+    data.insert(QStringLiteral("review_marks"),
+                QJsonArray{QJsonObject{{QStringLiteral("field"), QStringLiteral("host")},
+                                       {QStringLiteral("reason"), QStringLiteral("gateway RD")}},
+                           QJsonObject{{QStringLiteral("field"), QStringLiteral("password")},
+                                       {QStringLiteral("reason"), QStringLiteral("mstsc")}}});
+    ConnectionDialog dialog({}, {}, data, {}, {}, 9);
+
+    auto *banner = dialog.findChild<QLabel *>(QStringLiteral("reviewBanner"));
+    QVERIFY(banner->isVisibleTo(&dialog));
+    QVERIFY(banner->text().contains(QStringLiteral("• Host: gateway RD")));
+    QVERIFY(banner->text().contains(QStringLiteral("• Password: mstsc")));
+    QLineEdit *host = nullptr;
+    for (QLineEdit *edit : dialog.findChildren<QLineEdit *>()) {
+        if (edit->text() == QStringLiteral("win.example")) {
+            host = edit;
+        }
+    }
+    QVERIFY(host != nullptr);
+    QCOMPARE(host->toolTip(), QStringLiteral("gateway RD"));
+    QVERIFY(!host->styleSheet().isEmpty());
 }
 
 void UiTests::sideBarGroupsAndFilters() {

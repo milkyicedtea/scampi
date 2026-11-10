@@ -29,7 +29,8 @@ use scampi_ssh::{
     TransferKind, TransferProgress, delete_key, export_public_key, generate_key, import_key,
     inspect_key,
 };
-use scampi_storage::{Connection, ConnectionInput, Group, Storage, Tag};
+use scampi_storage::{Connection, ConnectionInput, Group, ReviewMark, Storage, Tag};
+use scampi_xpipe::{RdpClient, detect_rdp_client, read_vault};
 use scampi_terminal::{TerminalCell, TerminalFrame, TerminalSession};
 
 #[derive(Debug, Serialize)]
@@ -511,6 +512,10 @@ pub extern "C" fn scampi_connection_save(
             {
                 return Err(format!("connection {connection_id} not found"));
             }
+            // Saving from the dialog is the user's review of imported fields.
+            storage
+                .set_review_marks(connection_id, &[])
+                .map_err(|error| error.to_string())?;
             connection_id
         };
         Ok(IdDto { id })
@@ -736,22 +741,7 @@ pub extern "C" fn scampi_import_json(json: *const c_char) -> *mut c_char {
             if name.is_empty() {
                 continue;
             }
-            let id = if let Some(existing) = groups.iter().find(|candidate| candidate.name == name)
-            {
-                existing.id
-            } else {
-                let id = storage
-                    .create_group(name)
-                    .map_err(|error| error.to_string())?;
-                groups.push(Group {
-                    id,
-                    name: name.to_owned(),
-                    color: Some("#89b4fa".to_owned()),
-                    parent_id: None,
-                });
-                group_count += 1;
-                id
-            };
+            let id = group_id_by_name(&storage, &mut groups, name, &mut group_count)?;
             if let Some(exported_id) = group.id {
                 group_map.insert(exported_id, id);
             }
@@ -796,6 +786,203 @@ pub extern "C" fn scampi_import_json(json: *const c_char) -> *mut c_char {
             groups: group_count,
             skipped,
         })
+    })
+}
+
+/// Existing group with `name`, or a new one (counted in `created`).
+fn group_id_by_name(
+    storage: &Storage,
+    groups: &mut Vec<Group>,
+    name: &str,
+    created: &mut usize,
+) -> Result<i64, String> {
+    if let Some(existing) = groups.iter().find(|candidate| candidate.name == name) {
+        return Ok(existing.id);
+    }
+    let id = storage
+        .create_group(name)
+        .map_err(|error| error.to_string())?;
+    groups.push(Group {
+        id,
+        name: name.to_owned(),
+        color: Some("#89b4fa".to_owned()),
+        parent_id: None,
+    });
+    *created += 1;
+    Ok(id)
+}
+
+#[derive(Debug, Serialize)]
+struct XpipeInspectDto {
+    /// RDP client XPipe used, as detected (`mstsc` or `remmina`).
+    client: RdpClient,
+    /// `rdpClientType` from XPipe's preferences; `null` when inferred from the OS.
+    xpipe_type: Option<String>,
+    ssh: usize,
+    rdp: usize,
+    unsupported: std::collections::BTreeMap<String, usize>,
+}
+
+/// Detect XPipe's RDP client and count what an import would bring in.
+#[unsafe(no_mangle)]
+pub extern "C" fn scampi_xpipe_inspect(storage_dir: *const c_char) -> *mut c_char {
+    ffi_guard(|| {
+        let dir = read_c_string(storage_dir, "storage_dir")?
+            .ok_or_else(|| "Cartella XPipe mancante".to_owned())?;
+        let dir = Path::new(&dir);
+        let detection = detect_rdp_client(dir);
+        let vault = read_vault(dir, detection.client).map_err(|error| error.to_string())?;
+        let rdp = vault
+            .connections
+            .iter()
+            .filter(|connection| connection.input.connection_type == "rdp")
+            .count();
+        Ok(XpipeInspectDto {
+            client: detection.client,
+            xpipe_type: detection.xpipe_type,
+            ssh: vault.connections.len() - rdp,
+            rdp,
+            unsupported: vault.unsupported,
+        })
+    })
+}
+
+#[derive(Debug, Default, Serialize)]
+struct XpipeImportResult {
+    connections: usize,
+    groups: usize,
+    skipped: usize,
+    unsupported: usize,
+    /// Imported connections carrying review marks.
+    review: usize,
+    credentials_failed: usize,
+}
+
+/// Import SSH and RDP entries from an XPipe `storage` directory.
+///
+/// `rdp_client` is `"mstsc"` or `"remmina"`: the client XPipe launched RDP
+/// entries with, as confirmed by the user.
+#[unsafe(no_mangle)]
+pub extern "C" fn scampi_import_xpipe(
+    storage_dir: *const c_char,
+    rdp_client: *const c_char,
+) -> *mut c_char {
+    ffi_guard(|| {
+        let dir = read_c_string(storage_dir, "storage_dir")?
+            .ok_or_else(|| "Cartella XPipe mancante".to_owned())?;
+        let client = read_c_string(rdp_client, "rdp_client")?
+            .ok_or_else(|| "Client RDP mancante".to_owned())?;
+        let client: RdpClient = serde_json::from_value(serde_json::Value::String(client))
+            .map_err(|error| format!("Client RDP non valido: {error}"))?;
+        let vault = read_vault(Path::new(&dir), client).map_err(|error| error.to_string())?;
+
+        let storage = open_default_storage()?;
+        let mut groups = storage.list_groups().map_err(|error| error.to_string())?;
+        let mut known: std::collections::HashMap<(String, i64, String, String), i64> = storage
+            .list_connections()
+            .map_err(|error| error.to_string())?
+            .into_iter()
+            .map(|connection| {
+                (
+                    (connection.host, connection.port, connection.username, connection.name),
+                    connection.id,
+                )
+            })
+            .collect();
+        let mut result = XpipeImportResult {
+            unsupported: vault.unsupported.values().sum(),
+            ..XpipeImportResult::default()
+        };
+        // XPipe uuid -> Scampi id, including already-present duplicates, so
+        // gateways resolve on re-import too.
+        let mut ids = std::collections::HashMap::new();
+        let mut gateways = Vec::new();
+        for connection in vault.connections {
+            let mut input = connection.input;
+            let identity = (
+                input.host.clone(),
+                input.port,
+                input.username.clone(),
+                input.name.clone(),
+            );
+            if let Some(&existing) = known.get(&identity) {
+                ids.insert(connection.uuid, existing);
+                result.skipped += 1;
+                continue;
+            }
+            if let Some(name) = &connection.group {
+                input.group = Some(group_id_by_name(
+                    &storage,
+                    &mut groups,
+                    name,
+                    &mut result.groups,
+                )?);
+            }
+            let id = storage
+                .create_connection(&input)
+                .map_err(|error| error.to_string())?;
+            known.insert(identity, id);
+            ids.insert(connection.uuid, id);
+            for tag in &connection.tags {
+                let tag_id = storage
+                    .get_or_create_tag(tag, "#89b4fa")
+                    .map_err(|error| error.to_string())?;
+                storage
+                    .add_tag_to_connection(id, tag_id)
+                    .map_err(|error| error.to_string())?;
+            }
+            if let Some(password) = &connection.password {
+                if !CredentialManager::set_password(id, password) {
+                    result.credentials_failed += 1;
+                }
+            }
+            if let (Some(key_path), Some(passphrase)) = (&input.key_path, &connection.key_passphrase)
+            {
+                if !CredentialManager::set_passphrase(key_path, passphrase) {
+                    result.credentials_failed += 1;
+                }
+            }
+            match connection.gateway {
+                Some(gateway) => gateways.push((id, input, gateway, connection.review_marks)),
+                None => {
+                    if !connection.review_marks.is_empty() {
+                        storage
+                            .set_review_marks(id, &connection.review_marks)
+                            .map_err(|error| error.to_string())?;
+                        result.review += 1;
+                    }
+                }
+            }
+            result.connections += 1;
+        }
+        for (id, mut input, gateway, mut marks) in gateways {
+            if let Some(&jump_host_id) = ids.get(&gateway) {
+                input.jump_host_id = Some(jump_host_id);
+                storage
+                    .update_connection(id, &input)
+                    .map_err(|error| error.to_string())?;
+            } else {
+                marks.push(ReviewMark {
+                    field: "jump_host_id".to_owned(),
+                    reason: "il jump host di XPipe non è stato importato".to_owned(),
+                });
+            }
+            if !marks.is_empty() {
+                storage
+                    .set_review_marks(id, &marks)
+                    .map_err(|error| error.to_string())?;
+                result.review += 1;
+            }
+        }
+        log::info!(
+            "Import XPipe ({client:?}): {} connessioni, {} gruppi, {} saltate, {} non supportate, {} da verificare",
+            result.connections,
+            result.groups,
+            result.skipped,
+            result.unsupported,
+            result.review
+        );
+        Ok(result)
     })
 }
 

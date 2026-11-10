@@ -58,6 +58,8 @@ char *scampi_last_session_get(void);
 int32_t scampi_last_session_save(const char *ids_json);
 char *scampi_export_json(void);
 char *scampi_import_json(const char *json);
+char *scampi_xpipe_inspect(const char *storage_dir);
+char *scampi_import_xpipe(const char *storage_dir, const char *rdp_client);
 char *scampi_keys_list(void);
 char *scampi_key_inspect(const char *path);
 char *scampi_key_generate(const char *path, const char *algorithm,

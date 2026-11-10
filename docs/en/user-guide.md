@@ -52,6 +52,38 @@ behaviour, and rollback.
 If you do not migrate, the app starts with an empty database and default
 settings.
 
+## Import from XPipe
+
+**File → Importa da XPipe…** reads an XPipe vault (default `~/.xpipe/storage`,
+on Windows `%USERPROFILE%\.xpipe\storage`) without modifying it. It imports SSH
+connections, direct RDP connections (including those XPipe created from `.rdp`
+files), and RDP-over-SSH connections, with their category (as group), color,
+pin, tags, and notes. Passwords and key passphrases stored in the vault go to the
+OS keyring. SSH gateways become jump hosts. Connections already present (same
+name, host, port, and user) are skipped, so importing twice is safe.
+
+The dialog also asks which RDP client XPipe used. It is read from XPipe's
+preferences (`rdpClientType`); when they are missing it is inferred from the
+operating system (mstsc on Windows and macOS, Remmina on Linux). Change it if it
+is wrong:
+
+- **mstsc / Microsoft client**: RDP connections are marked for review. mstsc may
+  have kept the password only in Windows credentials, which cannot be exported,
+  and it negotiated the security layer itself (Scampi sets it to Auto).
+- **Remmina / FreeRDP**: Remmina uses FreeRDP like Scampi; only issues unrelated
+  to the client are marked.
+
+Fields Scampi cannot reproduce exactly are marked instead of being dropped: RD
+gateways and RDP tunnels (Scampi does not tunnel RDP), `.rdp` options without an
+equivalent (copied into the description), credentials from a password manager
+or encrypted for another XPipe vault user, missing key files, and unsupported
+SSH agents. Marked connections show ⚠ in the sidebar; the tooltip and the edit
+dialog list the reasons and highlight the fields. Saving the connection clears
+the marks.
+
+Docker containers, scripts, shells, identities, VNC, and other XPipe entry types
+are not imported; the dialog lists them before importing.
+
 ## Connections
 
 The sidebar groups connections by group and shows reachability state. The

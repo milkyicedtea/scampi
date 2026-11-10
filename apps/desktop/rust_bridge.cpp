@@ -2,10 +2,12 @@
 
 #include "rust_api.h"
 
+#include <QHash>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QJsonParseError>
+#include <QStringList>
 
 #include <stdexcept>
 
@@ -79,6 +81,10 @@ ConnectionRecord parseConnection(const QJsonObject &object) {
     connection.group = group.isDouble() ? static_cast<qint64>(group.toDouble()) : -1;
     const QJsonValue jump = object.value(QStringLiteral("jump_host_id"));
     connection.jumpHostId = jump.isDouble() ? static_cast<qint64>(jump.toDouble()) : -1;
+    for (const QJsonValue &value : object.value(QStringLiteral("review_marks")).toArray()) {
+        const QJsonObject mark = value.toObject();
+        connection.reviewMarks.append({text(mark, "field"), text(mark, "reason")});
+    }
     return connection;
 }
 
@@ -309,6 +315,68 @@ QJsonObject importConnectionsJson(const QString &json, QString *error) {
         error->clear();
     }
     return response.value(QStringLiteral("data")).toObject();
+}
+
+XpipeInspection inspectXpipeVault(const QString &storageDir, QString *error) {
+    const QByteArray dir = storageDir.toUtf8();
+    XpipeInspection inspection;
+    try {
+        const QJsonObject data =
+            responseData(parseResponse(takeString(scampi_xpipe_inspect(dir.constData()))));
+        inspection.client = text(data, "client");
+        inspection.xpipeType = text(data, "xpipe_type");
+        inspection.ssh = static_cast<int>(integer(data, "ssh"));
+        inspection.rdp = static_cast<int>(integer(data, "rdp"));
+        const QJsonObject unsupported = data.value(QStringLiteral("unsupported")).toObject();
+        for (auto it = unsupported.constBegin(); it != unsupported.constEnd(); ++it) {
+            inspection.unsupported.append({it.key(), it.value().toInt()});
+        }
+        error->clear();
+    } catch (const std::exception &exception) {
+        *error = QString::fromUtf8(exception.what());
+    }
+    return inspection;
+}
+
+QJsonObject importXpipeVault(const QString &storageDir, const QString &rdpClient,
+                             QString *error) {
+    const QByteArray dir = storageDir.toUtf8();
+    const QByteArray client = rdpClient.toUtf8();
+    try {
+        const QJsonObject data = responseData(parseResponse(
+            takeString(scampi_import_xpipe(dir.constData(), client.constData()))));
+        error->clear();
+        return data;
+    } catch (const std::exception &exception) {
+        *error = QString::fromUtf8(exception.what());
+        return {};
+    }
+}
+
+QString reviewFieldLabel(const QString &field) {
+    static const QHash<QString, QString> labels{
+        {QStringLiteral("name"), QStringLiteral("Nome")},
+        {QStringLiteral("host"), QStringLiteral("Host")},
+        {QStringLiteral("port"), QStringLiteral("Porta")},
+        {QStringLiteral("username"), QStringLiteral("Utente")},
+        {QStringLiteral("password"), QStringLiteral("Password")},
+        {QStringLiteral("auth_type"), QStringLiteral("Autenticazione")},
+        {QStringLiteral("key_path"), QStringLiteral("Chiave SSH")},
+        {QStringLiteral("jump_host_id"), QStringLiteral("Jump host")},
+        {QStringLiteral("domain"), QStringLiteral("Dominio")},
+        {QStringLiteral("rdp_security"), QStringLiteral("Sicurezza RDP")},
+        {QStringLiteral("rdp_cert_ignore"), QStringLiteral("Certificato RDP")},
+        {QStringLiteral("description"), QStringLiteral("Descrizione")},
+    };
+    return labels.value(field, field);
+}
+
+QString reviewSummary(const QVector<ReviewMarkRecord> &marks) {
+    QStringList lines;
+    for (const ReviewMarkRecord &mark : marks) {
+        lines << QStringLiteral("• %1: %2").arg(reviewFieldLabel(mark.field), mark.reason);
+    }
+    return lines.join(QLatin1Char('\n'));
 }
 
 namespace {

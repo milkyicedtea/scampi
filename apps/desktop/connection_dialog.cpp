@@ -8,6 +8,8 @@
 #include <QFormLayout>
 #include <QGroupBox>
 #include <QHBoxLayout>
+#include <QHash>
+#include <QJsonArray>
 #include <QJsonValue>
 #include <QLabel>
 #include <QLineEdit>
@@ -16,6 +18,8 @@
 #include <QSpinBox>
 #include <QTextEdit>
 #include <QVBoxLayout>
+
+#include "theme.h"
 
 namespace {
 
@@ -56,6 +60,17 @@ void ConnectionDialog::setupUi(const QVector<GroupRecord> &groups,
     auto *layout = new QVBoxLayout(this);
     layout->setContentsMargins(16, 16, 16, 16);
     layout->setSpacing(10);
+
+    m_review = new QLabel(this);
+    m_review->setObjectName(QStringLiteral("reviewBanner"));
+    m_review->setWordWrap(true);
+    m_review->setTextFormat(Qt::PlainText);
+    m_review->setStyleSheet(
+        QStringLiteral("QLabel#reviewBanner { border: 1px solid %1; border-radius: 6px; "
+                       "padding: 8px; }")
+            .arg(mochaPalette().peach));
+    m_review->hide();
+    layout->addWidget(m_review);
 
     auto *destination = new QGroupBox(QStringLiteral("Destinazione"), this);
     auto *destForm = new QFormLayout(destination);
@@ -299,6 +314,52 @@ void ConnectionDialog::populate(const QJsonObject &data) {
     }
     m_rdpCertIgnore->setChecked(
         data.value(QStringLiteral("rdp_cert_ignore")).toBool());
+    showReviewMarks(data.value(QStringLiteral("review_marks")).toArray());
+}
+
+void ConnectionDialog::showReviewMarks(const QJsonArray &marks) {
+    QVector<ReviewMarkRecord> records;
+    for (const QJsonValue &value : marks) {
+        const QJsonObject mark = value.toObject();
+        records.append({mark.value(QStringLiteral("field")).toString(),
+                        mark.value(QStringLiteral("reason")).toString()});
+    }
+    if (records.isEmpty()) {
+        return;
+    }
+    m_review->setText(
+        QStringLiteral("Da verificare dopo l'importazione:\n%1\n"
+                       "Salvando, gli avvisi vengono rimossi.")
+            .arg(reviewSummary(records)));
+    m_review->show();
+
+    const QHash<QString, QWidget *> widgets{
+        {QStringLiteral("name"), m_name},
+        {QStringLiteral("host"), m_host},
+        {QStringLiteral("port"), m_port},
+        {QStringLiteral("username"), m_username},
+        {QStringLiteral("password"), m_password},
+        {QStringLiteral("auth_type"), m_auth},
+        {QStringLiteral("key_path"), m_keyPath},
+        {QStringLiteral("jump_host_id"), m_jumpHost},
+        {QStringLiteral("domain"), m_domain},
+        {QStringLiteral("rdp_security"), m_rdpSecurity},
+        {QStringLiteral("rdp_cert_ignore"), m_rdpCertIgnore},
+        {QStringLiteral("description"), m_description},
+    };
+    const QString style =
+        QStringLiteral("border: 1px solid %1; border-radius: 4px;").arg(mochaPalette().peach);
+    for (const ReviewMarkRecord &record : records) {
+        QWidget *widget = widgets.value(record.field, nullptr);
+        if (widget == nullptr) {
+            continue;
+        }
+        widget->setStyleSheet(style);
+        const QString existing = widget->toolTip();
+        widget->setToolTip(existing.isEmpty()
+                               ? record.reason
+                               : QStringLiteral("%1\n%2").arg(existing, record.reason));
+    }
 }
 
 void ConnectionDialog::updateVisibility() {

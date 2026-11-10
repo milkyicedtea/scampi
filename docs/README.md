@@ -22,7 +22,8 @@ The desktop application is `scampi`; the migration and inspection CLI is
 
 ```text
 crates/scampi-core          paths, settings, shared errors
-crates/scampi-storage       SQLite schema, CRUD, legacy import
+crates/scampi-storage       SQLite schema, CRUD, legacy import, review marks
+crates/scampi-xpipe         read-only XPipe vault import (SSH/RDP)
 crates/scampi-credentials   OS keyring, Python service fallback
 crates/scampi-ssh           russh sessions, exec, SFTP, tunnels, keys
 crates/scampi-terminal      alacritty_terminal screen model and tmux helpers
