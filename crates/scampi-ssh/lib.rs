@@ -5,6 +5,7 @@
 //! from a non-blocking standard channel. No Qt types cross this boundary.
 
 use std::borrow::Cow;
+use std::cmp::Ordering as CmpOrdering;
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering};
@@ -1080,30 +1081,34 @@ async fn run_async(
                     Some(Command::Exec { command, reply }) => {
                         match session.channel_open_session().await {
                             Ok(mut channel) => {
-                                if let Err(error) = channel.exec(true, command).await {
-                                    let _ = reply.send(Err(error.to_string()));
-                                } else {
-                                    tokio::spawn(async move {
-                                        let mut output = Vec::new();
-                                        while let Some(message) = channel.wait().await {
-                                            match message {
-                                                ChannelMsg::Data { data } => {
-                                                    output.extend_from_slice(&data);
+                                let exec = channel.exec(true, command).await;
+                                match exec {
+                                    Err(error) => {
+                                        let _ = reply.send(Err(error.to_string()));
+                                    }
+                                    Ok(()) => {
+                                        tokio::spawn(async move {
+                                            let mut output = Vec::new();
+                                            while let Some(message) = channel.wait().await {
+                                                match message {
+                                                    ChannelMsg::Data { data } => {
+                                                        output.extend_from_slice(&data);
+                                                    }
+                                                    ChannelMsg::ExtendedData { data, .. } => {
+                                                        output.extend_from_slice(&data);
+                                                    }
+                                                    ChannelMsg::Eof | ChannelMsg::Close => break,
+                                                    _ => {}
                                                 }
-                                                ChannelMsg::ExtendedData { data, .. } => {
-                                                    output.extend_from_slice(&data);
+                                                if output.len() > 256 * 1024 {
+                                                    break;
                                                 }
-                                                ChannelMsg::Eof | ChannelMsg::Close => break,
-                                                _ => {}
                                             }
-                                            if output.len() > 256 * 1024 {
-                                                break;
-                                            }
-                                        }
-                                        let _ = reply.send(Ok(
-                                            String::from_utf8_lossy(&output).into_owned()
-                                        ));
-                                    });
+                                            let _ = reply.send(Ok(
+                                                String::from_utf8_lossy(&output).into_owned()
+                                            ));
+                                        });
+                                    }
                                 }
                             }
                             Err(error) => {
@@ -1242,15 +1247,10 @@ async fn run_async(
             }
             message = read_half.wait() => {
                 match message {
-                    Some(ChannelMsg::Data { data }) => {
-                        if output.send(data.to_vec()).is_err() {
-                            break;
-                        }
-                    }
-                    Some(ChannelMsg::ExtendedData { data, .. }) => {
-                        if output.send(data.to_vec()).is_err() {
-                            break;
-                        }
+                    Some(ChannelMsg::Data { data } | ChannelMsg::ExtendedData { data, .. })
+                        if output.send(data.to_vec()).is_err() =>
+                    {
+                        break;
                     }
                     Some(ChannelMsg::Eof | ChannelMsg::Close) | None => break,
                     _ => {}
@@ -1442,14 +1442,14 @@ fn tmux_scroll_command(session: &str, legacy: bool, lines: i32) -> Option<String
         .map(|name| format!("(tmux has-session -t {name} 2>/dev/null && echo {name})"))
         .collect::<Vec<_>>()
         .join(" || ");
-    if lines < 0 {
-        Some(format!(
+    match lines.cmp(&0) {
+        CmpOrdering::Equal => None,
+        CmpOrdering::Less => Some(format!(
             "s=$({target}); tmux copy-mode -e -t \"$s\" \\; send-keys -t \"$s\" -X -N {count} scroll-up"
-        ))
-    } else {
-        Some(format!(
+        )),
+        CmpOrdering::Greater => Some(format!(
             "s=$({target}); tmux send-keys -t \"$s\" -X -N {count} scroll-down 2>/dev/null"
-        ))
+        )),
     }
 }
 
@@ -1502,17 +1502,14 @@ panes=#{{window_panes}} wins=#{{session_windows}}'"
 /// Standalone tmux scroll command without the legacy-session wrapper.
 pub fn tmux_scroll_simple(session: &str, lines: i32) -> Option<String> {
     let count = lines.unsigned_abs().min(500);
-    if count == 0 {
-        return None;
-    }
-    if lines < 0 {
-        Some(format!(
+    match lines.cmp(&0) {
+        CmpOrdering::Equal => None,
+        CmpOrdering::Less => Some(format!(
             "tmux copy-mode -e -t {session} \\; send-keys -t {session} -X -N {count} scroll-up"
-        ))
-    } else {
-        Some(format!(
+        )),
+        CmpOrdering::Greater => Some(format!(
             "tmux send-keys -t {session} -X -N {count} scroll-down 2>/dev/null"
-        ))
+        )),
     }
 }
 
@@ -1571,24 +1568,29 @@ impl MouseModeTracker {
         .filter_map(|needle| rfind_bytes(data, needle).map(|index| index as i64))
         .max()
         .unwrap_or(-1);
-        let mut changed = false;
-        if last_on > last_off {
-            changed = !self.wants_mouse;
-            self.wants_mouse = true;
-        } else if last_off > last_on {
-            changed = self.wants_mouse;
-            self.wants_mouse = false;
-        }
+        let changed = match last_on.cmp(&last_off) {
+            CmpOrdering::Greater => {
+                let changed = !self.wants_mouse;
+                self.wants_mouse = true;
+                changed
+            }
+            CmpOrdering::Less => {
+                let changed = self.wants_mouse;
+                self.wants_mouse = false;
+                changed
+            }
+            CmpOrdering::Equal => false,
+        };
         let sgr_on = rfind_bytes(data, b"\x1b[?1006h")
             .map(|index| index as i64)
             .unwrap_or(-1);
         let sgr_off = rfind_bytes(data, b"\x1b[?1006l")
             .map(|index| index as i64)
             .unwrap_or(-1);
-        if sgr_on > sgr_off {
-            self.sgr = true;
-        } else if sgr_off > sgr_on {
-            self.sgr = false;
+        match sgr_on.cmp(&sgr_off) {
+            CmpOrdering::Greater => self.sgr = true,
+            CmpOrdering::Less => self.sgr = false,
+            CmpOrdering::Equal => {}
         }
         changed
     }
@@ -2125,10 +2127,10 @@ pub fn sanitize_paste_basename(raw: &str) -> String {
     let mut base = normalized.rsplit('/').next().unwrap_or_default().to_owned();
     let mut sanitized = String::with_capacity(base.len());
     for c in base.chars() {
-        if c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-') {
-            sanitized.push(c);
-        } else if !sanitized.ends_with('_') {
-            sanitized.push('_');
+        match c {
+            'a'..='z' | 'A'..='Z' | '0'..='9' | '.' | '_' | '-' => sanitized.push(c),
+            _ if !sanitized.ends_with('_') => sanitized.push('_'),
+            _ => {}
         }
     }
     base = sanitized;

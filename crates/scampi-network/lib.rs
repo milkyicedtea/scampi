@@ -70,12 +70,12 @@ pub fn collect_netinfo_from(
     route_json: Option<&str>,
     fallback_ip: Option<String>,
 ) -> NetInfo {
-    if platform == NetPlatform::Linux {
-        if let (Some(addr), Some(route)) = (addr_json, route_json) {
-            return build_netinfo(parse_ip_addr(addr), parse_default_routes(route));
+    match (platform, addr_json, route_json) {
+        (NetPlatform::Linux, Some(addr), Some(route)) => {
+            build_netinfo(parse_ip_addr(addr), parse_default_routes(route))
         }
+        _ => NetInfo::fallback_with(fallback_ip),
     }
-    NetInfo::fallback_with(fallback_ip)
 }
 
 pub fn is_vpn_iface(name: &str) -> bool {
@@ -613,10 +613,10 @@ fn collect_macos_netinfo() -> Option<NetInfo> {
     let mut gateway = None;
     for line in route_text.lines() {
         let line = line.trim();
-        if let Some(value) = line.strip_prefix("interface:") {
-            interface = Some(value.trim().to_owned());
-        } else if let Some(value) = line.strip_prefix("gateway:") {
-            gateway = Some(value.trim().to_owned());
+        match line.split_once(':') {
+            Some(("interface", value)) => interface = Some(value.trim().to_owned()),
+            Some(("gateway", value)) => gateway = Some(value.trim().to_owned()),
+            _ => {}
         }
     }
     if let Some(dev) = interface {

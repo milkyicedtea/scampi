@@ -665,37 +665,22 @@ pub fn classify_exit_with_backend(
         .filter(|token| token.starts_with("ERRCONNECT_") || token.starts_with("ERRINFO_"))
         .collect();
     let token = tokens.last().copied();
-    if token.is_some_and(is_benign_token) {
-        return None;
-    }
-    if exit_code.is_none() || exit_code.is_some_and(|code| [0, 1, 2, 11].contains(&code)) {
-        return token.and_then(|token| {
-            if token == "ERRCONNECT_CONNECT_TRANSPORT_FAILED" {
-                Some("Connessione di rete interrotta".to_owned())
-            } else {
-                None
-            }
-        });
-    }
-    if let Some(token) = token {
-        return Some(token_message(token));
-    }
-    if exit_code.is_some_and(|code| (16..=26).contains(&code)) {
-        return Some(format!(
-            "Errore licenza RDS (exit {})",
-            exit_code.unwrap_or(0)
-        ));
-    }
-    if let Some(code) = exit_code {
-        if let Some(message) = exit_message(code) {
-            return Some(message.to_owned());
-        }
-    }
     let label = match backend {
         RdpBackend::FreeRdp => "xfreerdp",
         RdpBackend::Mstsc => "mstsc",
     };
-    exit_code.map(|code| format!("{label} exit {code}"))
+    match (exit_code, token) {
+        (_, Some(token)) if is_benign_token(token) => None,
+        (None | Some(0 | 1 | 2 | 11), Some("ERRCONNECT_CONNECT_TRANSPORT_FAILED")) => {
+            Some("Connessione di rete interrotta".to_owned())
+        }
+        (None | Some(0 | 1 | 2 | 11), _) => None,
+        (Some(_), Some(token)) => Some(token_message(token)),
+        (Some(code @ 16..=26), None) => Some(format!("Errore licenza RDS (exit {code})")),
+        (Some(code), None) => {
+            Some(exit_message(code).map_or_else(|| format!("{label} exit {code}"), str::to_owned))
+        }
+    }
 }
 
 fn exit_message(code: i32) -> Option<&'static str> {

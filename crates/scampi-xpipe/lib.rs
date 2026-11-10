@@ -154,25 +154,20 @@ struct Reader {
 
 impl Reader {
     fn node(&self, value: &Value) -> Node {
-        let Some(secrets) = value.get("secrets").and_then(Value::as_array) else {
-            return if value.is_null() {
-                Node::Absent
-            } else {
-                Node::Value(value.clone())
-            };
-        };
-        let Some(key) = &self.key else {
-            return Node::Locked;
-        };
-        secrets
-            .iter()
-            .filter_map(|entry| {
-                let iteration = entry["iteration"].as_i64().unwrap_or(0);
-                let plain = key.decrypt(entry["secret"].as_str()?)?;
-                Some((iteration, serde_json::from_str::<Value>(&plain).ok()?))
-            })
-            .max_by_key(|(iteration, _)| *iteration)
-            .map_or(Node::Locked, |(_, value)| Node::Value(value))
+        match (value.get("secrets").and_then(Value::as_array), &self.key) {
+            (None, _) if value.is_null() => Node::Absent,
+            (None, _) => Node::Value(value.clone()),
+            (Some(_), None) => Node::Locked,
+            (Some(secrets), Some(key)) => secrets
+                .iter()
+                .filter_map(|entry| {
+                    let iteration = entry["iteration"].as_i64().unwrap_or(0);
+                    let plain = key.decrypt(entry["secret"].as_str()?)?;
+                    Some((iteration, serde_json::from_str::<Value>(&plain).ok()?))
+                })
+                .max_by_key(|(iteration, _)| *iteration)
+                .map_or(Node::Locked, |(_, value)| Node::Value(value)),
+        }
     }
 
     fn node_file(&self, path: &Path) -> Option<Value> {
@@ -411,13 +406,12 @@ impl Reader {
                     );
                 };
                 let (passphrase, passphrase_issue) = password_strategy(&strategy["password"]);
-                let issue = if kind == "certificateFile" {
-                    Some((
+                let issue = match kind {
+                    "certificateFile" => Some((
                         "auth_type",
                         "XPipe usava anche un certificato SSH, non supportato da Scampi".to_owned(),
-                    ))
-                } else {
-                    passphrase_issue.map(|issue| ("key_path", format!("passphrase: {issue}")))
+                    )),
+                    _ => passphrase_issue.map(|issue| ("key_path", format!("passphrase: {issue}"))),
                 };
                 let path = self.resolve_path(file);
                 (SshAuth::Key { path, passphrase }, issue)

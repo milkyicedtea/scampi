@@ -181,15 +181,10 @@ pub fn parse_legacy_ini(text: &str) -> Settings {
 }
 
 fn unquote(value: &str) -> &str {
-    if value.len() >= 2 {
-        let bytes = value.as_bytes();
-        if (bytes[0] == b'"' && bytes[value.len() - 1] == b'"')
-            || (bytes[0] == b'\'' && bytes[value.len() - 1] == b'\'')
-        {
-            return &value[1..value.len() - 1];
-        }
+    match value.as_bytes() {
+        [b'"', .., b'"'] | [b'\'', .., b'\''] => &value[1..value.len() - 1],
+        _ => value,
     }
-    value
 }
 
 /// Decode Qt's INI string escapes (`QSettingsPrivate::iniUnescapedString`):

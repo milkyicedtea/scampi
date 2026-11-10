@@ -207,14 +207,15 @@ impl BwClient {
                     return Ok(Self { session });
                 }
             }
-            if code.is_none() && login_requires_two_factor(&output) {
-                return Err(format!(
-                    "{TWO_FACTOR_PREFIX}{}",
-                    last_line(&output.stderr, "verifica in due passaggi richiesta")
-                ));
-            }
-            if code.is_some() {
-                return Err(last_line(&output.stderr, "login Bitwarden fallito"));
+            match code {
+                None if login_requires_two_factor(&output) => {
+                    return Err(format!(
+                        "{TWO_FACTOR_PREFIX}{}",
+                        last_line(&output.stderr, "verifica in due passaggi richiesta")
+                    ));
+                }
+                Some(_) => return Err(last_line(&output.stderr, "login Bitwarden fallito")),
+                None => {}
             }
         }
 

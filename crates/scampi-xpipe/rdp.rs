@@ -45,20 +45,27 @@ impl Reader {
                 .filter(|id| *id != LOCAL_MACHINE)
                 .map(str::to_owned)
         });
-        if let Some(gateway) = store["gateway"].as_str().filter(|id| *id != LOCAL_MACHINE) {
-            let name = self.entry_name(gateway);
-            if self.store(gateway).as_ref().and_then(|g| g["type"].as_str()) == Some("rdpGateway")
-            {
-                mark(
-                    &mut connection,
-                    "host",
-                    &format!("XPipe usava il gateway RD «{name}», non supportato da Scampi"),
-                );
-            } else {
-                mark_tunnel(&mut connection, &name);
+        match (
+            store["gateway"].as_str().filter(|id| *id != LOCAL_MACHINE),
+            tunnel_gateway,
+        ) {
+            (Some(gateway), _) => {
+                let name = self.entry_name(gateway);
+                match self
+                    .store(gateway)
+                    .as_ref()
+                    .and_then(|g| g["type"].as_str())
+                {
+                    Some("rdpGateway") => mark(
+                        &mut connection,
+                        "host",
+                        &format!("XPipe usava il gateway RD «{name}», non supportato da Scampi"),
+                    ),
+                    _ => mark_tunnel(&mut connection, &name),
+                }
             }
-        } else if let Some(gateway) = tunnel_gateway {
-            mark_tunnel(&mut connection, &self.entry_name(&gateway));
+            (None, Some(gateway)) => mark_tunnel(&mut connection, &self.entry_name(&gateway)),
+            (None, None) => {}
         }
 
         self.finish(&mut connection, store);
