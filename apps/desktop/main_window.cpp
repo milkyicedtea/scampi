@@ -141,7 +141,10 @@ protected:
                                          ? QColor(m_palette.red)
                                          : QColor(m_palette.overlay0);
                 painter.setPen(QPen(color, 1.4));
-                const QPointF center = close.center();
+                // QRect::center() truncates on even sizes, leaving the glyph
+                // one pixel up/left of the 14×14 hover box; use the continuous
+                // center instead.
+                const QPointF center = QRectF(close).center();
                 painter.drawLine(QPointF(center.x() - 3.5, center.y() - 3.5),
                                  QPointF(center.x() + 3.5, center.y() + 3.5));
                 painter.drawLine(QPointF(center.x() + 3.5, center.y() - 3.5),
