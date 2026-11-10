@@ -74,26 +74,6 @@ QWidget {
     font-family: "Inter", "Segoe UI", "Noto Sans", sans-serif;
     font-size: 13px;
 }
-QWidget#sidebarHeader, QWidget#sidebarToolbar {
-    background-color: @mantle;
-}
-QLabel#sidebarTitle {
-    color: @text;
-    font-size: 13px;
-    font-weight: 700;
-}
-QPushButton#addButton {
-    background-color: rgba(137, 180, 250, 0.14);
-    color: @blue;
-    border: none;
-    border-radius: 7px;
-    font-size: 16px;
-    font-weight: 600;
-    padding: 0;
-}
-QPushButton#addButton:hover {
-    background-color: rgba(137, 180, 250, 0.28);
-}
 QMenuBar {
     background-color: @mantle;
     color: @text;
@@ -157,25 +137,6 @@ QPushButton:hover {
 QPushButton:disabled {
     color: @overlay0;
     background-color: @mantle;
-}
-QPushButton#filterButton {
-    background: transparent;
-    border: 1px solid @surface1;
-    border-radius: 12px;
-    color: @subtext0;
-    font-size: 11px;
-    font-weight: 600;
-    padding: 2px 10px;
-    min-width: 28px;
-}
-QPushButton#filterButton:hover {
-    border-color: @surface2;
-    color: @text;
-}
-QPushButton#filterButton:checked {
-    background-color: rgba(137, 180, 250, 0.18);
-    border-color: rgba(137, 180, 250, 0.42);
-    color: @blue;
 }
 QTabWidget::pane {
     border: 1px solid @surface0;

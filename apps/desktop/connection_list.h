@@ -10,6 +10,7 @@
 #include "theme.h"
 
 class QAction;
+class QLabel;
 class QLineEdit;
 class QPushButton;
 class QTreeWidget;
@@ -86,7 +87,13 @@ private:
     void showContextMenu(const QPoint &position);
     bool connectionMatches(const QTreeWidgetItem *item, const QString &query) const;
     QString groupColor(const GroupRecord &group, int index) const;
+    void applyChromeStyles();
 
+    QWidget *m_header = nullptr;
+    QLabel *m_title = nullptr;
+    QWidget *m_toolbar = nullptr;
+    QWidget *m_segProto = nullptr;
+    QWidget *m_searchWrap = nullptr;
     QLineEdit *m_search = nullptr;
     QAction *m_searchIconAction = nullptr;
     QPushButton *m_addButton = nullptr;

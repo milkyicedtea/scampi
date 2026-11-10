@@ -3,6 +3,8 @@
 #include <QDragMoveEvent>
 #include <QDropEvent>
 #include <QAction>
+#include <QColor>
+#include <QFont>
 #include <QFontMetrics>
 #include <QGuiApplication>
 #include <QHBoxLayout>
@@ -438,13 +440,17 @@ ConnectionListWidget::ConnectionListWidget(QWidget *parent)
     layout->setContentsMargins(0, 0, 0, 0);
     layout->setSpacing(0);
 
-    auto *header = new QWidget(this);
+    m_header = new QWidget(this);
+    auto *header = m_header;
     header->setObjectName(QStringLiteral("sidebarHeader"));
     auto *headerLayout = new QHBoxLayout(header);
     headerLayout->setContentsMargins(10, 8, 10, 8);
-    auto *title = new QLabel(QStringLiteral("Connessioni"), header);
-    title->setObjectName(QStringLiteral("sidebarTitle"));
-    headerLayout->addWidget(title);
+    m_title = new QLabel(QStringLiteral("Connessioni"), header);
+    m_title->setObjectName(QStringLiteral("sidebarTitle"));
+    QFont titleFont;
+    titleFont.setBold(true);
+    m_title->setFont(titleFont);
+    headerLayout->addWidget(m_title);
     headerLayout->addStretch();
     m_addButton = new QPushButton(header);
     m_addButton->setObjectName(QStringLiteral("addButton"));
@@ -456,24 +462,38 @@ ConnectionListWidget::ConnectionListWidget(QWidget *parent)
     headerLayout->addWidget(m_addButton);
     layout->addWidget(header);
 
-    auto *toolbar = new QWidget(this);
+    m_toolbar = new QWidget(this);
+    auto *toolbar = m_toolbar;
     toolbar->setObjectName(QStringLiteral("sidebarToolbar"));
     auto *toolbarLayout = new QHBoxLayout(toolbar);
     toolbarLayout->setContentsMargins(10, 4, 10, 8);
     toolbarLayout->setSpacing(6);
-    m_sshFilter = new QPushButton(QStringLiteral("SSH"), toolbar);
+    // Segmented control SSH/RDP (independent, combinable toggles).
+    m_segProto = new QWidget(toolbar);
+    m_segProto->setObjectName(QStringLiteral("segProto"));
+    m_segProto->setAttribute(Qt::WA_StyledBackground, true);
+    m_segProto->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
+    auto *segLayout = new QHBoxLayout(m_segProto);
+    segLayout->setContentsMargins(2, 2, 2, 2);
+    segLayout->setSpacing(2);
+    m_sshFilter = new QPushButton(QStringLiteral("SSH"), m_segProto);
     m_sshFilter->setObjectName(QStringLiteral("filterButton"));
     m_sshFilter->setCheckable(true);
+    m_sshFilter->setFixedHeight(20);
     m_sshFilter->setCursor(Qt::PointingHandCursor);
     m_sshFilter->setToolTip(QStringLiteral("Mostra solo SSH"));
-    m_rdpFilter = new QPushButton(QStringLiteral("RDP"), toolbar);
+    m_rdpFilter = new QPushButton(QStringLiteral("RDP"), m_segProto);
     m_rdpFilter->setObjectName(QStringLiteral("filterButton"));
     m_rdpFilter->setCheckable(true);
+    m_rdpFilter->setFixedHeight(20);
     m_rdpFilter->setCursor(Qt::PointingHandCursor);
     m_rdpFilter->setToolTip(QStringLiteral("Mostra solo RDP"));
+    segLayout->addWidget(m_sshFilter);
+    segLayout->addWidget(m_rdpFilter);
     m_onlineFilter = new QPushButton(QStringLiteral("Online"), toolbar);
     m_onlineFilter->setObjectName(QStringLiteral("filterButton"));
     m_onlineFilter->setCheckable(true);
+    m_onlineFilter->setFixedHeight(24);
     m_onlineFilter->setCursor(Qt::PointingHandCursor);
     m_onlineFilter->setToolTip(QStringLiteral("Mostra solo connessioni raggiungibili"));
     m_openAllButton = new QPushButton(toolbar);
@@ -487,14 +507,17 @@ ConnectionListWidget::ConnectionListWidget(QWidget *parent)
     m_openAllButton->setIconSize(QSize(11, 11));
     m_onlineFilter->setIcon(QIcon(dotPixmap(m_palette.green)));
     m_onlineFilter->setIconSize(QSize(10, 10));
-    toolbarLayout->addWidget(m_sshFilter);
-    toolbarLayout->addWidget(m_rdpFilter);
+    for (QPushButton *button : {m_sshFilter, m_rdpFilter, m_onlineFilter, m_openAllButton}) {
+        button->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
+    }
+    toolbarLayout->addWidget(m_segProto);
     toolbarLayout->addStretch();
     toolbarLayout->addWidget(m_openAllButton);
     toolbarLayout->addWidget(m_onlineFilter);
     layout->addWidget(toolbar);
 
-    auto *searchWrap = new QWidget(this);
+    m_searchWrap = new QWidget(this);
+    auto *searchWrap = m_searchWrap;
     auto *searchLayout = new QHBoxLayout(searchWrap);
     searchLayout->setContentsMargins(10, 0, 10, 10);
     m_search = new QLineEdit(searchWrap);
@@ -577,6 +600,7 @@ ConnectionListWidget::ConnectionListWidget(QWidget *parent)
             &ConnectionListWidget::newConnectionRequested);
     connect(m_openAllButton, &QPushButton::clicked, this,
             &ConnectionListWidget::openAllRequested);
+    applyChromeStyles();
 }
 
 void ConnectionListWidget::setSnapshot(const Snapshot &snapshot) {
@@ -603,7 +627,82 @@ void ConnectionListWidget::applyPalette(const Palette &palette) {
     if (m_onlineFilter != nullptr) {
         m_onlineFilter->setIcon(QIcon(dotPixmap(palette.green)));
     }
+    applyChromeStyles();
     m_tree->viewport()->update();
+}
+
+void ConnectionListWidget::applyChromeStyles() {
+    const Palette &p = m_palette;
+    const auto rgba = [](const QString &hex, double alpha) {
+        const QColor c(hex);
+        return QStringLiteral("rgba(%1, %2, %3, %4)")
+            .arg(c.red())
+            .arg(c.green())
+            .arg(c.blue())
+            .arg(alpha);
+    };
+    const QString mantleBg = QStringLiteral("background-color: %1;").arg(p.mantle);
+    m_header->setStyleSheet(mantleBg);
+    m_toolbar->setStyleSheet(mantleBg);
+    m_searchWrap->setStyleSheet(mantleBg);
+    m_title->setStyleSheet(
+        QStringLiteral("color: %1; background: transparent;").arg(p.text));
+    m_addButton->setStyleSheet(
+        QStringLiteral("QPushButton { background-color: %1; color: %2; border: none;"
+                       " border-radius: 7px; font-size: 16px; font-weight: 600;"
+                       " padding: 0px; margin: 0px; }"
+                       " QPushButton:hover { background-color: %3; }")
+            .arg(rgba(p.blue, 0.14), p.blue, rgba(p.blue, 0.28)));
+    m_segProto->setStyleSheet(
+        QStringLiteral("QWidget#segProto { background-color: %1; border: 1px solid %2;"
+                       " border-radius: 12px; }")
+            .arg(p.base, p.surface0));
+    const auto segCss = [&](const QString &color) {
+        return QStringLiteral(
+                   "QPushButton { background-color: transparent; color: %1; border: none;"
+                   " border-radius: 10px; padding: 0px 10px; min-width: 26px;"
+                   " font-size: 11px; font-weight: 600; letter-spacing: 0.5px; }"
+                   " QPushButton:hover { color: %2; }"
+                   " QPushButton:checked { background-color: %3; color: %4; }")
+            .arg(p.overlay0, p.subtext0, rgba(color, 0.20), color);
+    };
+    m_sshFilter->setStyleSheet(segCss(p.blue));
+    m_rdpFilter->setStyleSheet(segCss(p.mauve));
+    m_onlineFilter->setStyleSheet(
+        QStringLiteral("QPushButton { background-color: transparent; color: %1;"
+                       " border: 1px solid %2; border-radius: 12px; padding: 0px 10px;"
+                       " min-width: 48px; font-size: 11px; font-weight: 600; }"
+                       " QPushButton:hover { border-color: %3; }"
+                       " QPushButton:checked { background-color: %4;"
+                       " border: 1px solid %5; color: %6; }")
+            .arg(p.subtext0, p.surface1, p.surface2, rgba(p.green, 0.12),
+                 rgba(p.green, 0.40), p.green));
+    m_openAllButton->setStyleSheet(
+        QStringLiteral("QPushButton { background-color: transparent; color: %1;"
+                       " border: 1px solid %2; border-radius: 12px; padding: 0px 10px;"
+                       " min-width: 14px; font-size: 11px; font-weight: 600; }"
+                       " QPushButton:hover { background-color: %3; border-color: %4; }")
+            .arg(p.green, p.surface1, rgba(p.green, 0.12), rgba(p.green, 0.40)));
+    m_search->setStyleSheet(
+        QStringLiteral("QLineEdit { background-color: %1; border: 1px solid %2;"
+                       " border-radius: 8px; padding: 6px 8px; color: %3; }"
+                       " QLineEdit:hover { border-color: %4; }"
+                       " QLineEdit:focus { border-color: %5; }")
+            .arg(p.base, p.surface0, p.text, p.surface1, p.blue));
+
+    // Remmona: setMinimumWidth(180) (main_window.py:183). Also never below what
+    // the header/toolbar rows need, so the buttons cannot overlap. Polish first:
+    // the stylesheets above change the buttons' size hints.
+    for (QWidget *row : {m_header, m_toolbar}) {
+        row->ensurePolished();
+        for (QWidget *child : row->findChildren<QWidget *>()) {
+            child->ensurePolished();
+        }
+        row->layout()->invalidate();
+    }
+    const int needed = qMax(m_header->layout()->minimumSize().width(),
+                            m_toolbar->layout()->minimumSize().width());
+    setMinimumWidth(qMax(180, needed));
 }
 
 void ConnectionListWidget::focusSearch() {
