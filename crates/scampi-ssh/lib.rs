@@ -475,7 +475,7 @@ pub struct SshSession {
     status: Arc<AtomicU8>,
     error: Arc<Mutex<Option<String>>>,
     host_keys: HostKeySlots,
-    tmux_session: Option<String>,
+    tmux_wheel: Arc<AtomicBool>,
     known_hosts_path: Option<PathBuf>,
     sftp: Option<SftpClient>,
     thread: Option<JoinHandle<()>>,
@@ -493,8 +493,11 @@ impl SshSession {
 
         let thread_status = Arc::clone(&status);
         let thread_error = Arc::clone(&error);
-        let thread_host_keys = host_keys.clone();
-        let tmux_session = config.tmux_session.clone();
+        let tmux_wheel = Arc::new(AtomicBool::new(false));
+        let slots = WorkerSlots {
+            host_keys: host_keys.clone(),
+            tmux_wheel: Arc::clone(&tmux_wheel),
+        };
         let known_hosts_path = config.known_hosts_path.clone();
         let thread = thread::Builder::new()
             .name("scampi-ssh".to_owned())
@@ -506,7 +509,7 @@ impl SshSession {
                     sftp_rx,
                     thread_status,
                     thread_error,
-                    thread_host_keys,
+                    slots,
                 );
             })
             .map_err(|e| format!("could not start SSH thread: {e}"))?;
@@ -518,7 +521,7 @@ impl SshSession {
             status,
             error,
             host_keys,
-            tmux_session,
+            tmux_wheel,
             known_hosts_path,
             sftp: Some(SftpClient { sender: sftp_tx }),
             thread: Some(thread),
@@ -610,10 +613,10 @@ impl SshSession {
             .is_ok()
     }
 
-    /// Route wheel lines to tmux copy-mode. Returns false when no tmux session
-    /// exists, so the caller can fall back to local scrollback.
+    /// Route wheel lines to tmux copy-mode. Returns false when the target has
+    /// no usable tmux, so the caller falls back to local scrollback.
     pub fn scroll(&self, lines: i32) -> bool {
-        if self.tmux_session.is_none() || lines == 0 {
+        if lines == 0 || !self.tmux_wheel.load(Ordering::SeqCst) {
             return false;
         }
         self.commands.send(Command::Scroll { lines }).is_ok()
@@ -775,6 +778,14 @@ struct HostKeySlots {
     verified: Arc<Mutex<Option<PublicKey>>>,
 }
 
+/// What the worker publishes back to `SshSession` besides status and error.
+#[derive(Clone, Default)]
+struct WorkerSlots {
+    host_keys: HostKeySlots,
+    /// Set once the target's tmux can scroll through copy-mode.
+    tmux_wheel: Arc<AtomicBool>,
+}
+
 struct ClientHandler {
     host: String,
     port: u16,
@@ -868,7 +879,7 @@ fn run(
     sftp: tokio_mpsc::UnboundedReceiver<SftpRequest>,
     status: Arc<AtomicU8>,
     error: Arc<Mutex<Option<String>>>,
-    host_keys: HostKeySlots,
+    slots: WorkerSlots,
 ) {
     let runtime = match tokio::runtime::Builder::new_current_thread()
         .enable_all()
@@ -891,7 +902,7 @@ fn run(
         output,
         sftp,
         &status,
-        host_keys,
+        slots,
     ));
     match result {
         Ok(()) => {
@@ -917,14 +928,14 @@ async fn run_async(
     output: mpsc::Sender<Vec<u8>>,
     sftp: tokio_mpsc::UnboundedReceiver<SftpRequest>,
     status: &Arc<AtomicU8>,
-    host_keys: HostKeySlots,
+    slots: WorkerSlots,
 ) -> Result<()> {
     let reason = Arc::new(Mutex::new(None));
     let target_handler = ClientHandler {
         host: config.host.clone(),
         port: config.port,
         reason: Arc::clone(&reason),
-        host_keys,
+        host_keys: slots.host_keys,
         known_hosts_path: config.known_hosts_path.clone(),
     };
     let client_config = Arc::new(client::Config {
@@ -1006,6 +1017,14 @@ async fn run_async(
             let message = format!("SFTP non disponibile: {error}");
             tokio::spawn(sftp_error_worker(sftp, message));
         }
+    }
+
+    if config.tmux_session.is_some() {
+        let version = remote_tmux_version(&session).await;
+        slots.tmux_wheel.store(
+            version.is_some() && tmux_supports_copy_mode_wheel(version.as_deref()),
+            Ordering::SeqCst,
+        );
     }
 
     let channel = session
@@ -1712,6 +1731,30 @@ fn drain_pump(
             state.warned_fail = true;
         }
     }
+}
+
+/// `tmux -V` output when tmux is on the exec PATH (the lookup the attach
+/// command uses), `None` when it is missing or the probe times out.
+async fn remote_tmux_version(session: &client::Handle<ClientHandler>) -> Option<String> {
+    let probe = async {
+        let mut channel = session.channel_open_session().await.ok()?;
+        channel.exec(true, "tmux -V").await.ok()?;
+        let mut output = Vec::new();
+        let mut exit_status = None;
+        while let Some(message) = channel.wait().await {
+            match message {
+                ChannelMsg::Data { data } => output.extend_from_slice(&data),
+                ChannelMsg::ExitStatus { exit_status: code } => exit_status = Some(code),
+                ChannelMsg::Close => break,
+                _ => {}
+            }
+        }
+        (exit_status == Some(0)).then(|| String::from_utf8_lossy(&output).trim().to_owned())
+    };
+    tokio::time::timeout(Duration::from_secs(5), probe)
+        .await
+        .ok()
+        .flatten()
 }
 
 async fn open_sftp(session: &client::Handle<ClientHandler>) -> Result<SftpSession> {

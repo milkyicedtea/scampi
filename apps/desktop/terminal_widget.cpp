@@ -1016,6 +1016,9 @@ void TerminalWidget::keyPressEvent(QKeyEvent *event) {
     if (m_ssh != nullptr && m_running) {
         const QByteArray bytes = encodeKey(event);
         if (!bytes.isEmpty()) {
+            if (m_frame != nullptr && m_frame->display_offset > 0) {
+                scrollDisplay(static_cast<int>(m_frame->display_offset));
+            }
             scampi_ssh_write(m_ssh,
                              reinterpret_cast<const uint8_t *>(bytes.constData()),
                              static_cast<size_t>(bytes.size()));
@@ -1481,13 +1484,19 @@ void TerminalWidget::scrollDisplay(int lines) {
 }
 
 void TerminalWidget::wheelEvent(QWheelEvent *event) {
+    const int delta = event->angleDelta().y();
+    if (delta == 0) {
+        // Horizontal/touchpad-only deltas must not become a scroll-down.
+        QWidget::wheelEvent(event);
+        return;
+    }
     if (remoteMouseMode() && !(event->modifiers() & Qt::ShiftModifier)) {
-        sendWheelEvent(event->angleDelta().y(), event->position());
+        sendWheelEvent(delta, event->position());
         event->accept();
         return;
     }
     if (m_terminal != nullptr) {
-        const int lines = event->angleDelta().y() > 0 ? -3 : 3;
+        const int lines = delta > 0 ? -3 : 3;
         if (m_ssh != nullptr && scampi_ssh_scroll(m_ssh, lines) == 0) {
             event->accept();
             return;

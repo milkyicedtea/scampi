@@ -192,8 +192,10 @@ impl TerminalSession {
         self.term.resize(self.size);
     }
 
+    /// Move the viewport: negative lines scroll back into history, positive
+    /// towards the live screen (the same sign tmux copy-mode uses).
     pub fn scroll(&mut self, lines: i32) {
-        let scroll = alacritty_terminal::grid::Scroll::Delta(lines);
+        let scroll = alacritty_terminal::grid::Scroll::Delta(lines.saturating_neg());
         self.term.scroll_display(scroll);
     }
 
@@ -447,6 +449,20 @@ mod tests {
         session.feed(b"one\r\ntwo\r\nthree\r\nfour\r\nfive");
         assert_eq!(session.text_range(0, 0, 1, 3), "one\ntwo");
         assert_eq!(session.text_range(2, 0, 2, 5), "three");
+    }
+
+    #[test]
+    fn negative_scroll_moves_into_history() {
+        let mut session = TerminalSession::new(10, 2);
+        session.feed(b"one\r\ntwo\r\nthree\r\nfour\r\nfive");
+        session.scroll(-2);
+        assert_eq!(session.frame().display_offset, 2);
+        session.scroll(-99);
+        let top = session.frame();
+        assert_eq!(top.display_offset, 3);
+        assert_eq!(text(&top, 0, 0), 'o');
+        session.scroll(99);
+        assert_eq!(session.frame().display_offset, 0);
     }
 
     #[test]

@@ -305,3 +305,13 @@ Output against the migrated Python data: `connections: 1`.
 - Toasts ported from Remmona `widgets/toast.py` (`Toast`, `ToastKind`): child of
   the main window placed above the real status bar height, fixed size (one line
   ≤ 420 px, else two), accent dot info/success/error, fade, click to dismiss.
+
+## 2026-11-11 (terminal scrollback)
+
+- Wheel scroll fixed: `SshSession::scroll` routes to tmux copy-mode only after a
+  connect-time `tmux -V` probe (≥ 2.4); without tmux it falls back to local
+  scrollback instead of swallowing the wheel.
+- `TerminalSession::scroll` follows tmux's sign (negative = into history); before,
+  wheel-up and selection auto-scroll moved the local viewport the wrong way.
+- Zero vertical wheel deltas are ignored; key presses snap the viewport back to
+  the live screen.
