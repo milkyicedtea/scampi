@@ -182,20 +182,23 @@ struct ConnectConfig {
     jump: Option<ConnectJump>,
 }
 
+/// `auth_type` decides, like Remmona: a stored `key_path` is kept when the user
+/// switches to password or agent and must then be ignored.
 fn auth_from_fields(
     auth_type: &str,
     password: Option<String>,
     key_path: Option<String>,
     passphrase: Option<String>,
 ) -> SshAuth {
-    if let Some(path) = key_path {
-        return SshAuth::Key {
-            path: PathBuf::from(path),
-            passphrase,
-        };
-    }
-    if auth_type == "agent" {
-        return SshAuth::Agent;
+    match (auth_type, key_path) {
+        ("key", Some(path)) => {
+            return SshAuth::Key {
+                path: PathBuf::from(path),
+                passphrase,
+            };
+        }
+        ("agent", _) => return SshAuth::Agent,
+        _ => {}
     }
     match password {
         Some(password) if auth_type == "keyboard-interactive" => {
@@ -2195,5 +2198,32 @@ pub extern "C" fn scampi_ssh_free(handle: *mut ScampiSsh) {
         unsafe {
             drop(Box::from_raw(handle));
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn auth_type_wins_over_a_stale_key_path() {
+        let key = || Some("/home/u/.ssh/id_rsa".to_owned());
+        let password = || Some("pw".to_owned());
+        assert!(matches!(
+            &auth_from_fields("password", password(), key(), None),
+            SshAuth::Password(value) if value == "pw"
+        ));
+        assert!(matches!(
+            auth_from_fields("agent", password(), key(), None),
+            SshAuth::Agent
+        ));
+        assert!(matches!(
+            auth_from_fields("keyboard-interactive", password(), key(), None),
+            SshAuth::KeyboardInteractive(_)
+        ));
+        assert!(matches!(
+            &auth_from_fields("key", None, key(), Some("pp".to_owned())),
+            SshAuth::Key { passphrase, .. } if passphrase.as_deref() == Some("pp")
+        ));
     }
 }
