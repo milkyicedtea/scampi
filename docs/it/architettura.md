@@ -1,0 +1,188 @@
+# Architettura
+
+Scampi mantiene la shell Qt Widgets di Remmona e sposta in Rust protocolli,
+storage, credenziali e processi esterni. Il livello C++ gestisce presentazione e
+orchestrazione; non implementa SSH, SFTP, SQLite, keyring, Bitwarden o
+emulazione del terminale.
+
+## Modello dei processi
+
+```mermaid
+flowchart LR
+    UI["Shell Qt Widgets C++\napps/desktop"]
+    ABI["ABI C\ncrates/scampi-bridge"]
+    CORE["Crate Rust\nstorage, ssh, terminal, rdp,\nbitwarden, network, credentials"]
+    DB[("scampi.db\nSQLite")]
+    KEY[("Keyring di sistema")]
+    EXT["Strumenti esterni\nbw, tailscale, xfreerdp,\nwfreerdp/mstsc, tmux"]
+
+    UI -->|"stringhe JSON"| ABI
+    ABI --> CORE
+    CORE --> DB
+    CORE --> KEY
+    CORE --> EXT
+```
+
+`scampi-bridge` espone funzioni `extern "C"`. Le funzioni che restituiscono JSON
+allocano una stringa liberata da C++ con `scampi_string_free`. Il lato Qt chiama
+queste funzioni da `apps/desktop/rust_bridge.cpp` e conserva lo stato dei widget
+in C++.
+
+Il lavoro Rust di lunga durata non blocca il thread UI:
+
+- ogni sessione SSH possiede un thread worker e un runtime tokio;
+- SFTP usa un canale subsystem separato sulla stessa sessione autenticata;
+- i frame del terminale vengono letti da un timer della UI;
+- RDP, Tailscale e Bitwarden eseguono comandi esterni e riportano il risultato.
+
+## Crate
+
+| Crate | Responsabilità |
+|---|---|
+| `scampi-core` | percorsi XDG/`APPDATA`, permessi, impostazioni TOML, migrazione QSettings INI |
+| `scampi-storage` | schema SQLite, CRUD, export/import, import del DB Remmona |
+| `scampi-credentials` | astrazione keyring, servizio `scampi`, fallback `remmona` |
+| `scampi-ssh` | login russh, host key, exec, SFTP, tunnel, chiavi |
+| `scampi-terminal` | modello schermo `alacritty_terminal`, input PTY, helper tmux |
+| `scampi-rdp` | costruzione comandi FreeRDP/mstsc, validazione, classificazione log |
+| `scampi-bitwarden` | login/sessione CLI `bw`, note sicure, sincronizzazione |
+| `scampi-network` | netinfo LAN/VPN, parsing e comandi Tailscale |
+| `scampi-reachability` | raggiungibilità TCP e confronto impronte host |
+| `scampi-bridge` | ABI C stabile per l'app Qt |
+| `scampi-cli` | comandi `migrate`, `list`, `settings`, `paths` |
+
+## Percorsi dei dati
+
+### Linux
+
+| Scopo | Percorso |
+|---|---|
+| Database | `~/.local/share/Scampi/scampi.db` |
+| Impostazioni | `~/.config/Scampi/config.toml` |
+| Log | `~/.local/share/Scampi/logs/` |
+| Ultima sessione | `~/.config/Scampi/last_session.json` |
+| Database legacy | `~/.local/share/Remmona/remmona.db` |
+| QSettings legacy | `~/.config/Remmona/Remmona.conf` |
+
+`XDG_DATA_HOME` e `XDG_CONFIG_HOME` vengono usati se assoluti.
+
+### Windows
+
+| Scopo | Percorso |
+|---|---|
+| Database, impostazioni, log | `%APPDATA%\Scampi\` |
+| Database/impostazioni legacy | `%APPDATA%\Remmona\` |
+
+`scampi-cli paths` stampa i percorsi risolti.
+
+Le directory vengono create con permessi riservati all'utente dove supportato.
+Su Unix anche database e impostazioni hanno permessi ristretti.
+
+## Storage
+
+SQLite è la fonte di verità per connessioni, gruppi, tag e collegamenti
+connessione-tag. Lo schema viene creato al primo avvio e le colonne mancanti sono
+aggiunte con `ALTER TABLE`, così i database Scampi più vecchi continuano a
+funzionare.
+
+Le connessioni SSH e RDP condividono la stessa tabella. `connection_type` vale
+`ssh` o `rdp`; le colonne solo RDP sono null per SSH. Password e passphrase non
+sono in SQLite: risiedono nel keyring di sistema, indicizzate per ID connessione
+e percorso chiave.
+
+`Storage::import_legacy` copia il database Python in un backup con timestamp, lo
+apre in sola lettura e sostituisce le tabelle di destinazione in una transazione.
+Il database Python non viene mai modificato. `scampi.db` è un file separato.
+
+## Credenziali
+
+Il servizio keyring è `scampi`. Il credential store legge prima `scampi`, poi il
+servizio Python `remmona`; un valore legacy viene copiato in avanti senza
+cancellare la voce Python. I nomi account sono compatibili con Remmona:
+
+- `conn_{connection_id}` per le password SSH
+- `key_{key_path_con_slash_sostituiti}` per le passphrase delle chiavi
+- `secret_sync_token` per il token Bitwarden
+- `secret_bw_session` per la sessione CLI Bitwarden
+
+Se il keyring non è disponibile, l'applicazione chiede le credenziali per la
+sessione corrente invece di salvarle. I segreti non vengono mai scritti in TOML,
+SQLite o nei log.
+
+## SSH, SFTP e tunnel
+
+`SshSession` possiede la connessione e un thread worker. La UI riceve i byte del
+terminale e invia i tasti tramite il bridge. Exec e SFTP usano canali SSH separati
+per non bloccare la lettura del terminale.
+
+Politica host key:
+
+- le chiavi sconosciute restano in attesa e non vengono fidate automaticamente;
+- l'utente può fidarsi di una chiave sconosciuta; viene aggiunta a `known_hosts`;
+- una chiave cambiata per un host noto non viene mai accettata o sovrascritta;
+- le impronte sono locali per la UI di raggiungibilità e non vengono inviate a
+  Bitwarden.
+
+Le liste SFTP scartano `.`/`..`, nomi con separatori di percorso, percorsi
+assoluti e nomi vuoti prima di raggiungere la UI.
+
+I tunnel creano un listener locale e un canale direct-tcpip per ogni connessione
+locale accettata. I contatori di byte sono aggiornati a ogni blocco. Fermare un
+tunnel chiude listener e relay e rimuove le statistiche.
+
+## Terminale
+
+`scampi-terminal` usa `alacritty_terminal` come modello schermo. Il widget Qt
+legge i frame, disegna le celle, invia tasti e ridimensionamenti e gestisce
+selezione e appunti. Gli helper tmux traducono eventi rotella e copy-mode senza
+xterm.js.
+
+Regole di paste upload e drag-and-drop vivono in helper Rust, testabili senza
+aprire finestre.
+
+## RDP
+
+RDP è un backend a processo esterno:
+
+- Linux: `xfreerdp`
+- Windows: `wfreerdp` se disponibile, altrimenti `mstsc`
+
+La configurazione viene validata prima dell'avvio. La password usa il meccanismo
+della piattaforma e non finisce nei log. Exit code e coda del log RDP vengono
+classificati in messaggi comprensibili.
+
+## Bitwarden
+
+La CLI ufficiale `bw` sostituisce il client crypto Python. Scampi:
+
+- configura il server cloud o un URL self-hosted HTTPS;
+- effettua login con password e metodo/codice 2FA opzionali;
+- conserva la sessione CLI sbloccata nel keyring;
+- elenca, crea, modifica ed elimina note sicure `[Scampi]` / `[Remmona]`;
+- sanitizza i campi importati prima di SQLite e delle command line;
+- risolve i conflitti con il timestamp `updated_at` più recente;
+- esclude i campi locali `last_error`, `last_error_at`, `host_fingerprint`.
+
+La CLI deve essere installata (`bw`). L'app non implementa il protocollo
+crittografico Bitwarden.
+
+## Stato rete
+
+`scampi-network` interpreta `tailscale status --json`, preferendo
+`Self.TailscaleIPs` e ripiegando sulla lista top-level. Accetta valori `Self` non
+oggetto emessi da alcune versioni della CLI. I comandi `tailscale up/down` sono
+invocati direttamente: servono permessi operator e Scampi non esegue `sudo` o
+`pkexec`.
+
+## Livelli di test
+
+| Livello | Comando |
+|---|---|
+| Test Rust unitari/parity | `cargo test --workspace --all-targets` |
+| Server SSH/SFTP/tunnel finto | incluso in `cargo test` |
+| Test UI Qt offscreen | `ctest --test-dir build-release` |
+| Test live opzionali | test ignorati, vedi [Test di integrazione](test-integrazione.md) |
+
+Il server SSH finto copre autenticazione, host key, SFTP, tunnel, contatori e
+cleanup senza rete. I test UI usano `QT_QPA_PLATFORM=offscreen` e non mostrano
+finestre.

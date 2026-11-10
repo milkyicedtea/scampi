@@ -1,0 +1,186 @@
+# Architecture
+
+Scampi keeps the mature Qt Widgets shell from Remmona and moves protocol,
+storage, credential, and process work into Rust. The C++ layer is a presentation
+and orchestration shell; it does not implement SSH, SFTP, SQLite, keyring,
+Bitwarden, or terminal emulation.
+
+## Process model
+
+```mermaid
+flowchart LR
+    UI["Qt Widgets C++ shell\napps/desktop"]
+    ABI["C ABI\ncrates/scampi-bridge"]
+    CORE["Rust crates\nstorage, ssh, terminal, rdp,\nbitwarden, network, credentials"]
+    DB[("scampi.db\nSQLite")]
+    KEY[("OS keyring")]
+    EXT["External tools\nbw, tailscale, xfreerdp,\nwfreerdp/mstsc, tmux"]
+
+    UI -->|"JSON strings"| ABI
+    ABI --> CORE
+    CORE --> DB
+    CORE --> KEY
+    CORE --> EXT
+```
+
+`scampi-bridge` exposes `extern "C"` functions. JSON-returning functions allocate
+a string that C++ releases with `scampi_string_free`. The Qt side calls these
+functions from `apps/desktop/rust_bridge.cpp` and keeps widget state in C++.
+
+Long-lived Rust work runs outside the UI thread:
+
+- SSH sessions own a worker thread and a tokio runtime.
+- SFTP uses a separate subsystem channel on the same authenticated SSH session.
+- Terminal frames are polled by the UI timer.
+- RDP, Tailscale, and Bitwarden run external commands and report results back.
+
+## Crates
+
+| Crate | Responsibility |
+|---|---|
+| `scampi-core` | XDG/`APPDATA` paths, permissions, TOML settings, legacy QSettings INI migration |
+| `scampi-storage` | SQLite schema, CRUD, export/import, legacy Remmona DB import |
+| `scampi-credentials` | Keyring abstraction, `scampi` service, `remmona` fallback |
+| `scampi-ssh` | russh login, host keys, exec, SFTP, tunnels, key generation/import/export |
+| `scampi-terminal` | `alacritty_terminal` screen model, PTY input, tmux scroll helpers |
+| `scampi-rdp` | FreeRDP/mstsc command construction, config validation, log classification |
+| `scampi-bitwarden` | `bw` CLI login/session, secure-note payloads, two-way sync |
+| `scampi-network` | LAN/VPN netinfo, Tailscale status parsing and commands |
+| `scampi-reachability` | TCP reachability, host fingerprint comparison |
+| `scampi-bridge` | Stable C ABI for the Qt application |
+| `scampi-cli` | `migrate`, `list`, `settings`, and `paths` commands |
+
+## Data locations
+
+### Linux
+
+| Purpose | Path |
+|---|---|
+| Database | `~/.local/share/Scampi/scampi.db` |
+| Settings | `~/.config/Scampi/config.toml` |
+| Logs | `~/.local/share/Scampi/logs/` |
+| Last session | `~/.config/Scampi/last_session.json` |
+| Legacy database | `~/.local/share/Remmona/remmona.db` |
+| Legacy QSettings | `~/.config/Remmona/Remmona.conf` |
+
+`XDG_DATA_HOME` and `XDG_CONFIG_HOME` are honoured when absolute.
+
+### Windows
+
+| Purpose | Path |
+|---|---|
+| Database, settings, logs | `%APPDATA%\Scampi\` |
+| Legacy database/settings | `%APPDATA%\Remmona\` |
+
+`scampi-cli paths` prints the resolved paths for the current process.
+
+Directories are created with user-only permissions where the platform supports
+it. The database and settings files are also permission-restricted on Unix.
+
+## Storage
+
+SQLite is the source of truth for connections, groups, tags, and connection-tag
+links. The schema is created on first open and missing columns are added with
+`ALTER TABLE` so older Scampi databases keep working.
+
+Connections contain SSH and RDP fields in one table. `connection_type` is `ssh`
+or `rdp`; RDP-only columns are null for SSH entries. Passwords and passphrases
+are not stored in SQLite. They live in the OS keyring, keyed by connection ID and
+key path.
+
+`Storage::import_legacy` copies the Python database to a timestamped backup,
+reads only, and replaces the target tables in one transaction. The Python
+database is never opened for writing. `scampi.db` is a separate file.
+
+## Credentials
+
+The keyring service is `scampi`. The Rust store first reads `scampi`, then falls
+back to the Python service `remmona`; a legacy hit is copied forward without
+deleting the Python entry. Account names are compatible with Remmona:
+
+- `conn_{connection_id}` for SSH connection passwords
+- `key_{key_path_with_slashes_replaced}` for key passphrases
+- `secret_sync_token` for the Bitwarden sync token
+- `secret_bw_session` for the Bitwarden CLI session
+
+If no keyring backend is available, the application prompts for credentials for
+the current session instead of storing them. Secrets are never written to TOML,
+SQLite, or logs.
+
+## SSH, SFTP, and tunnels
+
+`SshSession` owns the connection and a worker thread. The UI receives terminal
+bytes and sends keystrokes through the bridge. Exec and SFTP requests use
+separate SSH channels so they do not block terminal reads.
+
+Host-key policy:
+
+- Unknown keys become pending and are not trusted automatically.
+- The user may trust an unknown key; it is appended to `known_hosts`.
+- A changed key for a known host is never trusted or overwritten automatically.
+- Fingerprints are stored locally for reachability display only; they are not
+  written to Bitwarden.
+
+SFTP listings reject `.`/`..`, names containing path separators, absolute paths,
+and empty names before they reach the UI.
+
+Tunnels create a local listener and one direct-tcpip channel per accepted local
+connection. Byte counters are updated per chunk. Stopping a tunnel aborts its
+listeners and removes its statistics.
+
+## Terminal
+
+`scampi-terminal` uses `alacritty_terminal` as the screen model. The Qt widget
+polls frames, paints cells, sends keyboard input and resizes, and keeps its own
+selection/clipboard presentation. tmux scroll helpers translate wheel events and
+tmux copy-mode state without requiring xterm.js.
+
+Paste upload and drag-and-drop rules live in Rust helpers so filename and size
+validation are testable without a window.
+
+## RDP
+
+RDP is an external-process backend:
+
+- Linux: `xfreerdp` (configurable via the existing backend detection)
+- Windows: `wfreerdp` when available, otherwise `mstsc`
+
+Configuration is validated before launch. Password protection uses the platform
+mechanism; passwords are never placed in logs. Exit codes and the tail of the
+RDP log are classified into user-facing errors.
+
+## Bitwarden
+
+The official `bw` CLI replaces the Python end-to-end crypto client. Scampi:
+
+- configures the cloud server or a self-hosted HTTPS URL
+- logs in with password and optional 2FA method/code
+- stores the unlocked CLI session in the OS keyring
+- lists, creates, edits, and deletes `[Scampi]` / `[Remmona]` secure notes
+- sanitizes pulled fields before they reach SQLite or command lines
+- resolves conflicts using the newer `updated_at` timestamp
+- excludes local-only `last_error`, `last_error_at`, and `host_fingerprint`
+
+The CLI must be installed (`bw`). The app does not implement the Bitwarden
+cryptographic protocol itself.
+
+## Network status
+
+`scampi-network` parses `tailscale status --json`, preferring `Self.TailscaleIPs`
+and falling back to the top-level list. It accepts non-object `Self` values
+emitted by some CLI versions. Mutating commands (`tailscale up/down`) are invoked
+directly; operator permission is required, and no `sudo`/`pkexec` prompt is
+performed by Scampi.
+
+## Testing layers
+
+| Layer | Command |
+|---|---|
+| Rust unit/parity tests | `cargo test --workspace --all-targets` |
+| Fake SSH/SFTP/tunnel server | included in `cargo test` |
+| Qt UI tests (offscreen) | `ctest --test-dir build-release` |
+| Opt-in live SSH/vault | ignored tests, see [Integration testing](integration-testing.md) |
+
+The fake SSH server exercises authentication, host-key changes, SFTP listings,
+tunnel forwarding, counters, and cleanup without network access. UI tests use
+`QT_QPA_PLATFORM=offscreen`; they never show a window.

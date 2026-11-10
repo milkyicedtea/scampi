@@ -1,0 +1,244 @@
+# Guida utente
+
+Scampi è un client desktop SSH e RDP. La GUI è `scampi`; la CLI complementare è
+`scampi-cli`.
+
+## Installazione e avvio
+
+### Linux
+
+Compila e installa in `/usr`:
+
+```bash
+cmake -S . -B build-release -DCMAKE_BUILD_TYPE=Release
+cmake --build build-release -j"$(nproc)"
+sudo cmake --install build-release --prefix /usr
+```
+
+Dipendenze runtime: Qt 6 Widgets/Svg, D-Bus e glibc. Strumenti opzionali:
+
+- `xfreerdp` per RDP
+- `tmux` per sessioni terminale persistenti
+- `bw` per Bitwarden
+- `tailscale` per stato rete e controllo exit node
+
+Il pacchetto Arch è in `packaging/arch`.
+
+### Windows
+
+Segui le istruzioni MSVC in `packaging/windows/README.md`. Lo script attuale
+produce un pacchetto portabile `dist/scampi-windows-x64.zip`; la GUI è
+`scampi.exe` e la CLI è `scampi-cli.exe`. `wfreerdp`/`mstsc`, `bw` e `tailscale`
+vengono rilevati a runtime.
+
+## Primo avvio e migrazione
+
+Scampi usa directory dati e configurazione proprie (`Scampi`) e non modifica
+l'installazione Python Remmona.
+
+Per importare database e impostazioni:
+
+```bash
+scampi-cli migrate
+scampi-cli list
+```
+
+La migrazione copia il database legacy in un backup con timestamp, importa in un
+nuovo `scampi.db` e converte il QSettings INI in `config.toml` quando presente.
+I dati Scampi esistenti vengono sostituiti, non duplicati. Dettagli, opzioni e
+rollback sono in [Migrazione da Remmona](migrazione-remmona.md).
+
+Senza migrazione l'app parte con database vuoto e impostazioni predefinite.
+
+## Connessioni
+
+La sidebar raggruppa le connessioni e mostra lo stato di raggiungibilità. Toolbar
+e menu contestuale permettono creazione, modifica, duplicazione, pin, eliminazione,
+SFTP, tunnel e connessione.
+
+Scorciatoie da tastiera:
+
+| Scorciatoia | Azione |
+|---|---|
+| `Ctrl+Return` | Connetti la connessione selezionata |
+| `Ctrl+D` | Disconnetti/chiudi la scheda corrente |
+| `Ctrl+F` | Apri SFTP per la connessione selezionata |
+| `Ctrl+B` | Mostra/nascondi barra laterale |
+| `Ctrl+K` | Command palette |
+| `Ctrl+T` | Gestione tunnel |
+| `Ctrl+Shift+K` | Gestione chiavi SSH |
+| `Ctrl+Shift+F` | Cerca nella sidebar |
+
+### Connessione SSH
+
+Campi richiesti:
+
+- nome
+- host e porta (default 22)
+- username
+- autenticazione: password, file chiave, SSH agent o keyboard-interactive
+- passphrase chiave opzionale
+- jump host opzionale
+- gruppo, descrizione e colore opzionali
+
+Le chiavi SSH possono essere scelte dal disco. Il key manager può generare,
+importare, ispezionare, esportare la chiave pubblica ed eliminare chiavi gestite.
+Password e passphrase sono nel keyring di sistema; se non disponibile, Scampi le
+chiede solo per la sessione corrente.
+
+### Jump host
+
+Un jump host è un'altra connessione SSH salvata. Scampi si connette al jump host,
+apre un canale direct-tcpip e autentica il target attraverso quel canale. Target e
+jump host possono avere utente, porta e metodo di autenticazione diversi.
+
+### Host key
+
+Alla prima connessione una host key sconosciuta resta in attesa. Verifica
+l'impronta con il server prima di fidarti. Accettarla la aggiunge al
+`known_hosts` di Scampi.
+
+Una chiave cambiata per un host già noto viene rifiutata e non sostituita in
+silenzio. Risolvi il cambio manualmente prima di riconnetterti.
+
+## Terminale
+
+Ogni connessione SSH apre una scheda terminale. Le schede mostrano stato e
+statistiche della sessione. Chiudere una scheda termina la sessione SSH; le schede
+SFTP e tunnel collegate vengono chiuse.
+
+Comportamento supportato:
+
+- output UTF-8 e layout di caratteri larghi/combinati
+- propagazione del resize al PTY
+- selezione e copia/incolla
+- rotella e integrazione tmux copy-mode
+- upload drag-and-drop nella directory SFTP corrente, con limiti di dimensione
+  e nome
+- creazione e riconnessione opzionale a sessioni tmux
+- temi terminale applicati alle nuove sessioni
+
+Il motore terminale è nativo (`alacritty_terminal`), non un browser incorporato.
+
+## SFTP
+
+Apri SFTP da una scheda SSH connessa o dalla sidebar. Il browser supporta:
+
+- navigazione directory e refresh
+- upload e download
+- rinomina, eliminazione e nuova directory
+- coda trasferimenti con progresso e annullamento
+- upload drag-and-drop e da appunti
+- validazione del nome prima della richiesta al server
+
+SFTP usa un canale separato sulla sessione SSH autenticata e non blocca il
+terminale.
+
+## Tunnel
+
+La finestra tunnel crea port forwarding locale:
+
+- porta locale, oppure `0` per una porta effimera
+- host e porta remoti
+- descrizione e target salvato opzionali
+
+I tunnel mostrano contatori di byte live. Fermare un tunnel chiude listener e
+relay attivi. I tunnel salvati sono preferenze, non processi persistenti: vanno
+riavviati dopo il riavvio di Scampi.
+
+## RDP
+
+Crea una connessione di tipo RDP con host Windows, porta, username, dominio,
+risoluzione, fullscreen, policy certificato, modalità rete e sicurezza.
+
+Scampi avvia un backend RDP esterno:
+
+- Linux: `xfreerdp`
+- Windows: `wfreerdp` se installato, altrimenti `mstsc`
+
+La scheda RDP mostra stato backend e coda del log. Backend mancante, errori
+certificato e autenticazione fallita vengono classificati in messaggi leggibili.
+
+## Bitwarden e Vaultwarden
+
+Installa la CLI ufficiale `bw`. Nella finestra Bitwarden:
+
+1. Scegli cloud o self-hosted.
+2. Per self-hosted inserisci un URL `https://`.
+3. Inserisci email e password.
+4. Completa la verifica 2FA se richiesta.
+
+Scampi salva solo la sessione CLI sbloccata nel keyring di sistema. Crea note
+sicure `[Scampi]` per le connessioni e legge note legacy `[Remmona]`. La
+sincronizzazione passa dalla CLI.
+
+I campi importati vengono sanitizzati: caratteri di controllo, valori non stringa,
+porte non valide e flag pin non validi vengono scartati. Errori e impronte host
+locali non vengono caricati.
+
+Se `bw` manca, il login mostra un messaggio di installazione; le connessioni
+locali continuano a funzionare.
+
+## Tailscale
+
+Se `tailscale` è installato, dashboard e barra di stato mostrano stato backend e
+indirizzo IPv4 Tailscale. La dashboard può richiedere `tailscale up` o
+`tailscale down`.
+
+Tailscale richiede normalmente che l'utente Scampi sia operator. Scampi non
+esegue `sudo` o `pkexec`; gli errori di permesso includono il suggerimento
+operator. Configura l'accesso operator con le istruzioni di Tailscale.
+
+## Impostazioni, log e ripristino sessione
+
+Le impostazioni sono TOML nel percorso config di Scampi:
+
+```bash
+scampi-cli settings
+scampi-cli paths
+```
+
+Le impostazioni includono tema, dimensione finestra, splitter, conferma
+eliminazione, URL/email/SSL Bitwarden, keepalive e algoritmi SSH legacy, gruppi
+compressi, chiavi gestite e tunnel salvati.
+
+I log sono nella directory dati Scampi. I segreti non vengono mai registrati.
+
+All'avvio Scampi ripristina l'elenco delle sessioni SSH precedenti da
+`last_session.json` dopo un breve ritardo. Credenziali mancanti generano una
+richiesta. Il file di sessione legacy Remmona non viene importato.
+
+## Risoluzione problemi
+
+### Keyring non disponibile
+
+Credenziali e sessione Bitwarden non possono essere salvate. Scampi continua a
+funzionare e le chiede di nuovo quando servono. Verifica Secret
+Service/libsecret su Linux.
+
+### `bw` non trovato
+
+Installa Bitwarden CLI e assicurati che `bw` sia nel `PATH` della sessione
+desktop, non solo della shell interattiva.
+
+### La finestra RDP non si apre
+
+Verifica `xfreerdp` (Linux) o `wfreerdp`/`mstsc` (Windows) e la coda log della
+scheda RDP. Su Wayland verifica che il compositor permetta la finestra esterna.
+
+### Il toggle Tailscale viene rifiutato
+
+Scampi non è operator o il backend non è attivo. Esegui `tailscale status` e
+configura l'accesso operator. Scampi non eleva i privilegi.
+
+### Una vecchia host key è cambiata
+
+Non cancellare la voce `known_hosts` senza verificare. Controlla la nuova
+impronta con l'amministratore del server. Scampi rifiuta le chiavi cambiate per
+progettazione.
+
+### La migrazione non ha importato le impostazioni
+
+`scampi-cli migrate` legge `Remmona.conf`. Su Windows QSettings nativo può
+risiedere nel registry invece che in un file INI; in quel caso reimposta le poche
+preferenze in Scampi dopo aver migrato il database. Vedi la guida di migrazione.
