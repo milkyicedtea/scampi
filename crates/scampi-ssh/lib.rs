@@ -1461,13 +1461,14 @@ fn tmux_scroll_command(session: &str, legacy: bool, lines: i32) -> Option<String
         .map(|name| format!("(tmux has-session -t {name} 2>/dev/null && echo {name})"))
         .collect::<Vec<_>>()
         .join(" || ");
+    // `$( (` keeps the space: `$((` would be parsed as arithmetic expansion.
     match lines.cmp(&0) {
         CmpOrdering::Equal => None,
         CmpOrdering::Less => Some(format!(
-            "s=$({target}); tmux copy-mode -e -t \"$s\" \\; send-keys -t \"$s\" -X -N {count} scroll-up"
+            "s=$( {target} ); tmux copy-mode -e -t \"$s\" \\; send-keys -t \"$s\" -X -N {count} scroll-up"
         )),
         CmpOrdering::Greater => Some(format!(
-            "s=$({target}); tmux send-keys -t \"$s\" -X -N {count} scroll-down 2>/dev/null"
+            "s=$( {target} ); tmux send-keys -t \"$s\" -X -N {count} scroll-down 2>/dev/null"
         )),
     }
 }
@@ -2299,16 +2300,64 @@ mod tests {
         assert_eq!(permissions_string(None), "----------");
     }
 
+    /// Runs a generated tmux command through `sh` against a fake `tmux` that
+    /// knows the `existing` sessions; returns its non-probe invocations.
+    #[cfg(unix)]
+    fn run_with_fake_tmux(command: &str, existing: &str) -> String {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let fake = dir.path().join("tmux");
+        std::fs::write(
+            &fake,
+            "#!/bin/sh\n\
+             if [ \"$1\" = has-session ]; then\n\
+             for name in $EXISTING; do [ \"$3\" = \"$name\" ] && exit 0; done\n\
+             exit 1\n\
+             fi\n\
+             echo \"$*\" >> \"$LOG\"\n",
+        )
+        .unwrap();
+        std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let log = dir.path().join("log");
+        let path = format!(
+            "{}:{}",
+            dir.path().display(),
+            std::env::var("PATH").unwrap_or_default()
+        );
+        let status = std::process::Command::new("sh")
+            .arg("-c")
+            .arg(command)
+            .env("PATH", path)
+            .env("EXISTING", existing)
+            .env("LOG", &log)
+            .status()
+            .unwrap();
+        assert!(status.success(), "{command}");
+        std::fs::read_to_string(log).unwrap_or_default()
+    }
+
+    #[cfg(unix)]
     #[test]
-    fn tmux_scroll_commands_are_well_formed() {
+    fn tmux_scroll_commands_drive_the_attached_session() {
         let up = tmux_scroll_command("scampi-7", false, -5).unwrap();
-        assert!(up.contains("copy-mode"));
-        assert!(up.contains("scroll-up"));
-        assert!(up.contains("scampi-7"));
+        assert_eq!(
+            run_with_fake_tmux(&up, "scampi-7"),
+            "copy-mode -e -t scampi-7 ; send-keys -t scampi-7 -X -N 5 scroll-up\n"
+        );
         let legacy = tmux_scroll_command("scampi-7", true, -5).unwrap();
-        assert!(legacy.contains("remmona-7"));
+        assert_eq!(
+            run_with_fake_tmux(&legacy, "remmona-7 scampi-7"),
+            "copy-mode -e -t remmona-7 ; send-keys -t remmona-7 -X -N 5 scroll-up\n"
+        );
+        assert_eq!(
+            run_with_fake_tmux(&legacy, "scampi-7"),
+            "copy-mode -e -t scampi-7 ; send-keys -t scampi-7 -X -N 5 scroll-up\n"
+        );
         let down = tmux_scroll_command("scampi-7", false, 3).unwrap();
-        assert!(down.contains("scroll-down"));
+        assert_eq!(
+            run_with_fake_tmux(&down, "scampi-7"),
+            "send-keys -t scampi-7 -X -N 3 scroll-down\n"
+        );
         assert!(tmux_scroll_command("scampi-7", false, 0).is_none());
     }
 

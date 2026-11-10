@@ -315,3 +315,7 @@ Output against the migrated Python data: `connections: 1`.
   wheel-up and selection auto-scroll moved the local viewport the wrong way.
 - Zero vertical wheel deltas are ignored; key presses snap the viewport back to
   the live screen.
+- tmux copy-mode never engaged: the generated command started with `s=$((`,
+  which shells parse as arithmetic expansion, so it aborted before reaching
+  tmux. Now `s=$( (…) )`; reproduced and verified against a local sshd with
+  tmux 3.8 (`pane_in_mode=1`, `scroll_position=5` after one wheel step).
