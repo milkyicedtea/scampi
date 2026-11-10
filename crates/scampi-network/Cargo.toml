@@ -1,0 +1,18 @@
+[package]
+name = "scampi-network"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[lib]
+name = "scampi_network"
+path = "lib.rs"
+
+[dependencies]
+log.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tailscale-localapi = "0.6"
+tokio = { version = "1", features = ["rt", "net", "time"] }
+wait-timeout = "0.2"

@@ -1,0 +1,18 @@
+[package]
+name = "scampi-reachability"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[lib]
+name = "scampi_reachability"
+path = "lib.rs"
+
+[dependencies]
+base64 = "0.22"
+log.workspace = true
+russh = "0.63"
+serde.workspace = true
+sha2 = "0.10"
+tokio = { version = "1", features = ["rt", "net", "sync", "time"] }
