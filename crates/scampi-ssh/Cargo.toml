@@ -1,0 +1,22 @@
+[package]
+name = "scampi-ssh"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[lib]
+name = "scampi_ssh"
+path = "lib.rs"
+
+[dependencies]
+anyhow.workspace = true
+md5 = "0.8"
+rand = "0.10"
+russh = "0.63"
+russh-sftp = "3.0"
+serde.workspace = true
+tokio = { version = "1", features = ["rt", "net", "io-util", "sync", "time", "macros", "fs"] }
+
+[dev-dependencies]
+tempfile.workspace = true
