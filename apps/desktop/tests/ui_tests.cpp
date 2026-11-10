@@ -16,6 +16,7 @@
 #include <QTemporaryDir>
 #include <QTreeWidget>
 #include <QToolButton>
+#include <QVBoxLayout>
 
 #include "bitwarden_dialog.h"
 #include "connection_dialog.h"
@@ -87,6 +88,7 @@ private slots:
     void menuAndStatusIconsLoad();
     void mainWindowMenuActionsHaveIcons();
     void terminalStartsDisconnected();
+    void terminalKeepsTabForTheShell();
 };
 
 void UiTests::dialogRoundTripsSshData() {
@@ -563,6 +565,27 @@ void UiTests::terminalStartsDisconnected() {
     QVERIFY(!tab.isConnected());
     QCOMPARE(tab.sessionStartedAt(), 0);
     QVERIFY(tab.sshHandle() == nullptr);
+}
+
+void UiTests::terminalKeepsTabForTheShell() {
+    ConnectionRecord connection = makeConnection(43, QStringLiteral("shell"),
+                                                 QStringLiteral("ssh"));
+    QWidget window;
+    auto *layout = new QVBoxLayout(&window);
+    auto *terminal = new TerminalWidget(connection, {}, {}, {}, mochaPalette(), &window);
+    auto *other = new QLineEdit(&window);
+    layout->addWidget(terminal);
+    layout->addWidget(other);
+    window.show();
+    window.activateWindow();
+    QVERIFY(QTest::qWaitForWindowActive(&window));
+    terminal->setFocus();
+    QTRY_VERIFY(terminal->hasFocus());
+
+    QTest::keyClick(terminal, Qt::Key_Tab);
+    QVERIFY(terminal->hasFocus());
+    QTest::keyClick(terminal, Qt::Key_Backtab, Qt::ShiftModifier);
+    QVERIFY(terminal->hasFocus());
 }
 
 QTEST_MAIN(UiTests)

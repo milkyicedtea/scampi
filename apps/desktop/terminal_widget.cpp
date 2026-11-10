@@ -972,6 +972,10 @@ QByteArray TerminalWidget::encodeKey(QKeyEvent *event) const {
     return {};
 }
 
+bool TerminalWidget::focusNextPrevChild(bool /*next*/) {
+    return false;
+}
+
 void TerminalWidget::keyPressEvent(QKeyEvent *event) {
     resetCursorBlink();
     const Qt::KeyboardModifiers modifiers = event->modifiers();
@@ -1005,6 +1009,12 @@ void TerminalWidget::keyPressEvent(QKeyEvent *event) {
             event->accept();
             return;
         }
+    }
+    if (event->key() == Qt::Key_Tab || event->key() == Qt::Key_Backtab) {
+        // Not forwarded yet (connecting/closed); still never leak to the
+        // parent, whose QWidget::event would move focus.
+        event->accept();
+        return;
     }
     QWidget::keyPressEvent(event);
 }
