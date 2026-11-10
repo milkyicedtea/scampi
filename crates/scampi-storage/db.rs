@@ -420,6 +420,15 @@ impl Storage {
         Ok(changed > 0)
     }
 
+    /// Store the SSH host-key fingerprint learned from a verified session.
+    pub fn set_host_fingerprint(&self, id: i64, fingerprint: &str) -> Result<bool> {
+        let changed = self.conn.execute(
+            "UPDATE connections SET host_fingerprint = ?2 WHERE id = ?1",
+            params![id, fingerprint],
+        )?;
+        Ok(changed > 0)
+    }
+
     pub fn set_group(&self, id: i64, group: Option<i64>) -> Result<bool> {
         let changed = self.conn.execute(
             r#"UPDATE connections SET "group" = ?2, updated_at = CURRENT_TIMESTAMP WHERE id = ?1"#,

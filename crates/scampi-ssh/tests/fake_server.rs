@@ -205,6 +205,7 @@ fn password_auth_succeeds_and_disconnect_closes_session() {
         "error={:?}",
         session.error()
     );
+    assert_eq!(session.verified_host_key(), Some(server.public_key.clone()));
     session.close();
     assert!(wait_for(&session, STATUS_DISCONNECTED));
 }
@@ -227,6 +228,7 @@ fn unknown_host_key_is_pending_then_can_be_trusted() {
     let first = SshSession::connect(server.config("secret", &known_hosts)).unwrap();
     assert!(wait_for(&first, STATUS_ERROR));
     let pending = first.pending_host_key().expect("pending host key");
+    assert_eq!(first.verified_host_key(), None, "unknown keys are not verified");
     assert!(!pending.changed);
     assert!(first.trust_pending_host_key());
     drop(first);

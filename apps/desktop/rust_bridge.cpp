@@ -856,6 +856,11 @@ void freeReachability(ScampiReachability *handle) {
     }
 }
 
+bool recordHostFingerprint(ScampiSsh *session, qint64 connectionId) {
+    return session != nullptr &&
+           scampi_ssh_record_host_fingerprint(session, connectionId) == 1;
+}
+
 ScampiRdp *startRdp(const ConnectionRecord &connection, const QString &password) {
     const QByteArray host = connection.host.toUtf8();
     const QByteArray username = connection.username.toUtf8();

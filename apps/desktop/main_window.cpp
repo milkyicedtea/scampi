@@ -785,6 +785,9 @@ void MainWindow::openConnection(qint64 id, bool restoring) {
                     m_tabs->tabBar()->update();
                 }
                 if (connected) {
+                    // Like Remmona: the verified host key becomes the
+                    // fingerprint reachability compares against (green badge).
+                    recordHostFingerprint(terminal->sshHandle(), id);
                     setConnectionLastError(id, QString());
                     loadSnapshot();
                 }

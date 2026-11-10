@@ -23,7 +23,7 @@ use scampi_core::settings::{SavedTunnel, Settings, load_or_migrate, save};
 use scampi_credentials::CredentialManager;
 use scampi_network::{collect_netinfo, tailscale_down_sync, tailscale_set, tailscale_status};
 use scampi_rdp::{RdpConfig, RdpSession, classify_exit_with_backend};
-use scampi_reachability::{Reachability, Target};
+use scampi_reachability::{Reachability, Target, host_key_fingerprint};
 use scampi_ssh::{
     ExecClient, JumpHost, PasteItem, SftpClient, SftpFactory, SshAuth, SshConfig, SshSession,
     TransferKind, TransferProgress, delete_key, export_public_key, generate_key, import_key,
@@ -1658,6 +1658,46 @@ pub extern "C" fn scampi_ssh_trust_host(handle: *mut ScampiSsh) -> i32 {
             }
         }
         Err(_) => 0,
+    }
+}
+
+/// Save the verified host key of a connected session as the connection's
+/// reachability fingerprint. Returns 1 when the stored value changed, 0 when
+/// unchanged or not yet verified, -1 on error.
+#[unsafe(no_mangle)]
+pub extern "C" fn scampi_ssh_record_host_fingerprint(
+    handle: *const ScampiSsh,
+    connection_id: i64,
+) -> i32 {
+    if handle.is_null() || connection_id <= 0 {
+        return -1;
+    }
+    let key = match unsafe { (*handle).session.lock() } {
+        Ok(session) => session.verified_host_key(),
+        Err(_) => return -1,
+    };
+    let Some(fingerprint) = key.as_ref().and_then(host_key_fingerprint) else {
+        return 0;
+    };
+    let result = open_default_storage().and_then(|storage| {
+        let current = storage
+            .get_connection(connection_id)
+            .map_err(|error| error.to_string())?
+            .and_then(|connection| connection.host_fingerprint);
+        if current.as_deref() == Some(fingerprint.as_str()) {
+            return Ok(false);
+        }
+        storage
+            .set_host_fingerprint(connection_id, &fingerprint)
+            .map_err(|error| error.to_string())
+    });
+    match result {
+        Ok(true) => 1,
+        Ok(false) => 0,
+        Err(error) => {
+            log::warn!("impronta host non salvata per la connessione {connection_id}: {error}");
+            -1
+        }
     }
 }
 

@@ -240,6 +240,9 @@ void updateReachability(ScampiReachability *handle,
                         const QVector<ConnectionRecord> &connections);
 QVector<ReachabilityEvent> pollReachability(ScampiReachability *handle);
 void freeReachability(ScampiReachability *handle);
+// Saves the connected session's verified host key as the connection's
+// reachability fingerprint; true when the stored value changed.
+bool recordHostFingerprint(ScampiSsh *session, qint64 connectionId);
 ScampiRdp *startRdp(const ConnectionRecord &connection, const QString &password);
 bool rdpRunning(ScampiRdp *handle);
 int rdpExitCode(ScampiRdp *handle);

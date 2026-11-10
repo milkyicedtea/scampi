@@ -473,7 +473,7 @@ pub struct SshSession {
     pending: Mutex<VecDeque<u8>>,
     status: Arc<AtomicU8>,
     error: Arc<Mutex<Option<String>>>,
-    pending_host_key: Arc<Mutex<Option<PendingHostKey>>>,
+    host_keys: HostKeySlots,
     tmux_session: Option<String>,
     known_hosts_path: Option<PathBuf>,
     sftp: Option<SftpClient>,
@@ -488,11 +488,11 @@ impl SshSession {
         let (sftp_tx, sftp_rx) = tokio_mpsc::unbounded_channel();
         let status = Arc::new(AtomicU8::new(STATUS_CONNECTING));
         let error = Arc::new(Mutex::new(None));
-        let pending_host_key = Arc::new(Mutex::new(None));
+        let host_keys = HostKeySlots::default();
 
         let thread_status = Arc::clone(&status);
         let thread_error = Arc::clone(&error);
-        let thread_host_key = Arc::clone(&pending_host_key);
+        let thread_host_keys = host_keys.clone();
         let tmux_session = config.tmux_session.clone();
         let known_hosts_path = config.known_hosts_path.clone();
         let thread = thread::Builder::new()
@@ -505,7 +505,7 @@ impl SshSession {
                     sftp_rx,
                     thread_status,
                     thread_error,
-                    thread_host_key,
+                    thread_host_keys,
                 );
             })
             .map_err(|e| format!("could not start SSH thread: {e}"))?;
@@ -516,7 +516,7 @@ impl SshSession {
             pending: Mutex::new(VecDeque::new()),
             status,
             error,
-            pending_host_key,
+            host_keys,
             tmux_session,
             known_hosts_path,
             sftp: Some(SftpClient { sender: sftp_tx }),
@@ -533,7 +533,18 @@ impl SshSession {
     }
 
     pub fn pending_host_key(&self) -> Option<PendingHostKey> {
-        self.pending_host_key
+        self.host_keys
+            .pending
+            .lock()
+            .ok()
+            .and_then(|value| value.clone())
+    }
+
+    /// The target's host key once it has been verified against known_hosts,
+    /// i.e. the key of a successfully established session.
+    pub fn verified_host_key(&self) -> Option<PublicKey> {
+        self.host_keys
+            .verified
             .lock()
             .ok()
             .and_then(|value| value.clone())
@@ -543,7 +554,8 @@ impl SshSession {
     /// overwritten automatically.
     pub fn trust_pending_host_key(&self) -> bool {
         let pending = self
-            .pending_host_key
+            .host_keys
+            .pending
             .lock()
             .ok()
             .and_then(|mut value| value.take());
@@ -753,11 +765,20 @@ pub fn evaluate_host_key(host: &str, port: u16, public_key: &PublicKey) -> HostK
     }
 }
 
+/// Host-key state shared between a session handle and its runtime thread.
+#[derive(Clone, Default)]
+struct HostKeySlots {
+    /// Unknown or changed key awaiting the user's decision.
+    pending: Arc<Mutex<Option<PendingHostKey>>>,
+    /// Key verified against known_hosts for the established session.
+    verified: Arc<Mutex<Option<PublicKey>>>,
+}
+
 struct ClientHandler {
     host: String,
     port: u16,
     reason: Arc<Mutex<Option<String>>>,
-    pending_host_key: Arc<Mutex<Option<PendingHostKey>>>,
+    host_keys: HostKeySlots,
     known_hosts_path: Option<PathBuf>,
 }
 
@@ -777,13 +798,16 @@ impl client::Handler for ClientHandler {
             .unwrap_or_else(|| evaluate_host_key(&self.host, self.port, &public_key))
         {
             HostKeyStatus::Trusted => {
-                if let Ok(mut pending) = self.pending_host_key.lock() {
+                if let Ok(mut pending) = self.host_keys.pending.lock() {
                     *pending = None;
+                }
+                if let Ok(mut verified) = self.host_keys.verified.lock() {
+                    *verified = Some(public_key);
                 }
                 Ok(true)
             }
             HostKeyStatus::Unknown => {
-                if let Ok(mut pending) = self.pending_host_key.lock() {
+                if let Ok(mut pending) = self.host_keys.pending.lock() {
                     *pending = Some(PendingHostKey {
                         host: self.host.clone(),
                         port: self.port,
@@ -803,7 +827,7 @@ impl client::Handler for ClientHandler {
             }
             status @ (HostKeyStatus::Changed | HostKeyStatus::Error(_)) => {
                 let changed = matches!(status, HostKeyStatus::Changed);
-                if let Ok(mut pending) = self.pending_host_key.lock() {
+                if let Ok(mut pending) = self.host_keys.pending.lock() {
                     *pending = Some(PendingHostKey {
                         host: self.host.clone(),
                         port: self.port,
@@ -843,7 +867,7 @@ fn run(
     sftp: tokio_mpsc::UnboundedReceiver<SftpRequest>,
     status: Arc<AtomicU8>,
     error: Arc<Mutex<Option<String>>>,
-    pending_host_key: Arc<Mutex<Option<PendingHostKey>>>,
+    host_keys: HostKeySlots,
 ) {
     let runtime = match tokio::runtime::Builder::new_current_thread()
         .enable_all()
@@ -866,7 +890,7 @@ fn run(
         output,
         sftp,
         &status,
-        pending_host_key,
+        host_keys,
     ));
     match result {
         Ok(()) => {
@@ -892,14 +916,14 @@ async fn run_async(
     output: mpsc::Sender<Vec<u8>>,
     sftp: tokio_mpsc::UnboundedReceiver<SftpRequest>,
     status: &Arc<AtomicU8>,
-    pending_host_key: Arc<Mutex<Option<PendingHostKey>>>,
+    host_keys: HostKeySlots,
 ) -> Result<()> {
     let reason = Arc::new(Mutex::new(None));
     let target_handler = ClientHandler {
         host: config.host.clone(),
         port: config.port,
         reason: Arc::clone(&reason),
-        pending_host_key,
+        host_keys,
         known_hosts_path: config.known_hosts_path.clone(),
     };
     let client_config = Arc::new(client::Config {
@@ -916,7 +940,7 @@ async fn run_async(
             host: jump.host.clone(),
             port: jump.port,
             reason: Arc::clone(&reason),
-            pending_host_key: Arc::new(Mutex::new(None)),
+            host_keys: HostKeySlots::default(),
             known_hosts_path: config.known_hosts_path.clone(),
         };
         let mut session = client::connect(

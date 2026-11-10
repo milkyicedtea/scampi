@@ -92,6 +92,8 @@ uint8_t scampi_ssh_status(const ScampiSsh *handle);
 char *scampi_ssh_error(const ScampiSsh *handle);
 char *scampi_ssh_host_key_info(const ScampiSsh *handle);
 int32_t scampi_ssh_trust_host(ScampiSsh *handle);
+int32_t scampi_ssh_record_host_fingerprint(const ScampiSsh *handle,
+                                           int64_t connection_id);
 int32_t scampi_ssh_scroll(ScampiSsh *handle, int32_t lines);
 char *scampi_ssh_exec(ScampiSsh *handle, const char *command);
 char *scampi_paste_upload(ScampiSsh *handle, const char *items_json);

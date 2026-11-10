@@ -196,7 +196,7 @@ async fn check_ssh(host: &str, port: u16, expected: Option<&str>) -> String {
     let Some(key) = key else {
         return "unreachable".to_owned();
     };
-    let actual = fingerprint(&key);
+    let actual = host_key_fingerprint(&key);
     classify_fingerprint(expected, actual.as_deref()).to_owned()
 }
 
@@ -210,7 +210,9 @@ pub fn classify_fingerprint(expected: Option<&str>, actual: Option<&str>) -> &'s
     }
 }
 
-fn fingerprint(key: &PublicKey) -> Option<String> {
+/// The per-connection fingerprint stored in `connections.host_fingerprint`:
+/// SHA256 of the SSH wire-format key, standard base64 (Remmona's format).
+pub fn host_key_fingerprint(key: &PublicKey) -> Option<String> {
     let bytes = key.to_bytes().ok()?;
     let digest = Sha256::digest(bytes);
     Some(base64::engine::general_purpose::STANDARD.encode(digest))
@@ -227,6 +229,17 @@ mod tests {
         assert_eq!(classify_fingerprint(None, Some("abc")), "unknown");
         assert_eq!(classify_fingerprint(Some("abc"), None), "unreachable");
         assert_eq!(classify_fingerprint(None, None), "unreachable");
+    }
+
+    #[test]
+    fn host_key_fingerprint_is_remmona_format() {
+        // Remmona: base64(sha256(paramiko key.asbytes())), i.e. the SSH wire
+        // blob that appears base64-encoded in an OpenSSH public key line.
+        let blob = "AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl";
+        let key = PublicKey::from_openssh(&format!("ssh-ed25519 {blob}")).unwrap();
+        let raw = base64::engine::general_purpose::STANDARD.decode(blob).unwrap();
+        let expected = base64::engine::general_purpose::STANDARD.encode(Sha256::digest(raw));
+        assert_eq!(host_key_fingerprint(&key), Some(expected));
     }
 
     #[test]
