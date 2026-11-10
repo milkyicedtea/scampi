@@ -1,0 +1,75 @@
+use scampi_core::settings::{SavedTunnel, Settings, Theme, load, parse_legacy_ini, save};
+
+#[test]
+fn legacy_sync_token_is_not_migrated_to_toml() {
+    let parsed =
+        parse_legacy_ini("[General]\ntheme=light\nsync_token=legacy-secret\nwindow_width=1440\n");
+    assert_eq!(parsed.theme, Theme::Light);
+    assert_eq!(parsed.window_width, 1440);
+    let text = toml::to_string_pretty(&parsed).unwrap();
+    assert!(!text.contains("legacy-secret"));
+    assert!(!text.contains("sync_token"));
+}
+
+#[test]
+fn toml_roundtrip_preserves_settings() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("config.toml");
+    let settings = Settings {
+        theme: Theme::Light,
+        window_width: 1440,
+        bitwarden_cloud: true,
+        bitwarden_url: "https://bw.example.com".to_owned(),
+        saved_tunnels: vec![SavedTunnel {
+            target_name: "Prod".to_owned(),
+            local_port: 8080,
+            remote_host: "localhost".to_owned(),
+            remote_port: 80,
+            description: "web".to_owned(),
+        }],
+        ..Settings::default()
+    };
+    save(&path, &settings).unwrap();
+    assert_eq!(load(&path).unwrap(), settings);
+}
+
+#[test]
+fn settings_defaults_remain_stable() {
+    let settings = Settings::default();
+    assert_eq!(settings.theme, Theme::Dark);
+    assert_eq!(settings.window_width, 1200);
+    assert_eq!(settings.window_height, 800);
+    assert!(settings.confirm_delete);
+    assert!(settings.bitwarden_verify_ssl);
+    assert_eq!(settings.ssh_keepalive_seconds, 30);
+    assert!(settings.saved_tunnels.is_empty());
+}
+
+#[test]
+fn unknown_legacy_keys_are_ignored_without_losing_known_values() {
+    let parsed = parse_legacy_ini(
+        "[General]\nunknown_key=value\nconfirm_delete=false\nsplitter_sizes=100, 900\nbitwarden_verify_ssl=0\n",
+    );
+    assert!(!parsed.confirm_delete);
+    assert_eq!(parsed.splitter_sizes, vec![100, 900]);
+    assert!(!parsed.bitwarden_verify_ssl);
+}
+
+#[test]
+fn saved_tunnels_survive_toml_roundtrip() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("config.toml");
+    let settings = Settings {
+        saved_tunnels: vec![SavedTunnel {
+            target_name: "Host".to_owned(),
+            local_port: 0,
+            remote_host: "127.0.0.1".to_owned(),
+            remote_port: 5432,
+            description: String::new(),
+        }],
+        ..Settings::default()
+    };
+    save(&path, &settings).unwrap();
+    let loaded = load(&path).unwrap();
+    assert_eq!(loaded.saved_tunnels, settings.saved_tunnels);
+}
