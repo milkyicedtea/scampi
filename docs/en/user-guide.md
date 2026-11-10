@@ -257,6 +257,13 @@ options, collapsed groups, managed keys, and saved tunnels.
 
 Logs are written under the Scampi data directory. Secrets are never logged.
 
+### Crash reports
+
+If Scampi crashes, a second instance shows a window with the report and the
+“Copy error”, “Restart Scampi”, and “Open folder” actions. Reports stay in
+`<data>/Scampi/crashes` (the last 20 are kept). With a debugger attached the
+window is suppressed, but the report is still written.
+
 On startup, Scampi restores the previous SSH session list from
 `last_session.json` after a short delay. Missing credentials trigger a prompt.
 The legacy Remmona session file is not imported.

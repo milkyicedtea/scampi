@@ -1,7 +1,9 @@
 #include <QtTest>
 
+#include <QClipboard>
 #include <QCoreApplication>
 #include <QEvent>
+#include <QFile>
 #include <QFrame>
 #include <QJsonArray>
 #include <QJsonObject>
@@ -10,6 +12,7 @@
 #include <QMainWindow>
 #include <QMenu>
 #include <QMenuBar>
+#include <QPlainTextEdit>
 #include <QPointer>
 #include <QProgressBar>
 #include <QPushButton>
@@ -23,6 +26,7 @@
 
 #include "bitwarden_dialog.h"
 #include "connection_dialog.h"
+#include "crash_dialog.h"
 #include "main_window.h"
 #include "connection_list.h"
 #include "dashboard.h"
@@ -95,6 +99,7 @@ private slots:
     void terminalStartsDisconnected();
     void terminalKeepsTabForTheShell();
     void toastSitsAboveStatusBarOnOneLine();
+    void crashDialogShowsReportAndCopies();
 };
 
 void UiTests::dialogRoundTripsSshData() {
@@ -660,6 +665,54 @@ void UiTests::toastSitsAboveStatusBarOnOneLine() {
     Toast *off = Toast::showOn(&window, QStringLiteral("Tailscale disattivato."),
                                ToastKind::Inactive, palette);
     QCOMPARE(off->accent(), QColor(palette.overlay0));
+}
+
+void UiTests::crashDialogShowsReportAndCopies() {
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString path = dir.filePath(QStringLiteral("scampi-crash.log"));
+    QFile file(path);
+    QVERIFY(file.open(QIODevice::WriteOnly));
+    const QByteArray report =
+        "Scampi crash report\n"
+        "Kind: Fatal signal\n"
+        "Signal: SIGSEGV (11)\n"
+        "\nBacktrace:\n"
+        "#0 0x1234\n";
+    QCOMPARE(file.write(report), report.size());
+    file.close();
+
+    CrashDialog dialog(path, {QStringLiteral("--db"), QStringLiteral("x.db")},
+                       mochaPalette());
+    auto *details = dialog.findChild<QPlainTextEdit *>(
+        QStringLiteral("crashDetails"));
+    QVERIFY(details != nullptr);
+    QCOMPARE(details->toPlainText(), QString::fromUtf8(report));
+
+    auto *summary =
+        dialog.findChild<QLabel *>(QStringLiteral("crashSummary"));
+    QVERIFY(summary != nullptr);
+    QCOMPARE(summary->text(), QStringLiteral("Segnale: SIGSEGV (11)"));
+
+    auto *copy =
+        dialog.findChild<QPushButton *>(QStringLiteral("crashCopyButton"));
+    QVERIFY(copy != nullptr);
+    QTest::mouseClick(copy, Qt::LeftButton);
+    QCOMPARE(QGuiApplication::clipboard()->text(), QString::fromUtf8(report));
+    QVERIFY(!dialog.restartRequested());
+
+    // An explicit error (qFatal / uncaught exception) wins over the signal.
+    QFile errorFile(dir.filePath(QStringLiteral("error.log")));
+    QVERIFY(errorFile.open(QIODevice::WriteOnly));
+    errorFile.write("Error: qFatal: impostazioni non valide\n"
+                    "Signal: SIGABRT (6)\n");
+    errorFile.close();
+    CrashDialog errorDialog(errorFile.fileName(), {}, mochaPalette());
+    auto *errorSummary =
+        errorDialog.findChild<QLabel *>(QStringLiteral("crashSummary"));
+    QVERIFY(errorSummary != nullptr);
+    QCOMPARE(errorSummary->text(),
+             QStringLiteral("qFatal: impostazioni non valide"));
 }
 
 QTEST_MAIN(UiTests)

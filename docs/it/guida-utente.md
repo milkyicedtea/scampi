@@ -254,6 +254,13 @@ compressi, chiavi gestite e tunnel salvati.
 
 I log sono nella directory dati Scampi. I segreti non vengono mai registrati.
 
+### Report di crash
+
+Se Scampi si blocca, una seconda istanza mostra una finestra con il report e i
+pulsanti «Copia errore», «Riavvia Scampi» e «Apri cartella». I report restano in
+`<dati>/Scampi/crashes` (vengono conservati gli ultimi 20). Con un debugger
+collegato la finestra non compare, ma il report viene scritto comunque.
+
 All'avvio Scampi ripristina l'elenco delle sessioni SSH precedenti da
 `last_session.json` dopo un breve ritardo. Credenziali mancanti generano una
 richiesta. Il file di sessione legacy Remmona non viene importato.

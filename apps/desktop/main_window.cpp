@@ -4,6 +4,7 @@
 #include "connection_dialog.h"
 #include "command_palette.h"
 #include "bitwarden_dialog.h"
+#include "crash_reporter.h"
 #include "dashboard.h"
 #include "key_manager_dialog.h"
 #include "rdp_widget.h"
@@ -1384,6 +1385,7 @@ void MainWindow::applyMenuIcons() {
 
 void MainWindow::applyTheme() {
     m_palette = m_light ? lattePalette() : mochaPalette();
+    setCrashReporterTheme(m_light);
     qApp->setStyleSheet(themeStylesheet(m_palette));
     m_sidebar->applyPalette(m_palette);
     m_dashboard->applyPalette(m_palette);

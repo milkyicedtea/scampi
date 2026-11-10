@@ -1,4 +1,5 @@
 #include "main_window.h"
+#include "crash_reporter.h"
 #include "rust_api.h"
 #include "rust_bridge.h"
 
@@ -30,6 +31,15 @@ int main(int argc, char *argv[]) {
     QFontDatabase::addApplicationFont(
         QStringLiteral(":/resources/fonts/JetBrainsMono-Variable.ttf"));
     app.setStyle(QStringLiteral("Fusion"));
+
+    // A crashed process re-executes Scampi with `--crash-dialog <report> -- …`
+    // and the fresh process shows the dialog instead of starting the app.
+    const CrashDialogInvocation crashInvocation =
+        parseCrashDialogInvocation(argc, argv);
+    if (crashInvocation.valid) {
+        return runCrashDialog(crashInvocation);
+    }
+    installCrashReporter();
 
     QCommandLineParser parser;
     parser.setApplicationDescription(

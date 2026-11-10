@@ -37,6 +37,10 @@ add_executable(scampi
     terminal_widget.h
     terminal_tab.cpp
     terminal_tab.h
+    crash_dialog.cpp
+    crash_dialog.h
+    crash_reporter.cpp
+    crash_reporter.h
     sftp_browser.cpp
     sftp_browser.h
     tunnel_dialog.cpp
@@ -72,6 +76,9 @@ target_include_directories(scampi PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
 
 if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
     target_compile_options(scampi PRIVATE -Wall -Wextra -Wpedantic)
+    # Named frames in crash reports (backtrace_symbols_fd uses the dynamic
+    # symbol table when the executable exports its own symbols).
+    target_link_options(scampi PRIVATE -rdynamic)
 endif()
 
 target_link_libraries(scampi PRIVATE
@@ -150,6 +157,10 @@ if(BUILD_TESTING)
         terminal_widget.h
         terminal_tab.cpp
         terminal_tab.h
+        crash_dialog.cpp
+        crash_dialog.h
+        crash_reporter.cpp
+        crash_reporter.h
         flow_layout.cpp
         flow_layout.h
         rust_bridge.cpp
