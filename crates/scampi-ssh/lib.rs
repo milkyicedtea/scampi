@@ -2182,12 +2182,10 @@ pub fn is_safe_entry_name(name: &str) -> bool {
 fn permissions_string(mode: Option<u32>) -> String {
     let mode = mode.unwrap_or(0);
     let mut result = String::with_capacity(10);
-    result.push(if mode & 0o040000 != 0 {
-        'd'
-    } else if mode & 0o120000 != 0 {
-        'l'
-    } else {
-        '-'
+    result.push(match mode & 0o170000 {
+        0o040000 => 'd',
+        0o120000 => 'l',
+        _ => '-',
     });
     for shift in [6, 3, 0] {
         result.push(if mode & (0o4 << shift) != 0 { 'r' } else { '-' });
@@ -2245,6 +2243,16 @@ impl SftpRequest {
 mod tests {
     use super::*;
     use std::time::Duration;
+
+    #[test]
+    fn permissions_string_file_types() {
+        assert_eq!(permissions_string(Some(0o040755)), "drwxr-xr-x");
+        assert_eq!(permissions_string(Some(0o120777)), "lrwxrwxrwx");
+        assert_eq!(permissions_string(Some(0o100644)), "-rw-r--r--");
+        assert_eq!(permissions_string(Some(0o140755)), "-rwxr-xr-x");
+        assert_eq!(permissions_string(Some(0o060660)), "-rw-rw----");
+        assert_eq!(permissions_string(None), "----------");
+    }
 
     #[test]
     fn tmux_scroll_commands_are_well_formed() {
