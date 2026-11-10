@@ -1,0 +1,26 @@
+[package]
+name = "scampi-bridge"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[lib]
+name = "scampi_bridge"
+path = "lib.rs"
+crate-type = ["staticlib"]
+
+[dependencies]
+scampi-core = { path = "../scampi-core" }
+scampi-credentials = { path = "../scampi-credentials" }
+scampi-storage = { path = "../scampi-storage" }
+scampi-network = { path = "../scampi-network" }
+scampi-reachability = { path = "../scampi-reachability" }
+scampi-rdp = { path = "../scampi-rdp" }
+scampi-bitwarden = { path = "../scampi-bitwarden" }
+scampi-terminal = { path = "../scampi-terminal" }
+scampi-ssh = { path = "../scampi-ssh" }
+base64 = "0.22"
+log.workspace = true
+serde.workspace = true
+serde_json.workspace = true
