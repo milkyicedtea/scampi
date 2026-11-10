@@ -1,7 +1,8 @@
 //! OS keyring access with legacy Python service fallback.
 //!
 //! New entries use service `scampi`; reads fall back to the Python service
-//! `remmona` and copy the value forward without deleting the Python entry.
+//! `remmona` (in Python `keyring`'s Windows layout on Windows) and copy the
+//! value forward. Deletes remove both, because connection ids are reused.
 //! Failures never block the app: callers fall back to an interactive prompt.
 
 use std::collections::HashMap;
@@ -193,6 +194,10 @@ impl CredentialManager {
 }
 
 fn read_service(service: &str, account: &str) -> Option<String> {
+    #[cfg(windows)]
+    if service == LEGACY_SERVICE {
+        return read_python_windows(account);
+    }
     let entry = match Entry::new(service, account) {
         Ok(entry) => entry,
         Err(error) => {
@@ -206,6 +211,50 @@ fn read_service(service: &str, account: &str) -> Option<String> {
             debug!("keyring read {service}/{account}: {error}");
             None
         }
+    }
+}
+
+/// Python `keyring` on Windows stores the newest entry of a service at
+/// TargetName `remmona` (UserName = account) and moves older ones to
+/// `<account>@remmona`; keyring-rs would look for `<account>.remmona`.
+#[cfg(windows)]
+fn read_python_windows(account: &str) -> Option<String> {
+    let compound = format!("{account}@{LEGACY_SERVICE}");
+    if let Some(value) = Entry::new_with_target(&compound, LEGACY_SERVICE, account)
+        .ok()
+        .and_then(|entry| entry.get_password().ok())
+    {
+        return Some(value);
+    }
+    let entry = Entry::new_with_target(LEGACY_SERVICE, LEGACY_SERVICE, account).ok()?;
+    let stored = entry
+        .get_credential()
+        .downcast_ref::<keyring::windows::WinCredential>()?
+        .get_credential()
+        .ok()?;
+    // That single slot holds whichever account Python saved last.
+    if stored.username != account {
+        return None;
+    }
+    entry.get_password().ok()
+}
+
+#[cfg(windows)]
+fn delete_python_windows(account: &str) {
+    let compound = format!("{account}@{LEGACY_SERVICE}");
+    if let Ok(entry) = Entry::new_with_target(&compound, LEGACY_SERVICE, account) {
+        let _ = entry.delete_credential();
+    }
+    let Ok(entry) = Entry::new_with_target(LEGACY_SERVICE, LEGACY_SERVICE, account) else {
+        return;
+    };
+    let owned = entry
+        .get_credential()
+        .downcast_ref::<keyring::windows::WinCredential>()
+        .and_then(|credential| credential.get_credential().ok())
+        .is_some_and(|stored| stored.username == account);
+    if owned {
+        let _ = entry.delete_credential();
     }
 }
 
@@ -235,6 +284,11 @@ fn write_service(service: &str, account: &str, value: &str) -> bool {
 }
 
 fn delete_service(service: &str, account: &str) {
+    #[cfg(windows)]
+    if service == LEGACY_SERVICE {
+        delete_python_windows(account);
+        return;
+    }
     match Entry::new(service, account) {
         Ok(entry) => {
             if let Err(error) = entry.delete_credential() {
