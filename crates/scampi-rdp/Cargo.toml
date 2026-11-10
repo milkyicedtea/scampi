@@ -1,0 +1,16 @@
+[package]
+name = "scampi-rdp"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[lib]
+name = "scampi_rdp"
+path = "lib.rs"
+
+[dependencies]
+scampi-core = { path = "../scampi-core" }
+
+[dev-dependencies]
+tempfile.workspace = true
