@@ -288,3 +288,20 @@ Output against the migrated Python data: `connections: 1`.
   time like Remmona.
 - Still open: Windows registry QSettings are not read (documented);
   `last_connected_at` is imported but never updated or shown.
+
+## 2026-11-10 (Remmona UI parity)
+
+- Terminal keeps Tab/Shift+Tab for the remote shell (`focusNextPrevChild`
+  returns false; unforwarded Tabs are swallowed); UI test fails without it.
+- SSH info/stats bars ported from Remmona `terminal_bars.py`: order info bar,
+  stats bar, terminal; CPU from load/nproc, RAM used/total GB, DSK, NET delta,
+  UP; 1 s polling; CPU/NET sparklines (60 samples); OS once, users every 30 s.
+- Sidebar header/toolbar styled inline like Remmona (segmented SSH/RDP, Online,
+  open-all, add, search); minimum width max(180, rows' needs).
+- Top-bar Tailscale control is a rounded pill (22 px, radius 11) with Remmona's
+  state colors/tooltips and a fixed width from its label, so theme switches no
+  longer clip it; dashboard network chips are single-line, fixed-size, Remmona
+  texts; dashboard restyles on theme switch.
+- Toasts ported from Remmona `widgets/toast.py` (`Toast`, `ToastKind`): child of
+  the main window placed above the real status bar height, fixed size (one line
+  ≤ 420 px, else two), accent dot info/success/error, fade, click to dismiss.
