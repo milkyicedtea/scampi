@@ -35,3 +35,45 @@ fn resolves_scampi_roots_and_separate_legacy_roots() {
         data.join("Scampi").join("logs").join("scampi.log")
     );
 }
+
+#[cfg(not(windows))]
+#[test]
+fn falls_back_to_pre_2026_lowercase_legacy_dirs_only_when_alone() {
+    let home = tempfile::tempdir().unwrap();
+    let data = home.path().join(".local").join("share");
+    let config = home.path().join(".config");
+    std::fs::create_dir_all(data.join("remmona")).unwrap();
+    std::fs::create_dir_all(config.join("remmona")).unwrap();
+    let resolve = || {
+        AppPaths::from_env(|key| match key {
+            "HOME" => Some(home.path().as_os_str().to_owned()),
+            _ => None,
+        })
+        .unwrap()
+    };
+
+    let paths = resolve();
+    assert_eq!(paths.legacy_data_dir, data.join("remmona"));
+    assert_eq!(paths.legacy_config_dir, config.join("remmona"));
+
+    std::fs::create_dir_all(data.join("Remmona")).unwrap();
+    assert_eq!(resolve().legacy_data_dir, data.join("Remmona"));
+}
+
+#[cfg(windows)]
+#[test]
+fn windows_legacy_dirs_use_local_appdata_like_platformdirs() {
+    let paths = AppPaths::from_env(|key| match key {
+        "APPDATA" => Some(r"C:\Users\me\AppData\Roaming".into()),
+        "LOCALAPPDATA" => Some(r"C:\Users\me\AppData\Local".into()),
+        _ => None,
+    })
+    .unwrap();
+    let local = PathBuf::from(r"C:\Users\me\AppData\Local").join("Remmona");
+    assert_eq!(paths.legacy_data_dir, local);
+    assert_eq!(paths.legacy_config_dir, local);
+    assert_eq!(
+        paths.data_dir,
+        PathBuf::from(r"C:\Users\me\AppData\Roaming").join("Scampi")
+    );
+}

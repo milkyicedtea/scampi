@@ -43,9 +43,10 @@ scampi-cli migrate
 scampi-cli list
 ```
 
-The migration copies the legacy database to a timestamped backup, imports into a
-new `scampi.db`, and converts the QSettings INI to `config.toml` when present.
-Existing Scampi data is replaced, not duplicated. See
+The migration keeps a copy of the legacy database next to the new `scampi.db`,
+imports into it, and converts the QSettings INI to `config.toml` when present.
+Existing Scampi data is replaced, not duplicated, after being saved as
+`scampi.db.bak-<timestamp>`. See
 [Migration from Remmona](migration-remmona.md) for flags, backups, keyring
 behaviour, and rollback.
 

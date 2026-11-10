@@ -76,6 +76,12 @@ fn migrate(
         target_data_dir.unwrap_or_else(|| defaults.data_dir.clone()),
         target_config_dir.unwrap_or_else(|| defaults.config_dir.clone()),
     );
+    // Reject an unusable legacy DB before writing anything on the Scampi side.
+    let legacy_db = legacy_data.join(LEGACY_DB_FILE);
+    if legacy_db.is_file() {
+        Storage::peek_connections(&legacy_db)
+            .with_context(|| format!("reading legacy database {}", legacy_db.display()))?;
+    }
     target.ensure()?;
 
     let legacy_settings = legacy_config.join(LEGACY_SETTINGS_FILE);
@@ -108,7 +114,6 @@ fn migrate(
         }
     }
 
-    let legacy_db = legacy_data.join(LEGACY_DB_FILE);
     if legacy_db.is_file() {
         let mut storage = Storage::open(&target.database())?;
         let report = storage.import_legacy(&legacy_db)?;
@@ -117,8 +122,17 @@ fn migrate(
             "database: {} connections, {} groups, {} tags, {} tag links",
             report.connections, report.groups, report.tags, report.connection_tags
         )?;
-        if let Some(backup) = report.backup {
-            writeln!(out, "database backup: {}", backup.display())?;
+        writeln!(
+            out,
+            "legacy database copy: {}",
+            report.legacy_snapshot.display()
+        )?;
+        if let Some(backup) = report.previous_backup {
+            writeln!(
+                out,
+                "previous scampi database (replaced): {}",
+                backup.display()
+            )?;
         }
         writeln!(out, "scampi database: {}", target.database().display())?;
     } else {
@@ -142,8 +156,7 @@ fn list(db: Option<PathBuf>) -> Result<()> {
             db.display()
         );
     }
-    let storage = Storage::open(&db)?;
-    let connections = storage.list_connections()?;
+    let connections = Storage::peek_connections(&db)?;
     let mut out = io::stdout();
     writeln!(
         out,

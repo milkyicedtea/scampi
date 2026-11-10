@@ -21,6 +21,13 @@ pub enum CoreError {
     #[error("file does not exist: {0}")]
     MissingFile(PathBuf),
 
+    #[error("could not back up {from} to {to}: {source}")]
+    Backup {
+        from: PathBuf,
+        to: PathBuf,
+        source: std::io::Error,
+    },
+
     #[error("invalid value for setting {key}: {value}")]
     InvalidSetting { key: String, value: String },
 }

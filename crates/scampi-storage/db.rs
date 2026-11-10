@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use rusqlite::{Connection as SqliteConnection, OpenFlags, Row, params};
 use serde::{Deserialize, Serialize};
 
-use scampi_core::paths::backup_file;
+use scampi_core::paths::unique_backup_path;
 
 use crate::model::{Connection, ConnectionInput, Group, ReviewMark, Tag};
 
@@ -27,6 +27,12 @@ pub enum StorageError {
 
     #[error("legacy data is inconsistent: {0}")]
     InvalidData(String),
+
+    #[error("could not back up to {path}: {source}")]
+    Backup {
+        path: PathBuf,
+        source: rusqlite::Error,
+    },
 }
 
 pub type Result<T, E = StorageError> = std::result::Result<T, E>;
@@ -37,7 +43,11 @@ pub struct ImportReport {
     pub tags: usize,
     pub connections: usize,
     pub connection_tags: usize,
-    pub backup: Option<PathBuf>,
+    /// Consistent copy of the legacy DB, stored next to `scampi.db`.
+    pub legacy_snapshot: PathBuf,
+    /// Copy of `scampi.db` taken before its contents were replaced; `None`
+    /// when it was empty.
+    pub previous_backup: Option<PathBuf>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -49,6 +59,7 @@ pub struct ExportData {
 
 pub struct Storage {
     conn: SqliteConnection,
+    path: PathBuf,
 }
 
 const SCHEMA: &str = r#"
@@ -192,11 +203,27 @@ impl Storage {
             }
         }
         let conn = SqliteConnection::open(path)?;
-        let storage = Self { conn };
+        let storage = Self {
+            conn,
+            path: path.to_path_buf(),
+        };
         storage.init_schema()?;
         storage.ensure_connection_columns()?;
         set_file_permissions(path)?;
         Ok(storage)
+    }
+
+    /// List connections of any Scampi or Remmona database without opening it
+    /// for writing (no schema upgrade, file left byte-identical).
+    pub fn peek_connections(path: &Path) -> Result<Vec<Connection>> {
+        let conn = SqliteConnection::open_with_flags(
+            path,
+            OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+        )?;
+        if !table_exists(&conn, "connections")? {
+            return Err(StorageError::MissingTable("connections"));
+        }
+        read_connections(&conn)
     }
 
     fn init_schema(&self) -> Result<()> {
@@ -645,14 +672,14 @@ impl Storage {
 
     /// Replace the target tables with the contents of a legacy Python DB.
     ///
-    /// The legacy file is copied to a timestamped backup before reading. The
-    /// target database is a separate file (`scampi.db` by default), so the
-    /// Python installation remains usable after migration.
+    /// The legacy DB is only opened read-only and never written next to: a
+    /// consistent snapshot of it goes beside `scampi.db`. When `scampi.db`
+    /// already holds data it is backed up first, so re-running a migration
+    /// never silently loses Scampi-side edits.
     pub fn import_legacy(&mut self, legacy_path: &Path) -> Result<ImportReport> {
         if !legacy_path.is_file() {
             return Err(StorageError::LegacyMissing(legacy_path.to_path_buf()));
         }
-        let backup = backup_file(legacy_path)?;
         let legacy = SqliteConnection::open_with_flags(
             legacy_path,
             OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
@@ -661,6 +688,30 @@ impl Storage {
         if !table_exists(&legacy, "connections")? {
             return Err(StorageError::MissingTable("connections"));
         }
+
+        let dir = self
+            .path
+            .parent()
+            .filter(|parent| !parent.as_os_str().is_empty())
+            .unwrap_or_else(|| Path::new("."));
+        let legacy_name = legacy_path
+            .file_name()
+            .map(|name| name.to_string_lossy().into_owned())
+            .unwrap_or_else(|| "remmona.db".to_owned());
+        let legacy_snapshot = unique_backup_path(dir, &legacy_name);
+        vacuum_into(&legacy, &legacy_snapshot)?;
+        let previous_backup = if self.has_data()? {
+            let name = self
+                .path
+                .file_name()
+                .map(|name| name.to_string_lossy().into_owned())
+                .unwrap_or_else(|| "scampi.db".to_owned());
+            let backup = unique_backup_path(dir, &name);
+            vacuum_into(&self.conn, &backup)?;
+            Some(backup)
+        } else {
+            None
+        };
 
         let groups = read_groups(&legacy)?;
         let tags = read_tags(&legacy)?;
@@ -732,9 +783,30 @@ impl Storage {
             tags: tags.len(),
             connections: connections.len(),
             connection_tags: connection_tags.len(),
-            backup: Some(backup),
+            legacy_snapshot,
+            previous_backup,
         })
     }
+
+    fn has_data(&self) -> Result<bool> {
+        Ok(self.conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM connections) OR EXISTS(SELECT 1 FROM groups) \
+             OR EXISTS(SELECT 1 FROM tags)",
+            [],
+            |row| row.get(0),
+        )?)
+    }
+}
+
+/// Write a consistent copy of `conn`'s main database to `destination`
+/// (works on read-only connections) and restrict it to the owner.
+fn vacuum_into(conn: &SqliteConnection, destination: &Path) -> Result<()> {
+    conn.execute("VACUUM INTO ?1", [destination.to_string_lossy()])
+        .map_err(|source| StorageError::Backup {
+            path: destination.to_path_buf(),
+            source,
+        })?;
+    set_file_permissions(destination)
 }
 
 const INSERT_CONNECTION: &str = r#"

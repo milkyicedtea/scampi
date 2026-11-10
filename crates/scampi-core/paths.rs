@@ -46,11 +46,20 @@ impl AppPaths {
                     Some(PathBuf::from(profile).join("AppData").join("Roaming"))
                 })
                 .ok_or(CoreError::MissingBaseDir("APPDATA"))?;
+            // Remmona used platformdirs with roaming=False: %LOCALAPPDATA%\Remmona
+            // for both data and config (and QSettings in the registry).
+            let legacy_base = var("LOCALAPPDATA")
+                .map(PathBuf::from)
+                .or_else(|| {
+                    let profile = var("USERPROFILE")?;
+                    Some(PathBuf::from(profile).join("AppData").join("Local"))
+                })
+                .ok_or(CoreError::MissingBaseDir("LOCALAPPDATA"))?;
             return Ok(Self::with_legacy(
                 base.join(APP_DIR),
                 base.join(APP_DIR),
-                base.join(LEGACY_APP_DIR),
-                base.join(LEGACY_APP_DIR),
+                legacy_base.join(LEGACY_APP_DIR),
+                legacy_base.join(LEGACY_APP_DIR),
             ));
         }
 
@@ -64,8 +73,8 @@ impl AppPaths {
         Ok(Self::with_legacy(
             data_base.join(APP_DIR),
             config_base.join(APP_DIR),
-            data_base.join(LEGACY_APP_DIR),
-            config_base.join(LEGACY_APP_DIR),
+            legacy_dir(&data_base),
+            legacy_dir(&config_base),
         ))
     }
 
@@ -142,22 +151,41 @@ where
     path.is_absolute().then_some(path)
 }
 
-/// Copy `path` to a timestamped sibling backup and return the backup path.
-pub fn backup_file(path: &Path) -> Result<PathBuf> {
+/// `Remmona`, or the lowercase `remmona` used before April 2026 when only that
+/// one exists (newer Remmona copies it forward on start, Scampi may run first).
+fn legacy_dir(base: &Path) -> PathBuf {
+    let current = base.join(LEGACY_APP_DIR);
+    let old = base.join(LEGACY_APP_DIR.to_ascii_lowercase());
+    if !current.exists() && old.is_dir() {
+        old
+    } else {
+        current
+    }
+}
+
+/// Copy `path` into `dir` as a timestamped `<name>.bak-<stamp>` and return it.
+///
+/// Legacy files are only read: the copy goes to a Scampi directory, so a
+/// read-only Remmona tree still migrates.
+pub fn backup_file(path: &Path, dir: &Path) -> Result<PathBuf> {
     if !path.is_file() {
         return Err(CoreError::MissingFile(path.to_path_buf()));
     }
-    let backup = unique_backup_path(path);
-    fs::copy(path, &backup)?;
-    Ok(backup)
-}
-
-fn unique_backup_path(path: &Path) -> PathBuf {
     let name = path
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_else(|| "backup".to_owned());
-    let dir = path.parent().unwrap_or_else(|| Path::new("."));
+    let backup = unique_backup_path(dir, &name);
+    fs::copy(path, &backup).map_err(|source| CoreError::Backup {
+        from: path.to_path_buf(),
+        to: backup.clone(),
+        source,
+    })?;
+    Ok(backup)
+}
+
+/// First free `<dir>/<name>.bak-<stamp>[-N]`.
+pub fn unique_backup_path(dir: &Path, name: &str) -> PathBuf {
     let stamp = Local::now().format("%Y%m%d-%H%M%S");
     let base = format!("{name}.bak-{stamp}");
     let mut candidate = dir.join(&base);

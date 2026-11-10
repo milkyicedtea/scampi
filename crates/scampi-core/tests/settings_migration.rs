@@ -75,3 +75,30 @@ fn malformed_legacy_values_fall_back_to_defaults() {
     assert!(settings.confirm_delete);
     assert_eq!(settings.splitter_sizes, vec![280, 920]);
 }
+
+#[test]
+fn decodes_qt_ini_escapes_and_keeps_legacy_file_untouched() {
+    let dir = tempfile::tempdir().unwrap();
+    let legacy_dir = dir.path().join("Remmona");
+    let target_dir = dir.path().join("Scampi");
+    fs::create_dir_all(&legacy_dir).unwrap();
+    let legacy = legacy_dir.join("Remmona.conf");
+    // As written by Qt for a URL containing `,`, `;`, quotes and a backslash.
+    let original = "[General]\n\
+         bitwarden_url=\"https://vault.example.com/x?a=b,c;\\\"q\\\"\\\\p\"\n\
+         bitwarden_email=\"\\x00fcser@example.com\"\n";
+    fs::write(&legacy, original).unwrap();
+
+    let (settings, outcome) = load_or_migrate(&target_dir.join("config.toml"), &legacy).unwrap();
+    assert_eq!(
+        settings.bitwarden_url,
+        "https://vault.example.com/x?a=b,c;\"q\"\\p"
+    );
+    assert_eq!(settings.bitwarden_email, "üser@example.com");
+    let SettingsMigration::Migrated { backup } = outcome else {
+        panic!("expected migration");
+    };
+    assert_eq!(backup.parent(), Some(target_dir.as_path()), "copy lives with Scampi");
+    assert_eq!(fs::read_to_string(&legacy).unwrap(), original);
+    assert_eq!(fs::read_dir(&legacy_dir).unwrap().count(), 1, "nothing written to Remmona");
+}

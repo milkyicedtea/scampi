@@ -43,9 +43,10 @@ scampi-cli migrate
 scampi-cli list
 ```
 
-La migrazione copia il database legacy in un backup con timestamp, importa in un
-nuovo `scampi.db` e converte il QSettings INI in `config.toml` quando presente.
-I dati Scampi esistenti vengono sostituiti, non duplicati. Dettagli, opzioni e
+La migrazione conserva una copia del database legacy accanto al nuovo
+`scampi.db`, importa in quest'ultimo e converte il QSettings INI in `config.toml`
+quando presente. I dati Scampi esistenti vengono sostituiti, non duplicati, dopo
+essere stati salvati come `scampi.db.bak-<timestamp>`. Dettagli, opzioni e
 rollback sono in [Migrazione da Remmona](migrazione-remmona.md).
 
 Senza migrazione l'app parte con database vuoto e impostazioni predefinite.

@@ -1,5 +1,6 @@
 //! Application settings and one-way migration from Python QSettings.
 
+use std::borrow::Cow;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -109,11 +110,16 @@ pub fn save(path: &Path, settings: &Settings) -> Result<()> {
     Ok(())
 }
 
-/// Parse QSettings INI, back up the original, then write TOML.
+/// Parse QSettings INI, keep a copy of it next to the TOML, then write TOML.
 pub fn migrate_legacy(settings_path: &Path, legacy_path: &Path) -> Result<(Settings, PathBuf)> {
     let text = fs::read_to_string(legacy_path)?;
     let settings = parse_legacy_ini(&text);
-    let backup = backup_file(legacy_path)?;
+    let dir = settings_path
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    fs::create_dir_all(dir)?;
+    let backup = backup_file(legacy_path, dir)?;
     save(settings_path, &settings)?;
     Ok((settings, backup))
 }
@@ -142,7 +148,8 @@ pub fn parse_legacy_ini(text: &str) -> Settings {
             continue;
         };
         let key = raw_key.trim();
-        let value = unquote(raw_value.trim());
+        let value = unescape(unquote(raw_value.trim()));
+        let value = value.as_ref();
 
         match key {
             "theme" => {
@@ -183,6 +190,61 @@ fn unquote(value: &str) -> &str {
         }
     }
     value
+}
+
+/// Decode Qt's INI string escapes (`QSettingsPrivate::iniUnescapedString`):
+/// `\\`, `\"`, C control escapes, octal `\0…` and hex `\x…` code points.
+fn unescape(value: &str) -> Cow<'_, str> {
+    if !value.contains('\\') {
+        return Cow::Borrowed(value);
+    }
+    let mut out = String::with_capacity(value.len());
+    let mut chars = value.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c != '\\' {
+            out.push(c);
+            continue;
+        }
+        let Some(escape) = chars.next() else {
+            out.push('\\');
+            break;
+        };
+        let decoded = match escape {
+            'a' => Some('\u{7}'),
+            'b' => Some('\u{8}'),
+            'f' => Some('\u{c}'),
+            'n' => Some('\n'),
+            'r' => Some('\r'),
+            't' => Some('\t'),
+            'v' => Some('\u{b}'),
+            'x' => code_point(&mut chars, 16),
+            '0'..='7' => {
+                let mut digits = escape.to_string();
+                while let Some(&next @ '0'..='7') = chars.peek() {
+                    digits.push(next);
+                    chars.next();
+                }
+                u32::from_str_radix(&digits, 8).ok().and_then(char::from_u32)
+            }
+            other => Some(other),
+        };
+        if let Some(decoded) = decoded {
+            out.push(decoded);
+        }
+    }
+    Cow::Owned(out)
+}
+
+fn code_point(chars: &mut std::iter::Peekable<std::str::Chars<'_>>, radix: u32) -> Option<char> {
+    let mut digits = String::new();
+    while let Some(&next) = chars.peek() {
+        if !next.is_digit(radix) {
+            break;
+        }
+        digits.push(next);
+        chars.next();
+    }
+    u32::from_str_radix(&digits, radix).ok().and_then(char::from_u32)
 }
 
 fn set_u32(target: &mut u32, key: &str, value: &str) {

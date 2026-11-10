@@ -19,7 +19,10 @@ The default locations are:
 | Platform | Remmona data | Remmona config |
 |---|---|---|
 | Linux | `~/.local/share/Remmona/` | `~/.config/Remmona/` |
-| Windows | `%APPDATA%\Remmona\` | `%APPDATA%\Remmona\` |
+| Windows | `%LOCALAPPDATA%\Remmona\` | `%LOCALAPPDATA%\Remmona\` (settings in the registry) |
+
+On Linux, the lowercase `remmona` directories used before April 2026 are picked
+up when the capitalised ones do not exist.
 
 ## Run the migration
 
@@ -31,7 +34,8 @@ Default output includes:
 
 - whether settings were migrated, created, or already loaded
 - imported connection/group/tag/tag-link counts
-- the timestamped backup of the legacy database
+- the copy of the legacy database kept next to `scampi.db`
+- the backup of the previous `scampi.db` when it already held data
 - the new `scampi.db` path
 
 ### Custom paths
@@ -44,24 +48,33 @@ scampi-cli migrate \
   --target-config-dir ~/.config/Scampi
 ```
 
-Use absolute paths. The target directories are created if missing.
+Use absolute paths. The target directories are created if missing. Nothing is
+written into the legacy directories, so a read-only copy works. An unreadable
+or non-Remmona database is rejected before anything is written.
 
 ## What is imported
 
 ### Database
 
-The legacy `remmona.db` is opened read-only. Scampi copies it first to a sibling
-backup named like `remmona.db.bak-20261109-183000`. It then imports:
+The legacy `remmona.db` is opened read-only. Scampi first writes a consistent
+copy of it next to `scampi.db` (for example
+`~/.local/share/Scampi/remmona.db.bak-20261109-183000`). It then imports:
 
 - groups, including parent IDs and colors
 - tags and connection-tag links
-- connections, including jump hosts, Bitwarden IDs, host fingerprints, RDP
-  fields, timestamps, and error fields
+- connections with their original IDs, including jump hosts, Bitwarden IDs,
+  host fingerprints, RDP fields, timestamps, and error fields
 - pinned and dashboard-related columns when present
 
 New columns missing from the old schema are added by the target schema; the
 importer supplies safe defaults. The import replaces the target tables in one
 transaction, so importing the same database twice does not duplicate rows.
+
+Replacing means connections created or edited in Scampi since the last import,
+and host keys learned since, are dropped. When `scampi.db` already holds data,
+`migrate` therefore first saves it as `scampi.db.bak-<timestamp>` in the same
+directory and prints the path. To keep using that data, close Scampi and rename
+the backup to `scampi.db`.
 
 ### Settings
 
@@ -73,9 +86,8 @@ Settings migration is one-way and runs only when the target `config.toml` does
 not exist. If Scampi already has settings, `migrate` reports them as loaded and
 does not overwrite them.
 
-`sync_token` is deliberately not copied from an INI file into TOML. Secrets must
-not be written to plain-text configuration. If Remmona stored it in the OS
-keyring, the Rust credential layer reads the legacy service on demand.
+`sync_token` is deliberately not copied from an INI file into TOML and is not
+used by Scampi: Bitwarden sync goes through the `bw` CLI session instead.
 
 ### Session restore
 
@@ -91,9 +103,14 @@ to replace it with the Remmona list.
 
 Password and passphrase entries use the same account names as Remmona. Scampi
 first reads its own `scampi` keyring service. On a miss it reads the legacy
-`remmona` service, copies the value forward, and leaves the legacy entry in
-place. This means imported connections normally work without re-entering saved
-passwords.
+`remmona` service and copies the value forward. This means imported connections
+normally work without re-entering saved passwords. On Windows, Scampi reads the
+layout Python `keyring` uses there (`conn_1@remmona`, or `remmona` for the most
+recently saved entry).
+
+Deleting a saved password or a connection in Scampi also deletes the matching
+`remmona` entry. Connection IDs are reused, so a leftover legacy password could
+otherwise be offered to a different, newer connection with the same ID.
 
 If the keyring is unavailable, imported connections still work but Scampi asks
 for each password or passphrase at connection time.
@@ -106,14 +123,14 @@ for each password or passphrase at connection time.
 
 ## Windows note
 
-Remmona uses Qt `QSettings("Remmona", "Remmona")`. On Windows that API normally
-uses the registry. `scampi-cli migrate` imports a `Remmona.conf` file when one is
-present; it does not read the registry.
+Remmona uses Qt `QSettings("Remmona", "Remmona")`. On Windows that API uses the
+registry (`HKEY_CURRENT_USER\Software\Remmona\Remmona`). `scampi-cli migrate`
+imports a `Remmona.conf` file when one is present; it does not read the
+registry.
 
-The database and keyring credentials still migrate. Re-enter the few interface
-preferences (theme, window size, splitter sizes, confirmation) in Scampi if the
-INI file is absent. The migration guide is intentionally explicit about this
-limitation rather than reading registry values without a tested encoding.
+The database and keyring credentials still migrate. Without the INI file,
+re-enter in Scampi: theme, window size, splitter sizes, delete confirmation, and
+the Bitwarden URL, email, cloud and SSL-verification settings.
 
 ## Verify
 
@@ -123,8 +140,9 @@ scampi-cli list
 scampi-cli settings
 ```
 
-`list` prints connection IDs, users, hosts, protocols, and names. Start Scampi
-and check a non-production SSH connection before using production hosts.
+`list` prints connection IDs, users, hosts, protocols, and names. It opens the
+database read-only, so it is safe to point at a `remmona.db` with `--db`. Start
+Scampi and check a non-production SSH connection before using production hosts.
 
 ## Rollback
 
@@ -132,9 +150,11 @@ The Python installation is unchanged. To abandon a Scampi migration:
 
 1. Close Scampi.
 2. Move or delete the Scampi data/config directories (not the Remmona ones).
-3. Re-run `scampi-cli migrate` from a chosen backup if desired.
+3. Re-run `scampi-cli migrate` if desired.
 
-Deleting `scampi.db` does not affect the Remmona database or its backups.
+Deleting `scampi.db` does not affect the Remmona database. The legacy copy and
+previous-database backups live next to `scampi.db` and can be deleted once the
+migration is confirmed.
 
 ## Troubleshooting
 

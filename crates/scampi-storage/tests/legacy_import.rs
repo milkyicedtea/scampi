@@ -3,7 +3,7 @@ use std::path::Path;
 
 use rusqlite::Connection;
 
-use scampi_storage::Storage;
+use scampi_storage::{ConnectionInput, Storage};
 
 fn create_legacy_db(path: &Path) {
     let conn = Connection::open(path).unwrap();
@@ -85,7 +85,9 @@ fn imports_old_python_schema_and_adds_new_columns() {
     assert_eq!(report.tags, 1);
     assert_eq!(report.connections, 1);
     assert_eq!(report.connection_tags, 1);
-    assert!(report.backup.as_ref().unwrap().exists());
+    assert!(report.legacy_snapshot.exists());
+    assert_eq!(report.legacy_snapshot.parent(), target.parent());
+    assert!(report.previous_backup.is_none(), "empty target needs no backup");
 
     let connections = storage.list_connections().unwrap();
     assert_eq!(connections.len(), 1);
@@ -150,4 +152,39 @@ fn imported_database_is_replaced_not_duplicated() {
 
     assert_eq!(storage.count_connections().unwrap(), 1);
     assert!(fs::metadata(&target).unwrap().len() > 0);
+}
+
+#[cfg(unix)]
+#[test]
+fn read_only_legacy_dir_migrates_and_reimport_backs_up_scampi_data() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let dir = tempfile::tempdir().unwrap();
+    let legacy_dir = dir.path().join("Remmona");
+    let target_dir = dir.path().join("Scampi");
+    fs::create_dir_all(&legacy_dir).unwrap();
+    let legacy = legacy_dir.join("remmona.db");
+    create_legacy_db(&legacy);
+    fs::set_permissions(&legacy_dir, fs::Permissions::from_mode(0o555)).unwrap();
+
+    let mut storage = Storage::open(&target_dir.join("scampi.db")).unwrap();
+    storage.import_legacy(&legacy).unwrap();
+    let scampi_only = storage
+        .create_connection(&ConnectionInput {
+            name: "Scampi only".to_owned(),
+            host: "10.9.9.9".to_owned(),
+            username: "me".to_owned(),
+            ..ConnectionInput::default()
+        })
+        .unwrap();
+
+    let report = storage.import_legacy(&legacy).unwrap();
+    let backup = report.previous_backup.expect("non-empty target is backed up");
+    assert_eq!(backup.parent(), Some(target_dir.as_path()));
+    let saved = Storage::open(&backup).unwrap();
+    assert!(saved.get_connection(scampi_only).unwrap().is_some());
+    assert!(storage.get_connection(scampi_only).unwrap().is_none());
+
+    fs::set_permissions(&legacy_dir, fs::Permissions::from_mode(0o755)).unwrap();
+    assert_eq!(fs::read_dir(&legacy_dir).unwrap().count(), 1, "Remmona dir untouched");
 }

@@ -89,9 +89,10 @@ or `rdp`; RDP-only columns are null for SSH entries. Passwords and passphrases
 are not stored in SQLite. They live in the OS keyring, keyed by connection ID and
 key path.
 
-`Storage::import_legacy` copies the Python database to a timestamped backup,
-reads only, and replaces the target tables in one transaction. The Python
-database is never opened for writing. `scampi.db` is a separate file.
+`Storage::import_legacy` opens the Python database read-only, writes a
+consistent copy of it next to `scampi.db`, backs up a non-empty `scampi.db`, and
+replaces the target tables in one transaction. Nothing is written into the
+legacy directories. `scampi.db` is a separate file.
 
 ## Credentials
 

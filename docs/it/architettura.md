@@ -91,9 +91,10 @@ Le connessioni SSH e RDP condividono la stessa tabella. `connection_type` vale
 sono in SQLite: risiedono nel keyring di sistema, indicizzate per ID connessione
 e percorso chiave.
 
-`Storage::import_legacy` copia il database Python in un backup con timestamp, lo
-apre in sola lettura e sostituisce le tabelle di destinazione in una transazione.
-Il database Python non viene mai modificato. `scampi.db` è un file separato.
+`Storage::import_legacy` apre il database Python in sola lettura, ne scrive una
+copia consistente accanto a `scampi.db`, salva un `scampi.db` non vuoto e
+sostituisce le tabelle di destinazione in una transazione. Nelle directory legacy
+non viene scritto nulla. `scampi.db` è un file separato.
 
 ## Credenziali
 
