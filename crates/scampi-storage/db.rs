@@ -429,9 +429,12 @@ impl Storage {
             .map(|value| value.split_whitespace().collect::<Vec<_>>().join(" "))
             .filter(|value| !value.is_empty())
             .map(|value| value.chars().take(160).collect::<String>());
+        // Local time, like Remmona (`datetime.now()`), so imported and new
+        // values read the same way.
         let changed = self.conn.execute(
             "UPDATE connections SET last_error = ?2, \
-             last_error_at = CASE WHEN ?2 IS NULL THEN NULL ELSE CURRENT_TIMESTAMP END \
+             last_error_at = CASE WHEN ?2 IS NULL THEN NULL \
+             ELSE datetime('now', 'localtime') END \
              WHERE id = ?1",
             params![id, text],
         )?;

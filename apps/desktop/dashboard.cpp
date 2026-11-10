@@ -13,7 +13,6 @@
 #include <QMouseEvent>
 #include <QPainter>
 #include <QPixmap>
-#include <QTimeZone>
 #include <QProgressBar>
 #include <QPushButton>
 #include <QScreen>
@@ -38,21 +37,17 @@ QString rgba(const QString &hex, double alpha) {
         .arg(alpha, 0, 'f', 3);
 }
 
+// `last_error_at` is local time ("yyyy-MM-dd HH:mm:ss[.ffffff]"), written by
+// Scampi and by Remmona alike.
 QString formatTimestamp(const QString &value) {
     if (value.isEmpty()) {
         return {};
     }
-    QDateTime timestamp = QDateTime::fromString(value, Qt::ISODate);
-    if (!timestamp.isValid()) {
-        timestamp = QDateTime::fromString(value, QStringLiteral("yyyy-MM-dd HH:mm:ss"));
-        if (timestamp.isValid()) {
-            timestamp.setTimeZone(QTimeZone::UTC);
-        }
-    }
+    const QDateTime timestamp = QDateTime::fromString(value, Qt::ISODate);
     if (!timestamp.isValid()) {
         return value;
     }
-    return timestamp.toLocalTime().toString(QStringLiteral("dd/MM HH:mm"));
+    return timestamp.toString(QStringLiteral("dd/MM HH:mm"));
 }
 
 QPixmap cardAvatarPixmap(const QString &iconName, const QString &accent,
