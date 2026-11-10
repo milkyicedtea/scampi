@@ -97,6 +97,8 @@ QString formatDuration(qint64 milliseconds) {
     return QStringLiteral("%1 min").arg(minutes);
 }
 
+// Chip of the "Stato rete" strip (Remmona `_make_chip`): single line, never
+// wraps, keeps its size hint so the strip can't be squeezed or clipped.
 class NetworkChip : public QFrame {
 public:
     NetworkChip(const QString &iconName, const QString &text,
@@ -113,18 +115,21 @@ public:
                 .arg(rgba(foreground, 0.10), rgba(foreground, 0.25),
                      foreground));
         setToolTip(tooltip);
+        setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
         auto *layout = new QHBoxLayout(this);
         layout->setContentsMargins(10, 4, 12, 4);
         layout->setSpacing(6);
+        layout->setSizeConstraint(QLayout::SetFixedSize);
         auto *icon = new QLabel(this);
         icon->setPixmap(themedPixmap(iconName, foreground, 13));
-        icon->setStyleSheet(QStringLiteral("background: transparent; border: none;"));
         icon->setAttribute(Qt::WA_TransparentForMouseEvents);
         auto *label = new QLabel(text, this);
+        label->setWordWrap(false);
+        label->setTextFormat(Qt::PlainText);
         label->setAttribute(Qt::WA_TransparentForMouseEvents);
         m_label = label;
-        layout->addWidget(icon);
-        layout->addWidget(label);
+        layout->addWidget(icon, 0, Qt::AlignVCenter);
+        layout->addWidget(label, 0, Qt::AlignVCenter);
         if (m_onClick) {
             setCursor(Qt::PointingHandCursor);
         }
@@ -319,6 +324,9 @@ private:
 void clearLayout(QLayout *layout) {
     while (QLayoutItem *item = layout->takeAt(0)) {
         if (QWidget *widget = item->widget()) {
+            // Hidden at once: with deleteLater only, the old widget would stay
+            // painted (overlapping the new ones) until the event loop runs.
+            widget->hide();
             widget->deleteLater();
         }
         delete item;
@@ -327,78 +335,56 @@ void clearLayout(QLayout *layout) {
 
 } // namespace
 
+QString tailscaleTooltip(const QString &state) {
+    if (state == QStringLiteral("running")) {
+        return QStringLiteral("Tailscale connesso — clic per disattivare (tailscale down)");
+    }
+    if (state == QStringLiteral("stopped")) {
+        return QStringLiteral("Tailscale fermo — clic per attivare (tailscale up)");
+    }
+    if (state == QStringLiteral("needs_login")) {
+        return QStringLiteral(
+            "Tailscale richiede login: esegui 'sudo tailscale up' da terminale");
+    }
+    return QStringLiteral("Stato Tailscale sconosciuto");
+}
+
 DashboardWidget::DashboardWidget(QWidget *parent)
     : QWidget(parent), m_palette(mochaPalette()) {
     setObjectName(QStringLiteral("dashboard"));
     auto *outer = new QVBoxLayout(this);
     outer->setContentsMargins(22, 16, 22, 12);
-    outer->setSpacing(8);
+    outer->setSpacing(10);
 
-    auto *header = new QHBoxLayout();
-    auto *title = new QLabel(QStringLiteral("Dashboard"), this);
-    title->setStyleSheet(
-        QStringLiteral("color: %1; font-size: 20px; font-weight: 700;")
-            .arg(m_palette.text));
-    auto *subtitle =
-        new QLabel(QStringLiteral("Connessioni e sessioni"), this);
-    subtitle->setStyleSheet(
-        QStringLiteral("color: %1; font-size: 11px;").arg(m_palette.overlay0));
-    header->addWidget(title);
-    header->addSpacing(8);
-    header->addWidget(subtitle);
-    header->addStretch();
-    outer->addLayout(header);
-
+    // ── Riga azioni in alto ──
     auto *actions = new QHBoxLayout();
     actions->setSpacing(10);
     actions->addStretch();
-    auto *newButton = new QPushButton(QStringLiteral("Nuova connessione"), this);
-    newButton->setIcon(themedIcon(QStringLiteral("plus"), m_palette.blue, 14));
-    newButton->setCursor(Qt::PointingHandCursor);
-    newButton->setStyleSheet(
-        QStringLiteral("QPushButton { background-color: %1; color: %2; "
-                       "border: none; border-radius: 15px; padding: 7px 18px; "
-                       "font-size: 12px; font-weight: 600; } "
-                       "QPushButton:hover { background-color: %3; }")
-            .arg(rgba(m_palette.blue, 0.16), m_palette.blue,
-                 rgba(m_palette.blue, 0.28)));
-    connect(newButton, &QPushButton::clicked, this,
+    m_newButton = new QPushButton(QStringLiteral("Nuova connessione"), this);
+    m_newButton->setCursor(Qt::PointingHandCursor);
+    connect(m_newButton, &QPushButton::clicked, this,
             &DashboardWidget::newConnectionRequested);
-    auto *shortcutsButton = new QPushButton(QStringLiteral("Scorciatoie"), this);
-    shortcutsButton->setIcon(themedIcon(QStringLiteral("keyboard"), m_palette.subtext0, 15));
-    shortcutsButton->setCursor(Qt::PointingHandCursor);
-    shortcutsButton->setStyleSheet(
-        QStringLiteral("QPushButton { background-color: transparent; color: %1; "
-                       "border: 1px solid %2; border-radius: 15px; padding: 7px 16px; "
-                       "font-size: 12px; font-weight: 600; } "
-                       "QPushButton:hover { border-color: %3; color: %4; }")
-            .arg(m_palette.subtext0, m_palette.surface1, m_palette.surface2,
-                 m_palette.text));
-    connect(shortcutsButton, &QPushButton::clicked, this,
+    m_shortcutsButton = new QPushButton(QStringLiteral("Scorciatoie"), this);
+    m_shortcutsButton->setCursor(Qt::PointingHandCursor);
+    connect(m_shortcutsButton, &QPushButton::clicked, this,
             &DashboardWidget::shortcutsRequested);
-    actions->addWidget(newButton);
-    actions->addWidget(shortcutsButton);
+    actions->addWidget(m_newButton);
+    actions->addWidget(m_shortcutsButton);
     outer->addLayout(actions);
 
+    // ── Striscia stato rete: chip LAN / VPN / Tailscale, una sola riga ──
     auto *networkRow = new QHBoxLayout();
     networkRow->setSpacing(8);
-    auto *chips = new QWidget(this);
-    chips->setStyleSheet(QStringLiteral("background: transparent;"));
-    m_chipLayout = new QHBoxLayout(chips);
+    m_chipLayout = new QHBoxLayout();
     m_chipLayout->setContentsMargins(0, 0, 0, 0);
     m_chipLayout->setSpacing(8);
-    networkRow->addWidget(chips);
+    networkRow->addLayout(m_chipLayout);
     m_checkingBar = new QProgressBar(this);
     m_checkingBar->setRange(0, 0);
     m_checkingBar->setTextVisible(false);
     m_checkingBar->setFixedSize(74, 4);
-    m_checkingBar->setStyleSheet(
-        QStringLiteral("QProgressBar { border: none; background-color: %1; "
-                       "border-radius: 2px; } QProgressBar::chunk { "
-                       "background-color: %2; border-radius: 2px; }")
-            .arg(rgba(m_palette.surface1, 0.6), m_palette.blue));
     m_checkingBar->hide();
-    networkRow->addWidget(m_checkingBar);
+    networkRow->addWidget(m_checkingBar, 0, Qt::AlignVCenter);
     networkRow->addStretch();
     outer->addLayout(networkRow);
 
@@ -412,7 +398,7 @@ DashboardWidget::DashboardWidget(QWidget *parent)
     container->setStyleSheet(QStringLiteral("background: transparent;"));
     auto *body = new QVBoxLayout(container);
     body->setContentsMargins(0, 4, 6, 4);
-    body->setSpacing(6);
+    body->setSpacing(8);
 
     const QString titles[] = {
         QStringLiteral("SESSIONI APERTE"),
@@ -423,9 +409,6 @@ DashboardWidget::DashboardWidget(QWidget *parent)
     for (const QString &sectionTitle : titles) {
         auto *label = new QLabel(sectionTitle, container);
         label->setObjectName(QStringLiteral("sectionLabel"));
-        label->setStyleSheet(
-            QStringLiteral("color: %1; font-size: 10px; font-weight: 700; "
-                           "letter-spacing: 1px;").arg(m_palette.overlay0));
         auto *host = new QWidget(container);
         host->setStyleSheet(QStringLiteral("background: transparent;"));
         auto *flow = new FlowLayout(host, 0, 12, 12);
@@ -439,29 +422,58 @@ DashboardWidget::DashboardWidget(QWidget *parent)
     m_scroll->setWidget(container);
     outer->addWidget(m_scroll, 1);
 
+    // ── Footer: identità app ──
     auto *footer = new QHBoxLayout();
     footer->setSpacing(8);
     auto *appIcon = new QLabel(this);
     appIcon->setPixmap(QIcon(QStringLiteral(":/resources/scampi.svg"))
                            .pixmap(QSize(18, 18), devicePixelRatioF()));
     footer->addWidget(appIcon);
-    auto *appName = new QLabel(QStringLiteral("Scampi"), this);
-    appName->setStyleSheet(
-        QStringLiteral("color: %1; font-size: 12px; font-weight: 600;")
-            .arg(m_palette.subtext0));
-    footer->addWidget(appName);
-    auto *tagline =
+    m_appNameLabel = new QLabel(QStringLiteral("Scampi"), this);
+    footer->addWidget(m_appNameLabel);
+    m_taglineLabel =
         new QLabel(QStringLiteral("·  Gestore connessioni SSH e RDP"), this);
-    tagline->setStyleSheet(
-        QStringLiteral("color: %1; font-size: 11px;").arg(m_palette.overlay0));
-    footer->addWidget(tagline);
+    footer->addWidget(m_taglineLabel);
     footer->addStretch();
     m_metaLabel = new QLabel(this);
-    m_metaLabel->setStyleSheet(
-        QStringLiteral("color: %1; font-size: 11px;").arg(m_palette.overlay0));
     footer->addWidget(m_metaLabel);
-    updateMetaLabel();
     outer->addLayout(footer);
+
+    applyStaticStyles();
+    updateMetaLabel();
+}
+
+void DashboardWidget::applyStaticStyles() {
+    const Palette &p = m_palette;
+    m_newButton->setIcon(themedIcon(QStringLiteral("plus"), p.blue, 14));
+    m_newButton->setStyleSheet(
+        QStringLiteral("QPushButton { background-color: %1; color: %2; "
+                       "border: none; border-radius: 15px; padding: 7px 18px; "
+                       "font-size: 12px; font-weight: 600; } "
+                       "QPushButton:hover { background-color: %3; }")
+            .arg(rgba(p.blue, 0.16), p.blue, rgba(p.blue, 0.28)));
+    m_shortcutsButton->setIcon(themedIcon(QStringLiteral("keyboard"), p.subtext0, 15));
+    m_shortcutsButton->setStyleSheet(
+        QStringLiteral("QPushButton { background-color: transparent; color: %1; "
+                       "border: 1px solid %2; border-radius: 15px; padding: 7px 16px; "
+                       "font-size: 12px; font-weight: 600; } "
+                       "QPushButton:hover { border-color: %3; color: %4; }")
+            .arg(p.subtext0, p.surface1, p.surface2, p.text));
+    m_checkingBar->setStyleSheet(
+        QStringLiteral("QProgressBar { border: none; background-color: %1; "
+                       "border-radius: 2px; } QProgressBar::chunk { "
+                       "background-color: %2; border-radius: 2px; }")
+            .arg(rgba(p.surface1, 0.6), p.blue));
+    for (QLabel *label : m_sectionLabels) {
+        label->setStyleSheet(
+            QStringLiteral("color: %1; font-size: 10px; font-weight: 700; "
+                           "letter-spacing: 1px; background: transparent;")
+                .arg(p.overlay0));
+    }
+    m_appNameLabel->setStyleSheet(
+        QStringLiteral("color: %1; font-size: 12px; font-weight: 600;").arg(p.subtext0));
+    m_taglineLabel->setStyleSheet(
+        QStringLiteral("color: %1; font-size: 11px;").arg(p.overlay0));
 }
 
 void DashboardWidget::setSnapshot(const Snapshot &snapshot) {
@@ -527,28 +539,28 @@ void DashboardWidget::setChecking(bool checking) {
     rebuild();
 }
 
+// Remmona `_update_net_strip`: LAN / VPN / Tailscale chips, one line.
 void DashboardWidget::setNetworkInfo(const NetworkInfoRecord &network) {
     m_network = network;
+    m_hasNetwork = true;
     clearLayout(m_chipLayout);
 
-    if (network.hasLan) {
-        QString label;
-        if (network.detailed) {
-            label = QStringLiteral("LAN %1 · %2").arg(network.lanName, network.lanIp);
-            if (!network.lanGateway.isEmpty()) {
-                label += QStringLiteral(" → %1").arg(network.lanGateway);
-            }
-        } else {
-            label = QStringLiteral("IP %1").arg(network.lanIp);
+    if (network.hasLan && network.detailed) {
+        QString label = QStringLiteral("LAN %1 · %2").arg(network.lanName, network.lanIp);
+        if (!network.lanGateway.isEmpty()) {
+            label += QStringLiteral(" → %1").arg(network.lanGateway);
         }
         m_chipLayout->addWidget(new NetworkChip(
             QStringLiteral("wifi"), label, m_palette.blue,
             QStringLiteral("Interfaccia locale · IP → gateway"), {}, this));
+    } else if (network.hasLan) {
+        m_chipLayout->addWidget(new NetworkChip(
+            QStringLiteral("wifi"), QStringLiteral("IP %1").arg(network.lanIp),
+            m_palette.blue, QStringLiteral("IP locale di default"), {}, this));
     } else {
         m_chipLayout->addWidget(new NetworkChip(
             QStringLiteral("wifi"), QStringLiteral("Rete assente"),
-            m_palette.overlay0, QStringLiteral("Nessuna interfaccia di rete attiva"),
-            {}, this));
+            m_palette.overlay0, QString(), {}, this));
     }
 
     if (network.detailed) {
@@ -578,27 +590,21 @@ void DashboardWidget::setNetworkInfo(const NetworkInfoRecord &network) {
     QString label;
     QString color;
     if (network.tailscaleState == QStringLiteral("running")) {
-        label = QStringLiteral("Tailscale · connesso");
+        label = QStringLiteral("Tailscale connesso");
         if (!network.tailscaleIp.isEmpty()) {
             label += QStringLiteral(" · %1").arg(network.tailscaleIp);
         }
         color = m_palette.green;
     } else if (network.tailscaleState == QStringLiteral("needs_login")) {
-        label = QStringLiteral("Tailscale · login richiesto");
+        label = QStringLiteral("Tailscale: login richiesto");
         color = m_palette.yellow;
-    } else if (network.tailscaleState == QStringLiteral("stopped")) {
-        label = QStringLiteral("Tailscale · fermo");
-        color = m_palette.overlay0;
     } else {
-        label = QStringLiteral("Tailscale · sconosciuto");
+        label = QStringLiteral("Tailscale fermo");
         color = m_palette.overlay0;
     }
-    const QString tooltip =
-        network.tailscaleState == QStringLiteral("needs_login")
-            ? QStringLiteral("Esegui il login da terminale con `tailscale up`.")
-            : QStringLiteral("Clic per attivare o disattivare Tailscale.");
     m_chipLayout->addWidget(new NetworkChip(
-        QStringLiteral("shield"), label, color, tooltip,
+        QStringLiteral("shield"), label, color,
+        tailscaleTooltip(network.tailscaleState),
         [this]() { emit tailscaleToggleRequested(); }, this));
 }
 
@@ -618,8 +624,11 @@ void DashboardWidget::updateMetaLabel() {
 
 void DashboardWidget::applyPalette(const Palette &palette) {
     m_palette = palette;
+    applyStaticStyles();
     updateMetaLabel();
-    setNetworkInfo(m_network);
+    if (m_hasNetwork) {
+        setNetworkInfo(m_network);
+    }
     rebuild();
 }
 

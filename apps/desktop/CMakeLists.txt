@@ -47,6 +47,8 @@ add_executable(scampi
     bitwarden_dialog.h
     xpipe_import_dialog.cpp
     xpipe_import_dialog.h
+    toast.cpp
+    toast.h
     resources.qrc
     flow_layout.cpp
     flow_layout.h
@@ -140,6 +142,8 @@ if(BUILD_TESTING)
         bitwarden_dialog.h
         xpipe_import_dialog.cpp
         xpipe_import_dialog.h
+        toast.cpp
+        toast.h
         dashboard.cpp
         dashboard.h
         terminal_widget.cpp

@@ -11,9 +11,15 @@
 class QHBoxLayout;
 class QLabel;
 class QProgressBar;
+class QPushButton;
 class QScrollArea;
 class QToolButton;
 class FlowLayout;
+
+// Tooltip of the Tailscale control for a state ("running", "stopped",
+// "needs_login", anything else = unknown); shared by the menu-bar button and
+// the dashboard chip, as in Remmona.
+QString tailscaleTooltip(const QString &state);
 
 struct SessionInfo {
     qint64 connectionId = 0;
@@ -47,6 +53,7 @@ signals:
 private:
     void rebuild();
     void updateMetaLabel();
+    void applyStaticStyles();
     QString groupName(qint64 groupId) const;
     QString groupColor(qint64 groupId, int index) const;
     void setSection(int index, const QString &title, int count, bool visible);
@@ -60,8 +67,13 @@ private:
     QSet<qint64> m_mismatch;
     QVector<SessionInfo> m_sessions;
     NetworkInfoRecord m_network;
+    bool m_hasNetwork = false;
     QHBoxLayout *m_chipLayout = nullptr;
     QProgressBar *m_checkingBar = nullptr;
+    QPushButton *m_newButton = nullptr;
+    QPushButton *m_shortcutsButton = nullptr;
+    QLabel *m_appNameLabel = nullptr;
+    QLabel *m_taglineLabel = nullptr;
     QLabel *m_metaLabel = nullptr;
     bool m_checking = false;
     QVector<QPointer<QLabel>> m_sessionDurationLabels;

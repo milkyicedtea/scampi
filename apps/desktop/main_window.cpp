@@ -22,11 +22,11 @@
 #include <QInputDialog>
 #include <QJsonArray>
 #include <QJsonObject>
+#include <QHBoxLayout>
 #include <QKeySequence>
 #include <QLabel>
 #include <QLineEdit>
 #include <QMenu>
-#include <QResizeEvent>
 #include <QMenuBar>
 #include <QMessageBox>
 #include <QProcess>
@@ -216,15 +216,6 @@ MainWindow::MainWindow(const QString &databasePath, QWidget *parent)
     setupMenus();
     setupStatusBar();
     applyTheme();
-    m_toast = new QLabel(centralWidget());
-    m_toast->setObjectName(QStringLiteral("toast"));
-    m_toast->setWordWrap(true);
-    m_toast->setMaximumWidth(420);
-    m_toast->setAttribute(Qt::WA_TransparentForMouseEvents);
-    m_toast->hide();
-    m_toastTimer = new QTimer(this);
-    m_toastTimer->setSingleShot(true);
-    connect(m_toastTimer, &QTimer::timeout, m_toast, &QLabel::hide);
     m_reachability = newReachability();
     m_reachabilityTimer = new QTimer(this);
     m_reachabilityTimer->setInterval(1000);
@@ -432,7 +423,7 @@ void MainWindow::setupMenus() {
             message +=
                 QStringLiteral(" %1 credenziali non salvate nel keyring.").arg(failed);
         }
-        showToast(message, failed > 0);
+        showToast(message, failed > 0 ? ToastKind::Error : ToastKind::Success);
     });
     QAction *exportJson = fileMenu->addAction(QStringLiteral("&Esporta JSON…"));
     connect(exportJson, &QAction::triggered, this, [this]() {
@@ -488,7 +479,7 @@ void MainWindow::setupMenus() {
         const qint64 id = m_sidebar->selectedConnectionId();
         if (id < 0) {
             showToast(QStringLiteral("Seleziona una connessione per aprire SFTP."),
-                      true);
+                      ToastKind::Error);
             return;
         }
         openSftp(id);
@@ -590,14 +581,28 @@ void MainWindow::setupMenus() {
     m_menuIcons.insert(bitwarden, QStringLiteral("refresh"));
     m_menuIcons.insert(about, QStringLiteral("info"));
 
-    m_tailscaleButton = new QPushButton(this);
+    // Remmona: "● tailscale" button in the menu bar's right corner. Wrapped in
+    // a transparent holder so it gets a right margin and stays vertically
+    // centred whatever the menu bar height (never clipped at the bottom).
+    auto *tailscaleCorner = new QWidget(menuBar());
+    tailscaleCorner->setObjectName(QStringLiteral("tailscaleCorner"));
+    tailscaleCorner->setStyleSheet(
+        QStringLiteral("QWidget#tailscaleCorner { background: transparent; }"));
+    auto *cornerLayout = new QHBoxLayout(tailscaleCorner);
+    cornerLayout->setContentsMargins(0, 2, 6, 2);
+    cornerLayout->setSpacing(0);
+    m_tailscaleButton =
+        new QPushButton(QStringLiteral("● tailscale"), tailscaleCorner);
     m_tailscaleButton->setObjectName(QStringLiteral("tailscaleMenuButton"));
-    m_tailscaleButton->setFlat(true);
     m_tailscaleButton->setCursor(Qt::PointingHandCursor);
-    m_tailscaleButton->hide();
+    m_tailscaleButton->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
+    // Pill: radius is half the fixed height (see updateTailscaleButton).
+    m_tailscaleButton->setFixedHeight(22);
     connect(m_tailscaleButton, &QPushButton::clicked, this,
             &MainWindow::toggleTailscale);
-    menuBar()->setCornerWidget(m_tailscaleButton, Qt::TopRightCorner);
+    cornerLayout->addWidget(m_tailscaleButton, 0, Qt::AlignVCenter);
+    tailscaleCorner->hide();
+    menuBar()->setCornerWidget(tailscaleCorner, Qt::TopRightCorner);
     applyMenuIcons();
 }
 
@@ -775,7 +780,7 @@ void MainWindow::openConnection(qint64 id, bool restoring) {
             });
     connect(terminal, &TerminalTab::notification, this,
             [this](const QString &message, bool error) {
-                showToast(message, error);
+                showToast(message, error ? ToastKind::Error : ToastKind::Info);
             });
     connect(terminal, &TerminalTab::connectionStateChanged, this,
             [this, id, terminal](bool connected) {
@@ -802,7 +807,7 @@ void MainWindow::openConnection(qint64 id, bool restoring) {
 void MainWindow::connectSelected() {
     const qint64 id = m_sidebar->selectedConnectionId();
     if (id < 0) {
-        showToast(QStringLiteral("Seleziona una connessione da aprire."), true);
+        showToast(QStringLiteral("Seleziona una connessione da aprire."), ToastKind::Error);
         return;
     }
     openConnection(id);
@@ -966,7 +971,7 @@ void MainWindow::deleteConnection(qint64 id) {
     if (!connection->bitwardenId.isEmpty()) {
         QString remoteError;
         if (!bitwardenDeleteConnection(id, &remoteError) && !remoteError.isEmpty()) {
-            showToast(QStringLiteral("Bitwarden: %1").arg(remoteError), true);
+            showToast(QStringLiteral("Bitwarden: %1").arg(remoteError), ToastKind::Error);
         }
     }
     if (!::deleteConnection(id)) {
@@ -1088,7 +1093,7 @@ void MainWindow::openSftp(qint64 id) {
                 terminal->sshHandle(), title, m_tabs);
             connect(browser, &SftpBrowserWidget::statusMessage, this,
                     [this](const QString &message, bool error) {
-                        showToast(message, error);
+                        showToast(message, error ? ToastKind::Error : ToastKind::Info);
                     });
             const int index = m_tabs->addTab(browser, title);
             m_tabs->setCurrentIndex(index);
@@ -1106,7 +1111,7 @@ void MainWindow::openBitwardenDialog() {
             &MainWindow::loadSnapshot);
     connect(&dialog, &BitwardenDialog::syncFinished, this,
             [this](bool ok, const QString &message) {
-                showToast(message, !ok);
+                showToast(message, ok ? ToastKind::Success : ToastKind::Error);
             });
     dialog.exec();
     m_settings.bitwardenCloud = dialog.cloud();
@@ -1134,7 +1139,7 @@ void MainWindow::syncBitwardenInBackground() {
                 const QString error = result.value(QStringLiteral("_error")).toString();
                 const bool synced = result.value(QStringLiteral("synced")).toBool();
                 if (!error.isEmpty()) {
-                    showToast(QStringLiteral("Bitwarden: %1").arg(error), true);
+                    showToast(QStringLiteral("Bitwarden: %1").arg(error), ToastKind::Error);
                 } else if (synced) {
                     const int pushed =
                         result.value(QStringLiteral("pushed")).toInt();
@@ -1154,7 +1159,7 @@ void MainWindow::syncBitwardenInBackground() {
                                 .arg(pulled)
                                 .arg(conflicts)
                                 .arg(errors.size()),
-                            true);
+                            ToastKind::Error);
                     }
                 }
                 if (m_bitwardenSyncPending) {
@@ -1200,60 +1205,49 @@ void MainWindow::openAllReachable() {
                           : QStringLiteral("Aperte %1 connessioni.").arg(opened));
 }
 
-void MainWindow::showToast(const QString &message, bool error) {
-    if (m_toast == nullptr) {
-        return;
-    }
-    m_toast->setText(message);
-    m_toast->setStyleSheet(
-        QStringLiteral("QLabel#toast { background-color: %1; color: %2; "
-                       "border: 1px solid %3; border-radius: 8px; padding: 8px 12px; }")
-            .arg(error ? m_palette.red : m_palette.surface0,
-                 error ? m_palette.base : m_palette.text,
-                 error ? m_palette.red : m_palette.surface1));
-    m_toast->adjustSize();
-    const int margin = 16;
-    m_toast->move(width() - m_toast->width() - margin,
-                  height() - m_toast->height() - margin - 24);
-    m_toast->raise();
-    m_toast->show();
-    m_toastTimer->start(4500);
+void MainWindow::showToast(const QString &message, ToastKind kind) {
+    Toast::showOn(this, message, kind, m_palette);
 }
 
 void MainWindow::dismissError(qint64 id) {
     if (!setConnectionLastError(id, QString())) {
-        showToast(QStringLiteral("Impossibile rimuovere l'errore."), true);
+        showToast(QStringLiteral("Impossibile rimuovere l'errore."), ToastKind::Error);
         return;
     }
     loadSnapshot();
 }
 
+// Remmona `_on_tailscale_clicked` / `_on_tailscale_finished`.
 void MainWindow::toggleTailscale() {
     if (m_tailscaleBusy || !m_network.tailscaleAvailable) {
         return;
     }
     if (m_network.tailscaleState == QStringLiteral("needs_login")) {
-        showToast(
-            QStringLiteral("Tailscale richiede il login: esegui `tailscale up` da terminale."),
-            true);
+        m_statusLabel->setText(QStringLiteral(
+            "Tailscale non è autenticato: esegui 'sudo tailscale up' da terminale."));
         return;
     }
     const bool up = m_network.tailscaleState != QStringLiteral("running");
     m_tailscaleBusy = true;
-    m_statusLabel->setText(up ? QStringLiteral("Attivazione Tailscale…")
-                              : QStringLiteral("Disattivazione Tailscale…"));
+    m_statusLabel->setText(up ? QStringLiteral("Attivazione Tailscale...")
+                              : QStringLiteral("Disattivazione Tailscale..."));
+    updateTailscaleButton();
     auto *watcher = new QFutureWatcher<TailscaleCommandResult>(this);
     connect(watcher, &QFutureWatcher<TailscaleCommandResult>::finished, this,
             [this, watcher, up]() {
                 const TailscaleCommandResult result = watcher->result();
                 watcher->deleteLater();
                 m_tailscaleBusy = false;
-                m_statusLabel->setText(QStringLiteral("Pronto"));
-                showToast(result.ok
-                              ? (up ? QStringLiteral("Tailscale attivato.")
+                const QString message =
+                    result.ok ? (up ? QStringLiteral("Tailscale attivato.")
                                     : QStringLiteral("Tailscale disattivato."))
-                              : result.message,
-                          !result.ok);
+                              : QStringLiteral("Comando Tailscale fallito: %1")
+                                    .arg(result.message);
+                m_statusLabel->setText(message);
+                const ToastKind kind = !result.ok ? ToastKind::Error
+                                       : up       ? ToastKind::Success
+                                                  : ToastKind::Inactive;
+                showToast(message, kind);
                 refreshNetwork();
             });
     watcher->setFuture(QtConcurrent::run([up]() { return setTailscale(up); }));
@@ -1444,34 +1438,50 @@ void MainWindow::refreshNetwork() {
     }
 }
 
+// Remmona `_style_tailscale_btn`: fixed "● tailscale" label, color and tooltip
+// by state, yellow while an up/down command runs; surface0 fill, surface1
+// border, hover surface1, pressed surface2. Shaped as a full pill (radius =
+// half of the 22 px height) as requested, instead of Remmona's 6 px corners.
 void MainWindow::updateTailscaleButton() {
     if (m_tailscaleButton == nullptr) {
         return;
     }
+    QWidget *corner = m_tailscaleButton->parentWidget();
     if (!m_network.tailscaleAvailable) {
-        m_tailscaleButton->hide();
+        corner->hide();
         return;
     }
-    QString label = QStringLiteral("● Tailscale");
+    const QString &state = m_network.tailscaleState;
     QString color = m_palette.overlay0;
-    if (m_network.tailscaleState == QStringLiteral("running")) {
-        color = m_palette.green;
-    } else if (m_network.tailscaleState == QStringLiteral("needs_login")) {
-        label = QStringLiteral("● Tailscale · login");
+    if (m_tailscaleBusy) {
         color = m_palette.yellow;
-    } else if (m_network.tailscaleState == QStringLiteral("stopped")) {
-        label = QStringLiteral("● Tailscale · fermo");
+    } else if (state == QStringLiteral("running")) {
+        color = m_palette.green;
+    } else if (state == QStringLiteral("needs_login")) {
+        color = m_palette.yellow;
     }
-    m_tailscaleButton->setText(label);
     m_tailscaleButton->setStyleSheet(
-        QStringLiteral("QPushButton { color: %1; background: transparent; "
-                       "border: none; padding: 2px 10px; font-weight: 600; }")
-            .arg(color));
-    m_tailscaleButton->setToolTip(
-        m_network.tailscaleState == QStringLiteral("needs_login")
-            ? QStringLiteral("Esegui il login da terminale con `tailscale up`.")
-            : QStringLiteral("Clic per attivare o disattivare Tailscale."));
-    m_tailscaleButton->show();
+        QStringLiteral("QPushButton#tailscaleMenuButton { color: %1; "
+                       "background-color: %2; border: 1px solid %3; "
+                       "border-radius: 11px; padding: 0px 12px; font-size: 13px; } "
+                       "QPushButton#tailscaleMenuButton:hover { background-color: %4; } "
+                       "QPushButton#tailscaleMenuButton:pressed { background-color: %5; }")
+            .arg(color, m_palette.surface0, m_palette.surface1, m_palette.surface1,
+                 m_palette.surface2));
+    m_tailscaleButton->setToolTip(tailscaleTooltip(state));
+    // Fixed width from the label at the stylesheet's 13 px: re-polishing on a
+    // theme switch otherwise lets the size hint change while the menu bar keeps
+    // the corner's old geometry, clipping the dot and the text.
+    m_tailscaleButton->ensurePolished();
+    QFont font = m_tailscaleButton->font();
+    font.setPixelSize(13);
+    const int width = QFontMetrics(font).horizontalAdvance(m_tailscaleButton->text()) +
+                      2 * 12 /* padding */ + 2 /* border */ + 8 /* slack */;
+    m_tailscaleButton->setFixedSize(width, 22);
+    const QMargins margins = corner->layout()->contentsMargins();
+    corner->setFixedSize(width + margins.left() + margins.right(),
+                         22 + margins.top() + margins.bottom());
+    corner->show();
 }
 
 void MainWindow::refreshDashboardSessions() {
@@ -1516,15 +1526,6 @@ void MainWindow::updateSessionStatus() {
     }
     if (m_sessionLabel != nullptr) {
         m_sessionLabel->setText(parts.join(QStringLiteral(" · ")));
-    }
-}
-
-void MainWindow::resizeEvent(QResizeEvent *event) {
-    QMainWindow::resizeEvent(event);
-    if (m_toast != nullptr && m_toast->isVisible()) {
-        const int margin = 16;
-        m_toast->move(width() - m_toast->width() - margin,
-                      height() - m_toast->height() - margin - 24);
     }
 }
 

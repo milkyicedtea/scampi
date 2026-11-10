@@ -7,12 +7,14 @@
 #include <QJsonObject>
 #include <QLabel>
 #include <QLineEdit>
+#include <QMainWindow>
 #include <QMenu>
 #include <QMenuBar>
 #include <QProgressBar>
 #include <QPushButton>
 #include <QSet>
 #include <QSignalSpy>
+#include <QStatusBar>
 #include <QTemporaryDir>
 #include <QTreeWidget>
 #include <QToolButton>
@@ -26,6 +28,7 @@
 #include "terminal_tab.h"
 #include "terminal_widget.h"
 #include "theme.h"
+#include "toast.h"
 
 namespace {
 
@@ -89,6 +92,7 @@ private slots:
     void mainWindowMenuActionsHaveIcons();
     void terminalStartsDisconnected();
     void terminalKeepsTabForTheShell();
+    void toastSitsAboveStatusBarOnOneLine();
 };
 
 void UiTests::dialogRoundTripsSshData() {
@@ -414,7 +418,7 @@ void UiTests::dashboardShowsNetworkChipsAndTailscaleAction() {
         bool hasIcon = false;
         for (QLabel *label : chip->findChildren<QLabel *>()) {
             if (label->text().startsWith(
-                    QStringLiteral("Tailscale · connesso"))) {
+                    QStringLiteral("Tailscale connesso"))) {
                 tailscale = chip;
             }
             if (label->text().isEmpty() &&
@@ -586,6 +590,40 @@ void UiTests::terminalKeepsTabForTheShell() {
     QVERIFY(terminal->hasFocus());
     QTest::keyClick(terminal, Qt::Key_Backtab, Qt::ShiftModifier);
     QVERIFY(terminal->hasFocus());
+}
+
+void UiTests::toastSitsAboveStatusBarOnOneLine() {
+    QMainWindow window;
+    window.setCentralWidget(new QWidget(&window));
+    window.statusBar()->showMessage(QStringLiteral("Pronto"));
+    window.resize(900, 600);
+    window.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&window));
+
+    Toast *toast = Toast::showOn(&window, QStringLiteral("Tailscale attivato."),
+                                 ToastKind::Success, mochaPalette());
+    const int line = QFontMetrics(toast->font()).height();
+    QCOMPARE(toast->height(), 20 + line);
+    QCOMPARE(toast->accent(), QColor(mochaPalette().green));
+    QVERIFY(toast->geometry().bottom() < window.statusBar()->geometry().top());
+    QVERIFY(toast->geometry().right() < window.width());
+
+    window.resize(700, 500);
+    QTRY_VERIFY(toast->geometry().bottom() < window.statusBar()->geometry().top());
+    QVERIFY(toast->geometry().right() < window.width());
+
+    Toast *replacement = Toast::showOn(&window, QString(80, QLatin1Char('x')),
+                                       ToastKind::Error, mochaPalette());
+    QCOMPARE(replacement->height(), 20 + 2 * line);
+    QCOMPARE(replacement->width(), 420);
+    QTRY_VERIFY(window.findChildren<Toast *>(Qt::FindDirectChildrenOnly).size() == 1);
+
+    // Tailscale down → grey like the stopped pill, failure → red.
+    const Palette &palette = mochaPalette();
+    QCOMPARE(replacement->accent(), QColor(palette.red));
+    Toast *off = Toast::showOn(&window, QStringLiteral("Tailscale disattivato."),
+                               ToastKind::Inactive, palette);
+    QCOMPARE(off->accent(), QColor(palette.overlay0));
 }
 
 QTEST_MAIN(UiTests)

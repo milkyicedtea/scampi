@@ -7,6 +7,7 @@
 
 #include "rust_bridge.h"
 #include "theme.h"
+#include "toast.h"
 
 class QAction;
 class QLabel;
@@ -56,7 +57,7 @@ private:
     void openKeyManager();
     void openCommandPalette();
     void openAllReachable();
-    void showToast(const QString &message, bool error = false);
+    void showToast(const QString &message, ToastKind kind = ToastKind::Info);
     void dismissError(qint64 id);
     void toggleTailscale();
     void closeSftpForSession(ScampiSsh *session);
@@ -79,7 +80,6 @@ private:
 
 protected:
     void closeEvent(QCloseEvent *event) override;
-    void resizeEvent(QResizeEvent *event) override;
 
 private:
     ConnectionListWidget *m_sidebar = nullptr;
@@ -103,8 +103,6 @@ private:
     QProcess *m_networkMonitor = nullptr;
     QSet<qint64> m_pendingReachability;
     QTimer *m_sessionTimer = nullptr;
-    QLabel *m_toast = nullptr;
-    QTimer *m_toastTimer = nullptr;
     bool m_tailscaleBusy = false;
     bool m_bitwardenSyncRunning = false;
     bool m_bitwardenSyncPending = false;
