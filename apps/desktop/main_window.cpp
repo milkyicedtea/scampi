@@ -758,6 +758,7 @@ void MainWindow::openConnection(qint64 id, bool restoring) {
     for (const GroupRecord &group : m_snapshot.groups) {
         if (group.id == connection->group) {
             title = QStringLiteral("%1 / %2").arg(group.name, connection->name);
+            terminal->setConnectionGroup(group.name);
             break;
         }
     }

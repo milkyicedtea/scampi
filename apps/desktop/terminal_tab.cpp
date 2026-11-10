@@ -2,198 +2,346 @@
 
 #include "terminal_widget.h"
 
+#include <QColor>
 #include <QFont>
 #include <QFontMetrics>
-#include <QFrame>
 #include <QFutureWatcher>
-#include <QHBoxLayout>
-#include <QLabel>
+#include <QHash>
 #include <QPainter>
-#include <QPainterPath>
+#include <QPen>
+#include <QPointF>
+#include <QPolygonF>
 #include <QStringList>
 #include <QTimer>
 #include <QVBoxLayout>
 #include <QtConcurrent/QtConcurrentRun>
 
 #include <algorithm>
+#include <cmath>
 
+// Same remote commands as Remmona (ui/terminal_widget.py). Remmona reads only
+// stdout, while sshExec merges stderr, so each one is wrapped in
+// `{ ...; } 2>/dev/null`.
 namespace {
 
-constexpr char StatsCommand[] = R"SH(
-printf 'os=%s\n' "$(sed -n 's/^PRETTY_NAME="\(.*\)"$/\1/p' /etc/os-release 2>/dev/null | head -n1)"
-printf 'kernel=%s\n' "$(uname -sr 2>/dev/null)"
-printf 'shell=%s\n' "${SHELL:-$(getent passwd "$(id -un 2>/dev/null)" 2>/dev/null | cut -d: -f7)}"
-printf 'users=%s\n' "$(who 2>/dev/null | wc -l | tr -d ' ')"
-printf 'uptime=%s\n' "$(cut -d. -f1 /proc/uptime 2>/dev/null)"
-awk '/^MemTotal:/{t=$2} /^MemAvailable:/{a=$2} END{if(t>0) printf "ram=%d\n", (t-a)*100/t}' /proc/meminfo 2>/dev/null
-df -P / 2>/dev/null | awk 'NR==2{gsub("%","",$5); print "disk=" $5}'
-awk '/^cpu /{total=0; for(i=2;i<=9;i++) total+=$i; printf "cpu_total=%.0f\ncpu_idle=%.0f\n", total, $5+$6}' /proc/stat 2>/dev/null
-awk 'NR>2 {gsub(":", " "); rx+=$2; tx+=$10} END{printf "rx=%.0f\ntx=%.0f\n", rx, tx}' /proc/net/dev 2>/dev/null
-)SH";
+constexpr char StatsCommand[] =
+    R"SH({ printf 'LOAD:%s\nCPU:%s\nMT:%s\nMA:%s\nDU:%s %s\nUP:%s\n' "$(awk '{print $1}' /proc/loadavg)" "$(nproc)" "$(awk '/MemTotal/{print $2}' /proc/meminfo)" "$(awk '/MemAvailable/{print $2}' /proc/meminfo)" "$(df / | awk 'NR==2{print $3}')" "$(df / | awk 'NR==2{print $4}')" "$(awk '{print int($1)}' /proc/uptime)" 2>/dev/null; awk 'NR>2 && !/lo:/{rx+=$2; tx+=$10} END{printf "NRX:%d\nNTX:%d\n", rx+0, tx+0}' /proc/net/dev 2>/dev/null; } 2>/dev/null)SH";
 
-struct RemoteStats {
-    bool hasInfo = false;
-    bool hasStats = false;
-    QString os;
-    QString kernel;
-    QString shell;
-    int users = -1;
-    int cpu = -1;
-    int ram = -1;
-    int disk = -1;
-    long long uptime = -1;
-    qint64 cpuTotal = -1;
-    qint64 cpuIdle = -1;
-    qint64 rx = -1;
-    qint64 tx = -1;
-    double rxRate = -1;
-    double txRate = -1;
-};
+constexpr char UsersCommand[] =
+    R"SH({ who | awk '{print $1}' | sort -u | grep -v "^$(whoami)$"; } 2>/dev/null)SH";
 
-struct StatsResult {
+constexpr char OsCommand[] =
+    R"SH({ grep PRETTY_NAME /etc/os-release 2>/dev/null | cut -d'"' -f2 || uname -s -r 2>/dev/null; } 2>/dev/null)SH";
+
+constexpr int StatsIntervalMs = 1000;
+constexpr int UsersIntervalMs = 30000;
+
+struct RemoteResult {
     QString output;
     QString error;
 };
 
-RemoteStats parseStats(const QString &output) {
-    RemoteStats stats;
-    for (const QString &line : output.split(QLatin1Char('\n'), Qt::SkipEmptyParts)) {
-        const int separator = line.indexOf(QLatin1Char('='));
-        if (separator <= 0) {
+// Python's round(): ties go to the even neighbour.
+int pyRound(double value) {
+    return static_cast<int>(std::nearbyint(value));
+}
+
+// Python's str.split(None, 1) on a stripped string.
+QStringList splitFirstWord(const QString &text) {
+    const QString trimmed = text.trimmed();
+    if (trimmed.isEmpty()) {
+        return {};
+    }
+    int index = 0;
+    while (index < trimmed.size() && !trimmed.at(index).isSpace()) {
+        ++index;
+    }
+    if (index >= trimmed.size()) {
+        return {trimmed};
+    }
+    return {trimmed.left(index), trimmed.mid(index).trimmed()};
+}
+
+} // namespace
+
+struct TerminalStatsSection {
+    QString label;
+    double pct = -1.0; // < 0: no fill bar (Remmona's None)
+    QString color;     // empty: label color, no fill (Remmona's None)
+};
+
+namespace {
+
+QVector<TerminalStatsSection> parseStats(const QString &raw, const Palette &p,
+                                         qint64 &prevRx, qint64 &prevTx) {
+    QHash<QString, QString> data;
+    for (const QString &line : raw.split(QLatin1Char('\n'))) {
+        const int separator = line.indexOf(QLatin1Char(':'));
+        if (separator < 0) {
             continue;
         }
-        const QString key = line.left(separator).trimmed();
-        const QString value = line.mid(separator + 1).trimmed();
-        if (value.isEmpty()) {
-            continue;
+        data.insert(line.left(separator).trimmed(), line.mid(separator + 1).trimmed());
+    }
+
+    const auto color = [&p](double pct) {
+        if (pct < 0.60) {
+            return p.green;
         }
-        if (key == QStringLiteral("os")) {
-            stats.os = value;
-        } else if (key == QStringLiteral("kernel")) {
-            stats.kernel = value;
-        } else if (key == QStringLiteral("shell")) {
-            stats.shell = value;
-        } else if (key == QStringLiteral("users")) {
-            stats.users = value.toInt();
-        } else if (key == QStringLiteral("cpu")) {
-            stats.cpu = value.toInt();
-        } else if (key == QStringLiteral("ram")) {
-            stats.ram = value.toInt();
-        } else if (key == QStringLiteral("disk")) {
-            stats.disk = value.toInt();
-        } else if (key == QStringLiteral("uptime")) {
-            stats.uptime = value.toLongLong();
-        } else if (key == QStringLiteral("cpu_total")) {
-            stats.cpuTotal = value.toLongLong();
-        } else if (key == QStringLiteral("cpu_idle")) {
-            stats.cpuIdle = value.toLongLong();
-        } else if (key == QStringLiteral("rx")) {
-            stats.rx = value.toLongLong();
-        } else if (key == QStringLiteral("tx")) {
-            stats.tx = value.toLongLong();
+        if (pct < 0.80) {
+            return p.yellow;
+        }
+        return p.red;
+    };
+    const auto fmtNet = [](qint64 bps) {
+        if (bps >= 1024 * 1024) {
+            return QStringLiteral("%1M").arg(bps / 1024.0 / 1024.0, 0, 'f', 1);
+        }
+        if (bps >= 1024) {
+            return QStringLiteral("%1K").arg(bps / 1024);
+        }
+        return QStringLiteral("%1B").arg(bps);
+    };
+    const auto integer = [&data](const QString &key, qint64 &out) {
+        if (!data.contains(key)) {
+            return false;
+        }
+        bool ok = false;
+        out = data.value(key).toLongLong(&ok);
+        return ok;
+    };
+
+    QVector<TerminalStatsSection> sections;
+
+    {
+        bool loadOk = false;
+        const double load = data.contains(QStringLiteral("LOAD"))
+                                ? data.value(QStringLiteral("LOAD")).toDouble(&loadOk)
+                                : 0.0;
+        qint64 cpus = 0;
+        if (loadOk && integer(QStringLiteral("CPU"), cpus) && cpus != 0) {
+            const double pct = std::min(1.0, load / static_cast<double>(cpus));
+            sections.append(TerminalStatsSection{QStringLiteral("CPU %1%").arg(pyRound(pct * 100.0)), pct,
+                             color(pct)});
         }
     }
-    stats.hasInfo = !stats.os.isEmpty() || !stats.kernel.isEmpty() ||
-                    !stats.shell.isEmpty() || stats.users >= 0;
-    stats.hasStats = stats.cpuTotal >= 0 || stats.ram >= 0 || stats.disk >= 0 ||
-                     stats.uptime >= 0 || stats.rx >= 0;
-    return stats;
-}
 
-QString formatUptime(long long seconds) {
-    if (seconds < 0) {
-        return QStringLiteral("—");
-    }
-    const long long days = seconds / 86400;
-    const long long hours = (seconds % 86400) / 3600;
-    const long long minutes = (seconds % 3600) / 60;
-    if (days > 0) {
-        return QStringLiteral("%1g %2h").arg(days).arg(hours);
-    }
-    if (hours > 0) {
-        return QStringLiteral("%1h %2m").arg(hours).arg(minutes);
-    }
-    return QStringLiteral("%1m").arg(minutes);
-}
-
-QString formatRate(double bytesPerSecond) {
-    if (bytesPerSecond < 0) {
-        return QStringLiteral("—");
-    }
-    if (bytesPerSecond < 1024.0) {
-        return QStringLiteral("%1 B/s").arg(bytesPerSecond, 0, 'f', 0);
-    }
-    if (bytesPerSecond < 1024.0 * 1024.0) {
-        return QStringLiteral("%1 KB/s").arg(bytesPerSecond / 1024.0, 0, 'f', 1);
-    }
-    if (bytesPerSecond < 1024.0 * 1024.0 * 1024.0) {
-        return QStringLiteral("%1 MB/s")
-            .arg(bytesPerSecond / (1024.0 * 1024.0), 0, 'f', 1);
-    }
-    return QStringLiteral("%1 GB/s")
-        .arg(bytesPerSecond / (1024.0 * 1024.0 * 1024.0), 0, 'f', 1);
-}
-
-QString percentText(int percent) {
-    return percent < 0 ? QStringLiteral("—")
-                       : QStringLiteral("%1%").arg(percent);
-}
-
-QColor metricColor(const Palette &palette, int percent) {
-    if (percent < 0) {
-        return QColor(palette.overlay0);
-    }
-    if (percent >= 90) {
-        return QColor(palette.red);
-    }
-    if (percent >= 70) {
-        return QColor(palette.yellow);
-    }
-    return QColor(palette.green);
-}
-
-class StatsBar : public QWidget {
-public:
-    explicit StatsBar(QWidget *parent = nullptr) : QWidget(parent) {
-        setFixedHeight(58);
-        setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
-        setAttribute(Qt::WA_OpaquePaintEvent);
+    {
+        qint64 totalKb = 0;
+        qint64 availKb = 0;
+        if (integer(QStringLiteral("MT"), totalKb) &&
+            integer(QStringLiteral("MA"), availKb)) {
+            const qint64 usedKb = totalKb - availKb;
+            const double pct =
+                totalKb != 0 ? static_cast<double>(usedKb) / totalKb : 0.0;
+            const double usedGb = usedKb / 1024.0 / 1024.0;
+            const double totalGb = totalKb / 1024.0 / 1024.0;
+            sections.append(TerminalStatsSection{QStringLiteral("RAM %1/%2 GB")
+                                 .arg(usedGb, 0, 'f', 1)
+                                 .arg(totalGb, 0, 'f', 1),
+                             pct, color(pct)});
+        }
     }
 
-    void setPalette(const Palette &palette) {
-        m_palette = palette;
-        update();
-    }
-
-    void clear() {
-        m_cpu = -1;
-        m_ram = -1;
-        m_disk = -1;
-        m_uptime = -1;
-        m_rxRate = -1;
-        m_txRate = -1;
-        m_rxHistory.clear();
-        m_txHistory.clear();
-        update();
-    }
-
-    void setStats(const RemoteStats &stats) {
-        m_cpu = stats.cpu;
-        m_ram = stats.ram;
-        m_disk = stats.disk;
-        m_uptime = stats.uptime;
-        m_rxRate = stats.rxRate;
-        m_txRate = stats.txRate;
-        if (stats.rxRate >= 0) {
-            m_rxHistory.append(stats.rxRate);
-            while (m_rxHistory.size() > 48) {
-                m_rxHistory.removeFirst();
+    if (data.contains(QStringLiteral("DU"))) {
+        const QStringList parts = data.value(QStringLiteral("DU"))
+                                      .split(QLatin1Char(' '), Qt::SkipEmptyParts);
+        if (parts.size() >= 2) {
+            bool usedOk = false;
+            bool availOk = false;
+            const qint64 du = parts.at(0).toLongLong(&usedOk);
+            const qint64 da = parts.at(1).toLongLong(&availOk);
+            if (usedOk && availOk) {
+                const qint64 total = du + da;
+                const double pct = total != 0 ? static_cast<double>(du) / total : 0.0;
+                sections.append(TerminalStatsSection{QStringLiteral("DSK %1%").arg(pyRound(pct * 100.0)),
+                                 pct, color(pct)});
             }
         }
-        if (stats.txRate >= 0) {
-            m_txHistory.append(stats.txRate);
-            while (m_txHistory.size() > 48) {
-                m_txHistory.removeFirst();
+    }
+
+    {
+        qint64 rx = 0;
+        qint64 tx = 0;
+        if (integer(QStringLiteral("NRX"), rx) && integer(QStringLiteral("NTX"), tx)) {
+            if (prevRx >= 0) {
+                const qint64 drx = std::max<qint64>(0, rx - prevRx);
+                const qint64 dtx = std::max<qint64>(0, tx - prevTx);
+                const qint64 total = drx + dtx;
+                const double pct =
+                    std::min(1.0, static_cast<double>(total) / (10.0 * 1024 * 1024));
+                sections.append(TerminalStatsSection{QStringLiteral("NET ↓%1 ↑%2").arg(fmtNet(drx), fmtNet(dtx)),
+                                 pct, p.blue});
+            }
+            prevRx = rx;
+            prevTx = tx;
+        }
+    }
+
+    {
+        qint64 secs = 0;
+        if (integer(QStringLiteral("UP"), secs)) {
+            const qint64 days = secs / 86400;
+            qint64 rem = secs % 86400;
+            const qint64 hours = rem / 3600;
+            rem %= 3600;
+            const qint64 mins = rem / 60;
+            QString label;
+            if (days != 0) {
+                label = QStringLiteral("UP %1d %2h").arg(days).arg(hours);
+            } else if (hours != 0) {
+                label = QStringLiteral("UP %1h %2m").arg(hours).arg(mins);
+            } else {
+                label = QStringLiteral("UP %1m").arg(mins);
+            }
+            sections.append(TerminalStatsSection{label, -1.0, QString()});
+        }
+    }
+
+    return sections;
+}
+
+} // namespace
+
+// Remmona ui/widgets/terminal_bars.py InfoBar.
+class TerminalInfoBar : public QWidget {
+public:
+    explicit TerminalInfoBar(QWidget *parent = nullptr) : QWidget(parent) {
+        setFixedHeight(32);
+        QFont f = font();
+        if (f.pointSize() > 0) {
+            f.setPointSize(f.pointSize() + 1);
+        }
+        setFont(f);
+    }
+
+    void applyTheme(const Palette &palette) {
+        m_bg = QColor(palette.base);
+        m_border = QColor(palette.surface0);
+        m_muted = QColor(palette.overlay0);
+        m_nameColor = QColor(palette.text);
+        m_osColor = QColor(palette.blue);
+        m_usersColor = QColor(palette.green);
+        update();
+    }
+
+    void setConnection(const QString &name, const QString &group, const QString &host) {
+        m_name = name;
+        m_group = group;
+        m_host = host;
+        update();
+    }
+
+    void setGroup(const QString &group) {
+        m_group = group;
+        update();
+    }
+
+    void setOs(const QString &os) {
+        m_os = os;
+        update();
+    }
+
+    void setUsers(const QString &users) {
+        m_users = users;
+        update();
+    }
+
+protected:
+    void paintEvent(QPaintEvent *) override {
+        QPainter painter(this);
+        const int w = width();
+        const int h = height();
+        painter.fillRect(0, 0, w, h, m_bg);
+        const QFontMetrics fm = painter.fontMetrics();
+        const int ty = (h + fm.ascent() - fm.descent()) / 2;
+
+        int x = 10;
+        if (!m_group.isEmpty()) {
+            painter.setPen(m_muted);
+            const QString text = m_group + QStringLiteral("  /  ");
+            painter.drawText(x, ty, text);
+            x += fm.horizontalAdvance(text);
+        }
+
+        painter.setPen(m_nameColor);
+        painter.drawText(x, ty, m_name);
+        x += fm.horizontalAdvance(m_name);
+
+        if (!m_host.isEmpty()) {
+            const QString sep = QStringLiteral("  (");
+            painter.setPen(m_muted);
+            painter.drawText(x, ty, sep);
+            x += fm.horizontalAdvance(sep);
+            painter.drawText(x, ty, m_host);
+            x += fm.horizontalAdvance(m_host);
+            const QString close = QStringLiteral(")");
+            painter.drawText(x, ty, close);
+            x += fm.horizontalAdvance(close);
+        }
+
+        if (!m_os.isEmpty()) {
+            const QString sep = QStringLiteral("   —   ");
+            painter.setPen(m_muted);
+            painter.drawText(x, ty, sep);
+            x += fm.horizontalAdvance(sep);
+            painter.setPen(m_osColor);
+            painter.drawText(x, ty, m_os);
+        }
+
+        if (!m_users.isEmpty()) {
+            const QString label = QStringLiteral("altri utenti:  ");
+            const int rx = w - fm.horizontalAdvance(m_users) - 10;
+            painter.setPen(m_muted);
+            painter.drawText(rx - fm.horizontalAdvance(label), ty, label);
+            painter.setPen(m_usersColor);
+            painter.drawText(rx, ty, m_users);
+        }
+
+        painter.setPen(m_border);
+        painter.drawLine(0, h - 1, w, h - 1);
+    }
+
+private:
+    QString m_name;
+    QString m_group;
+    QString m_host;
+    QString m_os;
+    QString m_users;
+    QColor m_bg;
+    QColor m_border;
+    QColor m_muted;
+    QColor m_nameColor;
+    QColor m_osColor;
+    QColor m_usersColor;
+};
+
+// Remmona ui/widgets/terminal_bars.py StatsBar.
+class TerminalStatsBar : public QWidget {
+public:
+    explicit TerminalStatsBar(QWidget *parent = nullptr) : QWidget(parent) {
+        setFixedHeight(28);
+    }
+
+    void applyTheme(const Palette &palette) {
+        m_bg = QColor(palette.mantle);
+        m_border = QColor(palette.surface0);
+        m_label = QColor(palette.overlay0);
+        m_sep = QColor(palette.surface0);
+        m_barBg = QColor(palette.hoverRow);
+        update();
+    }
+
+    void updateStats(const QVector<TerminalStatsSection> &sections) {
+        m_sections = sections;
+        for (const TerminalStatsSection &section : sections) {
+            const QStringList parts = splitFirstWord(section.label);
+            const QString metric = parts.isEmpty() ? QString() : parts.first();
+            if (isSparkMetric(metric) && section.pct >= 0) {
+                QVector<double> &history = m_history[metric];
+                history.append(section.pct);
+                while (history.size() > SparkSamples) {
+                    history.removeFirst();
+                }
             }
         }
         update();
@@ -202,127 +350,135 @@ public:
 protected:
     void paintEvent(QPaintEvent *) override {
         QPainter painter(this);
-        painter.setRenderHint(QPainter::Antialiasing);
-        painter.fillRect(rect(), QColor(m_palette.surface0));
-        painter.setPen(QColor(m_palette.surface1));
-        painter.drawLine(0, 0, width(), 0);
+        const int w = width();
+        const int h = height();
 
-        QFont labelFont(QStringLiteral("JetBrains Mono"));
-        labelFont.setStyleHint(QFont::Monospace);
-        labelFont.setPointSizeF(8.0);
-        labelFont.setWeight(QFont::DemiBold);
-        QFont valueFont(QStringLiteral("JetBrains Mono"));
-        valueFont.setStyleHint(QFont::Monospace);
-        valueFont.setPointSizeF(10.0);
-        valueFont.setWeight(QFont::DemiBold);
+        painter.fillRect(0, 0, w, h, m_bg);
 
-        int x = 12;
-        drawMetric(painter, x, labelFont, valueFont, QStringLiteral("CPU"), m_cpu);
-        x += 104;
-        drawMetric(painter, x, labelFont, valueFont, QStringLiteral("RAM"), m_ram);
-        x += 104;
-        drawMetric(painter, x, labelFont, valueFont, QStringLiteral("DISK"), m_disk);
-        x += 104;
-
-        painter.setFont(labelFont);
-        painter.setPen(QColor(m_palette.overlay0));
-        painter.drawText(x, 22, QStringLiteral("UP"));
-        painter.setFont(valueFont);
-        painter.setPen(QColor(m_palette.text));
-        painter.drawText(x + 26, 22, formatUptime(m_uptime));
-
-        const int networkX = std::max(462, width() - 230);
-        painter.setFont(labelFont);
-        painter.setPen(QColor(m_palette.overlay0));
-        painter.drawText(networkX, 22, QStringLiteral("NET"));
-        painter.setFont(labelFont);
-        painter.setPen(QColor(m_palette.blue));
-        painter.drawText(networkX + 32, 22, QStringLiteral("↓ ") + formatRate(m_rxRate));
-        painter.setPen(QColor(m_palette.peach));
-        painter.drawText(networkX + 32, 36, QStringLiteral("↑ ") + formatRate(m_txRate));
-
-        const QRectF spark(networkX + 32, 40, std::max(0, width() - networkX - 44),
-                           10);
-        if (spark.width() > 8) {
-            double maximum = 1.0;
-            if (!m_rxHistory.isEmpty()) {
-                maximum = std::max(
-                    maximum, *std::max_element(m_rxHistory.begin(), m_rxHistory.end()));
-            }
-            if (!m_txHistory.isEmpty()) {
-                maximum = std::max(
-                    maximum, *std::max_element(m_txHistory.begin(), m_txHistory.end()));
-            }
-            drawSparkline(painter, spark, m_rxHistory, QColor(m_palette.blue), maximum);
-            drawSparkline(painter, spark, m_txHistory, QColor(m_palette.peach), maximum);
+        if (m_sections.isEmpty()) {
+            return;
         }
+
+        const int n = m_sections.size();
+        const double secW = static_cast<double>(w) / n;
+        const QFontMetrics fm = painter.fontMetrics();
+        const int barH = 3;
+        const int textH = h - barH;
+        const int ty = (textH + fm.ascent() - fm.descent()) / 2;
+
+        for (int i = 0; i < n; ++i) {
+            const TerminalStatsSection &section = m_sections.at(i);
+            const int x = pyRound(i * secW);
+            const int sw = pyRound((i + 1) * secW) - x;
+
+            painter.fillRect(x, h - barH, sw, barH, m_barBg);
+            if (section.pct >= 0 && !section.color.isEmpty()) {
+                painter.fillRect(x, h - barH, pyRound(sw * section.pct), barH,
+                                 QColor(section.color));
+            }
+
+            if (i > 0) {
+                painter.setPen(m_sep);
+                painter.drawLine(x, 4, x, textH - 4);
+            }
+
+            const QStringList parts = splitFirstWord(section.label);
+            const QString metric = parts.isEmpty() ? QString() : parts.first();
+            const QString value =
+                parts.size() > 1 ? QStringLiteral(" ") + parts.at(1) : QString();
+
+            painter.setPen(m_label);
+            painter.drawText(x + 8, ty, metric);
+
+            const int valX = x + 8 + fm.horizontalAdvance(metric);
+            painter.setPen(section.color.isEmpty() ? m_label : QColor(section.color));
+            painter.drawText(valX, ty, value);
+
+            // Sparkline in the right part of the section, when there is room.
+            if (isSparkMetric(metric) && !section.color.isEmpty()) {
+                const int textEnd = valX + fm.horizontalAdvance(value);
+                const double sparkW = std::min(52.0, sw * 0.30);
+                const double sparkX = x + sw - sparkW - 10.0;
+                if (sparkX > textEnd + 8) {
+                    drawSparkline(painter, metric, QColor(section.color), sparkX, 5.0,
+                                  sparkW, static_cast<double>(textH - 10));
+                }
+            }
+        }
+
+        painter.setPen(m_border);
+        painter.drawLine(0, 0, w, 0);
     }
 
 private:
-    void drawMetric(QPainter &painter, int x, const QFont &labelFont,
-                    const QFont &valueFont, const QString &label, int percent) {
-        painter.setFont(labelFont);
-        painter.setPen(QColor(m_palette.overlay0));
-        painter.drawText(x, 22, label);
-        painter.setFont(valueFont);
-        painter.setPen(metricColor(m_palette, percent));
-        painter.drawText(x + 34, 22, percentText(percent));
+    // Last 60 samples; CPU on a fixed 0..1 scale, NET normalised on the
+    // window's peak.
+    static constexpr int SparkSamples = 60;
 
-        const QRectF track(x, 30, 72, 4);
-        painter.setPen(Qt::NoPen);
-        painter.setBrush(QColor(m_palette.surface1));
-        painter.drawRoundedRect(track, 2.0, 2.0);
-        if (percent > 0) {
-            QRectF fill = track;
-            fill.setWidth(track.width() * std::min(percent, 100) / 100.0);
-            painter.setBrush(metricColor(m_palette, percent));
-            painter.drawRoundedRect(fill, 2.0, 2.0);
-        }
+    static bool isSparkMetric(const QString &metric) {
+        return metric == QStringLiteral("CPU") || metric == QStringLiteral("NET");
     }
 
-    static void drawSparkline(QPainter &painter, const QRectF &rect,
-                              const QVector<double> &values, const QColor &color,
-                              double maximum) {
-        if (values.isEmpty() || rect.width() <= 0) {
+    static bool isAutoScaled(const QString &metric) {
+        return metric == QStringLiteral("NET");
+    }
+
+    void drawSparkline(QPainter &painter, const QString &metric, const QColor &color,
+                       double x, double yTop, double w, double h) const {
+        const auto it = m_history.constFind(metric);
+        if (it == m_history.constEnd() || it->size() < 2) {
             return;
         }
-        const int count = values.size();
-        const double step = count > 1 ? rect.width() / (count - 1) : 0.0;
-        QPainterPath path;
-        for (int i = 0; i < count; ++i) {
-            const double x = rect.left() + i * step;
-            const double y = rect.bottom() -
-                             std::clamp(values.at(i) / maximum, 0.0, 1.0) *
-                                 rect.height();
-            if (i == 0) {
-                path.moveTo(x, y);
-            } else {
-                path.lineTo(x, y);
+        QVector<double> values = *it;
+        if (isAutoScaled(metric)) {
+            const double peak = *std::max_element(values.cbegin(), values.cend());
+            if (peak <= 0) {
+                return;
+            }
+            for (double &value : values) {
+                value /= peak;
             }
         }
+
+        const double step = w / (SparkSamples - 1);
+        // Anchored right, grows towards the left.
+        const double x0 = x + w - step * (values.size() - 1);
+        QPolygonF points;
+        points.reserve(values.size() + 2);
+        for (int i = 0; i < values.size(); ++i) {
+            points.append(QPointF(x0 + i * step,
+                                  yTop + h * (1.0 - std::min(1.0, values.at(i)))));
+        }
+
         painter.save();
         painter.setRenderHint(QPainter::Antialiasing);
-        QPen pen(color, 1.4);
-        pen.setCapStyle(Qt::RoundCap);
-        pen.setJoinStyle(Qt::RoundJoin);
-        painter.setPen(pen);
+        QColor fill(color);
+        fill.setAlphaF(0.13f);
+        QPolygonF area(points);
+        area.append(QPointF(points.last().x(), yTop + h));
+        area.append(QPointF(points.first().x(), yTop + h));
+        painter.setPen(Qt::NoPen);
+        painter.setBrush(fill);
+        painter.drawPolygon(area);
+        QColor line(color);
+        line.setAlphaF(0.75f);
+        painter.setPen(QPen(line, 1.2));
         painter.setBrush(Qt::NoBrush);
-        painter.drawPath(path);
+        painter.drawPolyline(points);
+        painter.setPen(Qt::NoPen);
+        painter.setBrush(color);
+        painter.drawEllipse(points.last(), 1.6, 1.6);
         painter.restore();
     }
 
-    Palette m_palette;
-    int m_cpu = -1;
-    int m_ram = -1;
-    int m_disk = -1;
-    long long m_uptime = -1;
-    double m_rxRate = -1;
-    double m_txRate = -1;
-    QVector<double> m_rxHistory;
-    QVector<double> m_txHistory;
+    QVector<TerminalStatsSection> m_sections;
+    QHash<QString, QVector<double>> m_history;
+    QColor m_bg;
+    QColor m_border;
+    QColor m_label;
+    QColor m_sep;
+    QColor m_barBg;
 };
-
-} // namespace
 
 TerminalTab::TerminalTab(const ConnectionRecord &connection, const QString &password,
                          const QString &passphrase, const JumpHostRecord &jump,
@@ -332,33 +488,30 @@ TerminalTab::TerminalTab(const ConnectionRecord &connection, const QString &pass
     layout->setContentsMargins(0, 0, 0, 0);
     layout->setSpacing(0);
 
-    m_infoBar = new QFrame(this);
-    m_infoBar->setObjectName(QStringLiteral("terminalInfo"));
-    m_infoBar->setFixedHeight(26);
-    auto *infoLayout = new QHBoxLayout(m_infoBar);
-    infoLayout->setContentsMargins(10, 0, 10, 0);
-    m_infoLabel = new QLabel(m_infoBar);
-    m_infoLabel->setTextFormat(Qt::PlainText);
-    m_infoLabel->setTextInteractionFlags(Qt::TextSelectableByMouse);
-    infoLayout->addWidget(m_infoLabel, 1);
-    m_infoBar->hide();
+    m_infoBar = new TerminalInfoBar(this);
+    m_infoBar->setConnection(connection.name, QString(), connection.host);
     layout->addWidget(m_infoBar);
+
+    m_statsBar = new TerminalStatsBar(this);
+    m_statsBar->setVisible(false);
+    layout->addWidget(m_statsBar);
 
     m_terminal = new TerminalWidget(connection, password, passphrase, jump,
                                     palette, this);
     layout->addWidget(m_terminal, 1);
 
-    auto *statsBar = new StatsBar(this);
-    m_statsBar = statsBar;
-    statsBar->setPalette(palette);
-    statsBar->hide();
-    layout->addWidget(statsBar);
-
     applyPalette(palette);
 
     m_statsTimer = new QTimer(this);
-    m_statsTimer->setSingleShot(true);
-    connect(m_statsTimer, &QTimer::timeout, this, &TerminalTab::pollStats);
+    m_statsTimer->setInterval(StatsIntervalMs);
+    connect(m_statsTimer, &QTimer::timeout, this, [this]() {
+        if (!m_statsFetching) {
+            fetchStats();
+        }
+    });
+    m_usersTimer = new QTimer(this);
+    m_usersTimer->setInterval(UsersIntervalMs);
+    connect(m_usersTimer, &QTimer::timeout, this, &TerminalTab::fetchUsers);
 
     connect(m_terminal, &TerminalWidget::sessionEnded, this,
             &TerminalTab::sessionEnded);
@@ -369,17 +522,9 @@ TerminalTab::TerminalTab(const ConnectionRecord &connection, const QString &pass
     connect(m_terminal, &TerminalWidget::connectionStateChanged, this,
             [this](bool connected) {
                 if (connected) {
-                    resetStats();
-                    m_networkClock.start();
-                    m_infoLabel->setText(
-                        QStringLiteral("Raccolta informazioni remote…"));
-                    m_infoBar->show();
-                    m_statsTimer->start(0);
+                    startPolling();
                 } else {
-                    m_statsTimer->stop();
-                    m_polling = false;
-                    resetStats();
-                    m_infoBar->hide();
+                    stopPolling();
                 }
                 emit connectionStateChanged(connected);
             });
@@ -387,10 +532,12 @@ TerminalTab::TerminalTab(const ConnectionRecord &connection, const QString &pass
 
 TerminalTab::~TerminalTab() {
     m_statsTimer->stop();
-    if (m_statsWatcher != nullptr) {
-        m_statsWatcher->disconnect(this);
-        m_statsWatcher->waitForFinished();
-        m_statsWatcher = nullptr;
+    m_usersTimer->stop();
+    const QVector<QFutureWatcherBase *> watchers = m_watchers;
+    m_watchers.clear();
+    for (QFutureWatcherBase *watcher : watchers) {
+        watcher->disconnect(this);
+        watcher->waitForFinished();
     }
 }
 
@@ -414,123 +561,105 @@ ScampiSsh *TerminalTab::sshHandle() const {
     return m_terminal->sshHandle();
 }
 
+void TerminalTab::setConnectionGroup(const QString &group) {
+    m_infoBar->setGroup(group);
+}
+
 void TerminalTab::applyPalette(const Palette &palette) {
     m_palette = palette;
-    m_infoBar->setStyleSheet(
-        QStringLiteral("QFrame#terminalInfo { background-color: %1; "
-                       "border-bottom: 1px solid %2; } "
-                       "QLabel { color: %3; font-family: 'JetBrains Mono'; "
-                       "font-size: 11px; }")
-            .arg(palette.surface0, palette.surface1, palette.subtext0));
-    static_cast<StatsBar *>(m_statsBar)->setPalette(palette);
+    m_infoBar->applyTheme(palette);
+    m_statsBar->applyTheme(palette);
 }
 
-void TerminalTab::resetStats() {
-    m_previousCpuTotal = -1;
-    m_previousCpuIdle = -1;
-    m_previousRx = -1;
-    m_previousTx = -1;
-    m_networkClock.invalidate();
-    auto *statsBar = static_cast<StatsBar *>(m_statsBar);
-    statsBar->clear();
-    statsBar->hide();
+void TerminalTab::startPolling() {
+    // Remmona _start_stats_polling / _start_users_polling / _fetch_os.
+    m_statsFetching = false;
+    m_statsBar->updateStats({TerminalStatsSection{
+        QStringLiteral("raccolta dati…"), -1.0, QString()}});
+    m_statsBar->setVisible(true);
+    fetchStats();
+    m_statsTimer->start();
+    fetchUsers();
+    m_usersTimer->start();
+    fetchOs();
 }
 
-void TerminalTab::pollStats() {
-    if (m_polling || !m_terminal->isConnected() ||
-        m_terminal->sshHandle() == nullptr) {
-        return;
+void TerminalTab::stopPolling() {
+    m_statsTimer->stop();
+    m_usersTimer->stop();
+    m_statsBar->setVisible(false);
+}
+
+void TerminalTab::fetchStats() {
+    m_statsFetching = true;
+    const bool started = runRemote(
+        QString::fromUtf8(StatsCommand), [this](const QString &output, bool ok) {
+            m_statsFetching = false;
+            if (!ok) {
+                return;
+            }
+            const QVector<TerminalStatsSection> sections =
+                parseStats(output, m_palette, m_netPrevRx, m_netPrevTx);
+            if (!sections.isEmpty()) {
+                m_statsBar->updateStats(sections);
+            }
+        });
+    if (!started) {
+        m_statsFetching = false;
     }
-    m_polling = true;
+}
+
+void TerminalTab::fetchUsers() {
+    runRemote(QString::fromUtf8(UsersCommand), [this](const QString &output, bool ok) {
+        if (!ok) {
+            return;
+        }
+        QStringList names;
+        for (const QString &line : output.split(QLatin1Char('\n'))) {
+            const QString name = line.trimmed();
+            if (!name.isEmpty()) {
+                names.append(name);
+            }
+        }
+        m_infoBar->setUsers(names.join(QStringLiteral(", ")));
+    });
+}
+
+void TerminalTab::fetchOs() {
+    runRemote(QString::fromUtf8(OsCommand), [this](const QString &output, bool ok) {
+        if (!ok) {
+            return;
+        }
+        const QString trimmed = output.trimmed();
+        if (trimmed.isEmpty()) {
+            return;
+        }
+        const QString os = trimmed.split(QLatin1Char('\n')).first().trimmed();
+        if (!os.isEmpty()) {
+            m_infoBar->setOs(os);
+        }
+    });
+}
+
+bool TerminalTab::runRemote(const QString &command,
+                            std::function<void(const QString &, bool)> done) {
     ScampiSsh *session = m_terminal->sshHandle();
-    auto *watcher = new QFutureWatcher<StatsResult>(this);
-    m_statsWatcher = watcher;
-    connect(watcher, &QFutureWatcher<StatsResult>::finished, this,
-            [this, watcher]() {
-                const StatsResult result = watcher->result();
+    if (session == nullptr || !m_terminal->isConnected()) {
+        return false;
+    }
+    auto *watcher = new QFutureWatcher<RemoteResult>(this);
+    m_watchers.append(watcher);
+    connect(watcher, &QFutureWatcher<RemoteResult>::finished, this,
+            [this, watcher, done = std::move(done)]() {
+                const RemoteResult result = watcher->result();
+                m_watchers.removeOne(watcher);
                 watcher->deleteLater();
-                if (m_statsWatcher == watcher) {
-                    m_statsWatcher = nullptr;
-                }
-                m_polling = false;
-                if (!m_terminal->isConnected()) {
-                    return;
-                }
-                auto *statsBar = static_cast<StatsBar *>(m_statsBar);
-                if (!result.error.isEmpty()) {
-                    m_infoLabel->setText(
-                        QStringLiteral("Informazioni remote non disponibili: %1")
-                            .arg(result.error));
-                    statsBar->hide();
-                    m_statsTimer->start(5000);
-                    return;
-                }
-                RemoteStats stats = parseStats(result.output);
-                if (!stats.hasInfo && !stats.hasStats) {
-                    m_infoLabel->setText(
-                        QStringLiteral("Informazioni remote non disponibili."));
-                    m_infoBar->show();
-                    statsBar->hide();
-                    m_statsTimer->start(5000);
-                    return;
-                }
-
-                if (stats.hasInfo) {
-                    QStringList parts;
-                    parts << (stats.os.isEmpty() ? stats.kernel : stats.os);
-                    if (stats.users >= 0) {
-                        parts << QStringLiteral("%1 sessioni").arg(stats.users);
-                    }
-                    if (!stats.shell.isEmpty()) {
-                        parts << stats.shell;
-                    }
-                    parts.removeAll(QString());
-                    m_infoLabel->setText(parts.join(QStringLiteral("  ·  ")));
-                    m_infoBar->show();
-                } else {
-                    m_infoBar->hide();
-                }
-
-                if (stats.hasStats) {
-                    if (stats.cpuTotal >= 0 && m_previousCpuTotal >= 0) {
-                        const qint64 totalDelta = stats.cpuTotal - m_previousCpuTotal;
-                        const qint64 idleDelta = stats.cpuIdle - m_previousCpuIdle;
-                        if (totalDelta > 0 && idleDelta >= 0 &&
-                            idleDelta <= totalDelta) {
-                            stats.cpu = static_cast<int>(
-                                qRound(100.0 * (totalDelta - idleDelta) / totalDelta));
-                        }
-                    }
-                    m_previousCpuTotal = stats.cpuTotal;
-                    m_previousCpuIdle = stats.cpuIdle;
-
-                    if (m_networkClock.isValid()) {
-                        const double seconds = m_networkClock.restart() / 1000.0;
-                        if (stats.rx >= 0 && m_previousRx >= 0 && seconds > 0.0) {
-                            stats.rxRate =
-                                std::max<qint64>(0, stats.rx - m_previousRx) / seconds;
-                        }
-                        if (stats.tx >= 0 && m_previousTx >= 0 && seconds > 0.0) {
-                            stats.txRate =
-                                std::max<qint64>(0, stats.tx - m_previousTx) / seconds;
-                        }
-                    } else {
-                        m_networkClock.start();
-                    }
-                    m_previousRx = stats.rx;
-                    m_previousTx = stats.tx;
-
-                    statsBar->setStats(stats);
-                    statsBar->show();
-                } else {
-                    statsBar->hide();
-                }
-                m_statsTimer->start(1000);
+                done(result.output, result.error.isEmpty());
             });
-    watcher->setFuture(QtConcurrent::run([session]() {
-        StatsResult result;
-        result.output =
-            sshExec(session, QString::fromUtf8(StatsCommand), &result.error);
+    watcher->setFuture(QtConcurrent::run([session, command]() {
+        RemoteResult result;
+        result.output = sshExec(session, command, &result.error);
         return result;
     }));
+    return true;
 }

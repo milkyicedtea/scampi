@@ -1,16 +1,17 @@
 #pragma once
 
-#include <QElapsedTimer>
+#include <QVector>
 #include <QWidget>
+
+#include <functional>
 
 #include "rust_bridge.h"
 #include "theme.h"
 
-class QFrame;
 class QFutureWatcherBase;
-class QLabel;
 class QTimer;
-class QWidget;
+class TerminalInfoBar;
+class TerminalStatsBar;
 class TerminalWidget;
 
 class TerminalTab : public QWidget {
@@ -27,6 +28,8 @@ public:
     bool isConnected() const;
     qint64 sessionStartedAt() const;
     ScampiSsh *sshHandle() const;
+    // Group shown in the info bar as "group  /  name  (host)".
+    void setConnectionGroup(const QString &group);
 
 signals:
     void sessionEnded(const QString &reason);
@@ -35,21 +38,25 @@ signals:
     void notification(const QString &message, bool error);
 
 private:
-    void pollStats();
-    void resetStats();
+    void startPolling();
+    void stopPolling();
+    void fetchStats();
+    void fetchUsers();
+    void fetchOs();
+    // Runs `command` through sshExec off the UI thread; `done` gets the
+    // output and whether the call succeeded. False when there is no session.
+    bool runRemote(const QString &command,
+                   std::function<void(const QString &, bool)> done);
     void applyPalette(const Palette &palette);
 
     TerminalWidget *m_terminal = nullptr;
-    QFrame *m_infoBar = nullptr;
-    QLabel *m_infoLabel = nullptr;
-    QWidget *m_statsBar = nullptr;
+    TerminalInfoBar *m_infoBar = nullptr;
+    TerminalStatsBar *m_statsBar = nullptr;
     QTimer *m_statsTimer = nullptr;
-    QFutureWatcherBase *m_statsWatcher = nullptr;
+    QTimer *m_usersTimer = nullptr;
+    QVector<QFutureWatcherBase *> m_watchers;
     Palette m_palette;
-    bool m_polling = false;
-    qint64 m_previousCpuTotal = -1;
-    qint64 m_previousCpuIdle = -1;
-    qint64 m_previousRx = -1;
-    qint64 m_previousTx = -1;
-    QElapsedTimer m_networkClock;
+    bool m_statsFetching = false;
+    qint64 m_netPrevRx = -1;
+    qint64 m_netPrevTx = -1;
 };
