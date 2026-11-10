@@ -45,6 +45,29 @@ QPixmap dotPixmap(const QString &color) {
     return pixmap;
 }
 
+// Unverified SSH hosts answer but have no saved host key yet: they are online.
+bool isOnlineStatus(const QString &status) {
+    return status == QStringLiteral("reachable") || status == QStringLiteral("unverified");
+}
+
+QString statusText(const QString &status) {
+    if (status == QStringLiteral("reachable")) {
+        return QStringLiteral("● Raggiungibile");
+    }
+    if (status == QStringLiteral("unverified")) {
+        return QStringLiteral("● Raggiungibile, host key non verificata: connettiti una "
+                              "volta per salvarla");
+    }
+    if (status == QStringLiteral("mismatch")) {
+        return QStringLiteral("⚠ Host key diversa da quella salvata: server reinstallato "
+                              "o possibile MITM");
+    }
+    if (status == QStringLiteral("unreachable")) {
+        return QStringLiteral("● Non raggiungibile");
+    }
+    return {};
+}
+
 } // namespace
 
 class ConnectionTree : public QTreeWidget {
@@ -204,10 +227,12 @@ private:
         QColor badgeColor;
         if (active || reach == QStringLiteral("reachable")) {
             badgeColor = QColor(m_palette.green);
+        } else if (reach == QStringLiteral("unverified")) {
+            badgeColor = QColor(m_palette.peach);
         } else if (reach == QStringLiteral("unreachable")) {
             badgeColor = QColor(m_palette.red);
         } else if (reach == QStringLiteral("mismatch")) {
-            badgeColor = QColor(m_palette.peach);
+            badgeColor = QColor(m_palette.mauve);
         }
         if (badgeColor.isValid()) {
             const qreal cx = avatar.right() - 1.5;
@@ -618,8 +643,7 @@ void ConnectionListWidget::updateGroupBadges() {
             }
             ++total;
             if (child->data(0, ActiveRole).toBool() ||
-                child->data(0, ReachabilityRole).toString() ==
-                    QStringLiteral("reachable")) {
+                isOnlineStatus(child->data(0, ReachabilityRole).toString())) {
                 ++online;
             }
         }
@@ -632,6 +656,7 @@ void ConnectionListWidget::setReachability(qint64 id, const QString &status) {
     m_reachability[id] = status;
     if (QTreeWidgetItem *item = m_items.value(id, nullptr)) {
         item->setData(0, ReachabilityRole, status);
+        updateTooltip(item);
     }
     updateGroupBadges();
     m_tree->viewport()->update();
@@ -663,11 +688,21 @@ void ConnectionListWidget::setConnectionStatus(qint64 id, bool active) {
 QSet<qint64> ConnectionListWidget::onlineConnectionIds() const {
     QSet<qint64> ids;
     for (auto it = m_reachability.constBegin(); it != m_reachability.constEnd(); ++it) {
-        if (it.value() == QStringLiteral("reachable")) {
+        if (isOnlineStatus(it.value())) {
             ids.insert(it.key());
         }
     }
     ids.unite(m_active);
+    return ids;
+}
+
+QSet<qint64> ConnectionListWidget::unverifiedConnectionIds() const {
+    QSet<qint64> ids;
+    for (auto it = m_reachability.constBegin(); it != m_reachability.constEnd(); ++it) {
+        if (it.value() == QStringLiteral("unverified") && !m_active.contains(it.key())) {
+            ids.insert(it.key());
+        }
+    }
     return ids;
 }
 
@@ -750,9 +785,8 @@ void ConnectionListWidget::rebuild() {
         item->setData(0, ColorRole, connection.color);
         item->setData(0, PinnedRole, connection.pinned);
         item->setData(0, GroupNameRole, groups.value(groupId).name);
-        item->setData(0, ReachabilityRole,
-                      m_reachability.value(connection.id,
-                                           QStringLiteral("unknown")));
+        // Empty until the first check: no badge.
+        item->setData(0, ReachabilityRole, m_reachability.value(connection.id));
         item->setData(0, ActiveRole, m_active.contains(connection.id));
         item->setData(0, ReviewRole, static_cast<int>(connection.reviewMarks.size()));
         QString tooltip = QStringLiteral("%1  %2@%3:%4")
@@ -763,12 +797,13 @@ void ConnectionListWidget::rebuild() {
             tooltip += QStringLiteral("\n\nDa verificare (apri Modifica):\n%1")
                            .arg(reviewSummary(connection.reviewMarks));
         }
-        item->setToolTip(0, tooltip);
+        item->setData(0, BaseTooltipRole, tooltip);
+        updateTooltip(item);
         item->setFlags(Qt::ItemIsEnabled | Qt::ItemIsSelectable);
         m_items.insert(connection.id, item);
         groupCounts[groupId] += 1;
         if (m_active.contains(connection.id) ||
-            m_reachability.value(connection.id) == QStringLiteral("reachable")) {
+            isOnlineStatus(m_reachability.value(connection.id))) {
             groupOnlineCounts[groupId] += 1;
         }
     }
@@ -783,6 +818,12 @@ void ConnectionListWidget::rebuild() {
     }
     m_rebuilding = false;
     applyFilters();
+}
+
+void ConnectionListWidget::updateTooltip(QTreeWidgetItem *item) {
+    const QString status = statusText(item->data(0, ReachabilityRole).toString());
+    const QString base = item->data(0, BaseTooltipRole).toString();
+    item->setToolTip(0, status.isEmpty() ? base : QStringLiteral("%1\n%2").arg(base, status));
 }
 
 bool ConnectionListWidget::connectionMatches(const QTreeWidgetItem *item,
@@ -823,7 +864,7 @@ void ConnectionListWidget::applyFilters() {
                 !filteringProtocol || (ssh && proto == QStringLiteral("SSH")) ||
                 (rdp && proto == QStringLiteral("RDP"));
             const bool onlineMatches =
-                !onlineOnly || active || reach == QStringLiteral("reachable");
+                !onlineOnly || active || isOnlineStatus(reach);
             const bool match = protoMatches && onlineMatches &&
                                connectionMatches(connection, query);
             connection->setHidden(!match);

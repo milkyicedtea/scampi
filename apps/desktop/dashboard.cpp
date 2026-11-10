@@ -51,7 +51,7 @@ QString formatTimestamp(const QString &value) {
 }
 
 QPixmap cardAvatarPixmap(const QString &iconName, const QString &accent,
-                           bool online, const Palette &palette) {
+                           const QString &dotColor, const Palette &palette) {
     constexpr int size = 38;
     qreal dpr = 1.0;
     if (QGuiApplication::primaryScreen() != nullptr) {
@@ -69,11 +69,11 @@ QPixmap cardAvatarPixmap(const QString &iconName, const QString &accent,
     painter.drawRoundedRect(QRectF(0, 0, size, size), 10.0, 10.0);
     const QPixmap icon = themedPixmap(iconName, accent, 18);
     painter.drawPixmap(qRound((size - 18) / 2.0), qRound((size - 18) / 2.0), icon);
-    if (online) {
+    if (!dotColor.isEmpty()) {
         constexpr qreal center = size - 3.5;
         painter.setBrush(QColor(palette.mantle));
         painter.drawEllipse(QPointF(center, center), 6.0, 6.0);
-        painter.setBrush(QColor(palette.green));
+        painter.setBrush(QColor(dotColor));
         painter.drawEllipse(QPointF(center, center), 3.8, 3.8);
     }
     painter.end();
@@ -154,7 +154,8 @@ public:
                    const QString &groupColor, const Palette &palette,
                    const QString &subtitle, const QString &subtitleColor,
                    const QString &badge, const QString &badgeColor,
-                   bool online, bool danger, std::function<void(qint64)> onClick,
+                   const QString &dotColor, bool danger,
+                   std::function<void(qint64)> onClick,
                    std::function<void()> onDismiss = {}, QWidget *parent = nullptr)
         : QFrame(parent), m_id(connection.id), m_onClick(std::move(onClick)) {
         setObjectName(QStringLiteral("connCard"));
@@ -197,7 +198,7 @@ public:
             danger ? QStringLiteral("alert-triangle")
                    : (proto == QStringLiteral("RDP") ? QStringLiteral("monitor")
                                                      : QStringLiteral("terminal"));
-        avatar->setPixmap(cardAvatarPixmap(iconName, accent, online, palette));
+        avatar->setPixmap(cardAvatarPixmap(iconName, accent, dotColor, palette));
         avatar->setStyleSheet(QStringLiteral("background: transparent;"));
         top->addWidget(avatar, 0, Qt::AlignTop);
 
@@ -469,10 +470,19 @@ void DashboardWidget::setSnapshot(const Snapshot &snapshot) {
 }
 
 void DashboardWidget::setReachability(const QSet<qint64> &online,
+                                      const QSet<qint64> &unverified,
                                       const QSet<qint64> &mismatch) {
     m_online = online;
+    m_unverified = unverified;
     m_mismatch = mismatch;
     rebuild();
+}
+
+QString DashboardWidget::onlineDot(qint64 id) const {
+    if (!m_online.contains(id)) {
+        return {};
+    }
+    return m_unverified.contains(id) ? m_palette.peach : m_palette.green;
 }
 
 void DashboardWidget::setSessions(const QVector<SessionInfo> &sessions) {
@@ -687,7 +697,7 @@ void DashboardWidget::rebuild() {
             *connection, groupName(connection->group),
             groupColor(connection->group, index), m_palette, subtitle,
             m_palette.green, session.tmux ? QStringLiteral("tmux") : QString(),
-            m_palette.mauve, true, false,
+            m_palette.mauve, m_palette.green, false,
             [this](qint64 id) { emit connectionActivated(id); }, {}, m_sectionHosts[0]);
         m_flows[0]->addWidget(card);
         m_sessionDurationLabels.append(card->subtitleLabel());
@@ -710,7 +720,7 @@ void DashboardWidget::rebuild() {
             *connection, groupName(connection->group),
             groupColor(connection->group, index), m_palette, QString(),
             m_palette.green, QString(), m_palette.mauve,
-            m_online.contains(connection->id), false,
+            onlineDot(connection->id), false,
             [this](qint64 id) { emit connectionActivated(id); }, {}, m_sectionHosts[1]);
         m_flows[1]->addWidget(card);
         index++;
@@ -731,7 +741,7 @@ void DashboardWidget::rebuild() {
         auto *card = new ConnectionCard(
             *connection, groupName(connection->group),
             groupColor(connection->group, index), m_palette, QString(),
-            m_palette.green, QString(), m_palette.mauve, true, false,
+            m_palette.green, QString(), m_palette.mauve, onlineDot(connection->id), false,
             [this](qint64 id) { emit connectionActivated(id); }, {}, m_sectionHosts[2]);
         m_flows[2]->addWidget(card);
         index++;
@@ -767,7 +777,7 @@ void DashboardWidget::rebuild() {
         auto *card = new ConnectionCard(
             connection, groupName(connection.group),
             groupColor(connection.group, index), m_palette, message,
-            m_palette.red, QString(), m_palette.mauve, false, true,
+            m_palette.red, QString(), m_palette.mauve, QString(), true,
             [this](qint64 id) { emit connectionActivated(id); }, onDismiss,
             m_sectionHosts[3]);
         m_flows[3]->addWidget(card);

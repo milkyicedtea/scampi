@@ -73,6 +73,7 @@ private:
     int activeSessionCount() const;
     void pollReachability();
     void refreshReachability();
+    void syncDashboardReachability();
     void refreshNetwork();
     void refreshDashboardSessions();
 

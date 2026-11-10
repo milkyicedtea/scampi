@@ -3,6 +3,10 @@
 //! SSH checks perform an unauthenticated handshake, capture the host key, and
 //! compare it with the fingerprint saved for the connection. RDP checks are a
 //! plain TCP connect.
+//!
+//! Statuses: `reachable` (SSH: key matches the saved one; RDP: port open),
+//! `unverified` (SSH host answers but no key is saved yet), `mismatch` (SSH
+//! key differs from the saved one), `unreachable`.
 
 use std::sync::{Arc, Mutex, mpsc};
 use std::thread::{self, JoinHandle};
@@ -203,7 +207,7 @@ async fn check_ssh(host: &str, port: u16, expected: Option<&str>) -> String {
 /// Classify a completed handshake against the stored fingerprint.
 pub fn classify_fingerprint(expected: Option<&str>, actual: Option<&str>) -> &'static str {
     match (expected, actual) {
-        (None, Some(_)) => "unknown",
+        (None, Some(_)) => "unverified",
         (Some(expected), Some(actual)) if expected == actual => "reachable",
         (Some(_), Some(_)) => "mismatch",
         _ => "unreachable",
@@ -223,10 +227,10 @@ mod tests {
     use super::*;
 
     #[test]
-    fn fingerprint_classification_matches_remmona() {
+    fn fingerprint_classification() {
         assert_eq!(classify_fingerprint(Some("abc"), Some("abc")), "reachable");
         assert_eq!(classify_fingerprint(Some("abc"), Some("other")), "mismatch");
-        assert_eq!(classify_fingerprint(None, Some("abc")), "unknown");
+        assert_eq!(classify_fingerprint(None, Some("abc")), "unverified");
         assert_eq!(classify_fingerprint(Some("abc"), None), "unreachable");
         assert_eq!(classify_fingerprint(None, None), "unreachable");
     }

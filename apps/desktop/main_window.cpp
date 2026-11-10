@@ -633,8 +633,7 @@ void MainWindow::loadSnapshot() {
         m_sidebar->setSnapshot(m_snapshot);
         m_dashboard->setSnapshot(m_snapshot);
         refreshReachability();
-        m_dashboard->setReachability(m_sidebar->onlineConnectionIds(),
-                                     m_sidebar->mismatchConnectionIds());
+        syncDashboardReachability();
         refreshDashboardSessions();
         if (!m_snapshot.exists) {
             m_statusLabel->setText(
@@ -792,8 +791,7 @@ void MainWindow::openConnection(qint64 id, bool restoring) {
                     loadSnapshot();
                 }
                 m_sidebar->setConnectionStatus(id, connected);
-                m_dashboard->setReachability(m_sidebar->onlineConnectionIds(),
-                                             m_sidebar->mismatchConnectionIds());
+                syncDashboardReachability();
                 refreshDashboardSessions();
             });
     m_statusLabel->setText(
@@ -1398,11 +1396,16 @@ void MainWindow::pollReachability() {
         m_sidebar->setReachability(event.id, event.status);
         m_pendingReachability.remove(event.id);
     }
-    m_dashboard->setReachability(m_sidebar->onlineConnectionIds(),
-                                 m_sidebar->mismatchConnectionIds());
+    syncDashboardReachability();
     if (m_pendingReachability.isEmpty()) {
         m_dashboard->setChecking(false);
     }
+}
+
+void MainWindow::syncDashboardReachability() {
+    m_dashboard->setReachability(m_sidebar->onlineConnectionIds(),
+                                 m_sidebar->unverifiedConnectionIds(),
+                                 m_sidebar->mismatchConnectionIds());
 }
 
 void MainWindow::refreshReachability() {

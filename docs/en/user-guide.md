@@ -91,6 +91,23 @@ The sidebar groups connections by group and shows reachability state. The
 toolbar and context menu provide new, edit, duplicate, pin, delete, SFTP, tunnel,
 and connection actions.
 
+Reachability badges:
+
+- green: reachable and verified. For SSH, the host presents the host key saved
+  for that connection; for RDP, the port answers (RDP has no key to verify).
+- orange: reachable but not verified. The SSH host answers, but no host key is
+  saved yet. Connecting once saves the key that was checked against
+  `known_hosts`, and the badge turns green.
+- purple: the SSH host key differs from the saved one (server reinstalled or a
+  possible MITM). Scampi refuses to connect; the card is listed under
+  "DA CONTROLLARE".
+- red: not reachable.
+- no badge: not checked yet.
+
+Green and orange connections count as online: they appear under
+"RAGGIUNGIBILI" on the dashboard (with a matching dot), in the Online filter,
+and in "open all reachable".
+
 Keyboard shortcuts:
 
 | Shortcut | Action |

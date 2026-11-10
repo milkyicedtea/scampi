@@ -32,6 +32,7 @@ enum ConnectionItemRole {
     ReachabilityRole,
     ActiveRole,
     ReviewRole,
+    BaseTooltipRole,
 };
 
 enum ConnectionItemKind {
@@ -53,7 +54,10 @@ public:
     void setReachability(qint64 id, const QString &status);
     void setConnectionStatus(qint64 id, bool active);
     void setCollapsedGroups(const QSet<qint64> &collapsed);
+    // Reachable (verified or not) plus open sessions.
     QSet<qint64> onlineConnectionIds() const;
+    // Reachable SSH hosts without a saved host key, no open session.
+    QSet<qint64> unverifiedConnectionIds() const;
     QSet<qint64> mismatchConnectionIds() const;
 
 signals:
@@ -75,6 +79,7 @@ signals:
 private:
     void rebuild();
     void updateGroupBadges();
+    void updateTooltip(QTreeWidgetItem *item);
     void applyFilters();
     void onItemClicked(QTreeWidgetItem *item, int column);
     void onItemDoubleClicked(QTreeWidgetItem *item, int column);

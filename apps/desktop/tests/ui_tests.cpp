@@ -248,10 +248,13 @@ void UiTests::sideBarGroupsAndFilters() {
 
     list.setReachability(10, QStringLiteral("reachable"));
     list.setReachability(11, QStringLiteral("mismatch"));
-    QCOMPARE(list.onlineConnectionIds(), QSet<qint64>({10}));
+    list.setReachability(12, QStringLiteral("unverified"));
+    QCOMPARE(list.onlineConnectionIds(), QSet<qint64>({10, 12}));
+    QCOMPARE(list.unverifiedConnectionIds(), QSet<qint64>({12}));
     QCOMPARE(list.mismatchConnectionIds(), QSet<qint64>({11}));
     QCOMPARE(groupItem->data(0, CountRole).toInt(), 3);
-    QCOMPARE(groupItem->data(0, OnlineCountRole).toInt(), 1);
+    QCOMPARE(groupItem->data(0, OnlineCountRole).toInt(), 2);
+    QVERIFY(groupItem->child(2)->toolTip(0).contains(QStringLiteral("non verificata")));
     QVERIFY(groupItem->data(0, ExpandedRole).toBool());
 
     QPushButton *online = nullptr;
@@ -284,7 +287,7 @@ void UiTests::sideBarGroupsAndFilters() {
     online->click();
     QVERIFY(!groupItem->child(0)->isHidden());
     QVERIFY(groupItem->child(1)->isHidden());
-    QVERIFY(groupItem->child(2)->isHidden());
+    QVERIFY(!groupItem->child(2)->isHidden());
     online->click();
 
     ssh->click();
@@ -295,6 +298,7 @@ void UiTests::sideBarGroupsAndFilters() {
 
     list.setConnectionStatus(12, true);
     QVERIFY(list.onlineConnectionIds().contains(12));
+    QVERIFY(list.unverifiedConnectionIds().isEmpty());
 }
 
 void UiTests::sideBarCollapseAndSelection() {
@@ -344,7 +348,7 @@ void UiTests::dashboardDeduplicatesCardsAndWiresActions() {
 
     DashboardWidget dashboard;
     dashboard.setSnapshot(snapshot);
-    dashboard.setReachability(QSet<qint64>({2, 3}), QSet<qint64>({5}));
+    dashboard.setReachability(QSet<qint64>({2, 3}), QSet<qint64>({3}), QSet<qint64>({5}));
     dashboard.setSessions({{2, QDateTime::currentMSecsSinceEpoch() - 120000, true}});
     QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
 

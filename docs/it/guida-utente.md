@@ -88,6 +88,24 @@ La sidebar raggruppa le connessioni e mostra lo stato di raggiungibilità. Toolb
 e menu contestuale permettono creazione, modifica, duplicazione, pin, eliminazione,
 SFTP, tunnel e connessione.
 
+Badge di raggiungibilità:
+
+- verde: raggiungibile e verificato. Per SSH l'host presenta la host key salvata
+  per quella connessione; per RDP la porta risponde (RDP non ha una chiave da
+  verificare).
+- arancio: raggiungibile ma non verificato. L'host SSH risponde ma non c'è ancora
+  una host key salvata. Alla prima connessione viene salvata la chiave verificata
+  con `known_hosts` e il badge diventa verde.
+- viola: la host key SSH è diversa da quella salvata (server reinstallato o
+  possibile MITM). Scampi rifiuta la connessione; la card compare in
+  "DA CONTROLLARE".
+- rosso: non raggiungibile.
+- nessun badge: non ancora controllato.
+
+Verdi e arancio contano come online: compaiono sotto "RAGGIUNGIBILI" in dashboard
+(con un pallino dello stesso colore), nel filtro Online e in "apri tutte le
+raggiungibili".
+
 Scorciatoie da tastiera:
 
 | Scorciatoia | Azione |
