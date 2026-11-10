@@ -268,3 +268,23 @@ Output against the migrated Python data: `connections: 1`.
   - `cmake --build build-release -j2`
   - Offscreen smoke tests with empty and migrated populated DBs
   - Windows RDP crate cross-check; no live Windows/xfreerdp/Bitwarden host.
+
+## 2026-11-10 (reachability fingerprints, Remmona import audit)
+
+- Reachability: SSH badges stayed grey forever because the Remmona
+  `fingerprint_captured` step was never ported; `host_fingerprint` was only
+  ever set by the legacy import. The verified host key of a connected session
+  is now stored (`scampi_ssh_record_host_fingerprint`), so the next check turns
+  green and the connection appears under RAGGIUNGIBILI.
+- Badges: green = reachable and verified (SSH key matches; RDP port open),
+  orange = reachable SSH without a saved key (`unverified`, counts as online),
+  purple = key mismatch, red = unreachable, none = not checked yet.
+- Remmona import fixes: Windows legacy dirs use `%LOCALAPPDATA%`; Windows reads
+  Python keyring's `account@remmona` / `remmona` layout; nothing is written
+  into legacy dirs (copies go next to `scampi.db`/`config.toml`); a non-empty
+  `scampi.db` is backed up before re-import; bad legacy DBs are rejected before
+  any write; `auth_type` wins over a stale `key_path`; `list --db` is
+  read-only; pre-2026 lowercase dirs; Qt INI escapes; `last_error_at` in local
+  time like Remmona.
+- Still open: Windows registry QSettings are not read (documented);
+  `last_connected_at` is imported but never updated or shown.
