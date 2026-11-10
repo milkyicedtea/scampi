@@ -1,0 +1,276 @@
+//! OS keyring access with legacy Python service fallback.
+//!
+//! New entries use service `scampi`; reads fall back to the Python service
+//! `remmona` and copy the value forward without deleting the Python entry.
+//! Failures never block the app: callers fall back to an interactive prompt.
+
+use std::collections::HashMap;
+use std::sync::Mutex;
+
+use log::{debug, warn};
+
+use keyring::Entry;
+
+pub const SERVICE: &str = "scampi";
+pub const LEGACY_SERVICE: &str = "remmona";
+
+/// Backend seam used by tests and by the real OS keyring.
+pub trait CredentialBackend: Send + Sync {
+    fn get(&self, service: &str, account: &str) -> Option<String>;
+    fn set(&self, service: &str, account: &str, value: &str) -> bool;
+    fn delete(&self, service: &str, account: &str);
+}
+
+#[derive(Debug, Clone, Copy, Default)]
+pub struct SystemBackend;
+
+impl CredentialBackend for SystemBackend {
+    fn get(&self, service: &str, account: &str) -> Option<String> {
+        read_service(service, account)
+    }
+
+    fn set(&self, service: &str, account: &str, value: &str) -> bool {
+        write_service(service, account, value)
+    }
+
+    fn delete(&self, service: &str, account: &str) {
+        delete_service(service, account);
+    }
+}
+
+/// In-memory backend for tests and for environments without a keyring.
+#[derive(Debug, Default)]
+pub struct MemoryBackend {
+    entries: Mutex<HashMap<(String, String), String>>,
+}
+
+impl MemoryBackend {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn insert(&self, service: &str, account: &str, value: &str) {
+        self.entries
+            .lock()
+            .expect("memory credential store")
+            .insert((service.to_owned(), account.to_owned()), value.to_owned());
+    }
+
+    pub fn contains(&self, service: &str, account: &str) -> bool {
+        self.entries
+            .lock()
+            .expect("memory credential store")
+            .contains_key(&(service.to_owned(), account.to_owned()))
+    }
+}
+
+impl CredentialBackend for MemoryBackend {
+    fn get(&self, service: &str, account: &str) -> Option<String> {
+        self.entries
+            .lock()
+            .expect("memory credential store")
+            .get(&(service.to_owned(), account.to_owned()))
+            .cloned()
+    }
+
+    fn set(&self, service: &str, account: &str, value: &str) -> bool {
+        self.entries
+            .lock()
+            .expect("memory credential store")
+            .insert((service.to_owned(), account.to_owned()), value.to_owned());
+        true
+    }
+
+    fn delete(&self, service: &str, account: &str) {
+        self.entries
+            .lock()
+            .expect("memory credential store")
+            .remove(&(service.to_owned(), account.to_owned()));
+    }
+}
+
+/// Keyring operations implemented over any [`CredentialBackend`].
+pub struct CredentialStore<B> {
+    backend: B,
+}
+
+impl<B: CredentialBackend> CredentialStore<B> {
+    pub fn new(backend: B) -> Self {
+        Self { backend }
+    }
+
+    pub fn backend(&self) -> &B {
+        &self.backend
+    }
+
+    pub fn password(&self, connection_id: i64) -> Option<String> {
+        self.read(&account_password(connection_id))
+    }
+
+    pub fn set_password(&self, connection_id: i64, password: &str) -> bool {
+        self.write(&account_password(connection_id), password)
+    }
+
+    pub fn delete_password(&self, connection_id: i64) {
+        self.delete(&account_password(connection_id));
+    }
+
+    pub fn passphrase(&self, key_path: &str) -> Option<String> {
+        self.read(&account_passphrase(key_path))
+    }
+
+    pub fn set_passphrase(&self, key_path: &str, passphrase: &str) -> bool {
+        self.write(&account_passphrase(key_path), passphrase)
+    }
+
+    pub fn secret(&self, name: &str) -> Option<String> {
+        self.read(&account_secret(name))
+    }
+
+    pub fn set_secret(&self, name: &str, value: &str) -> bool {
+        self.write(&account_secret(name), value)
+    }
+
+    fn read(&self, account: &str) -> Option<String> {
+        if let Some(value) = self.backend.get(SERVICE, account) {
+            return Some(value);
+        }
+        let legacy = self.backend.get(LEGACY_SERVICE, account)?;
+        debug!("migrating legacy keyring entry {account}");
+        let _ = self.backend.set(SERVICE, account, &legacy);
+        Some(legacy)
+    }
+
+    fn write(&self, account: &str, value: &str) -> bool {
+        let ok = self.backend.set(SERVICE, account, value);
+        if !ok {
+            warn!("could not save keyring entry {account}");
+        }
+        ok
+    }
+
+    fn delete(&self, account: &str) {
+        self.backend.delete(SERVICE, account);
+        self.backend.delete(LEGACY_SERVICE, account);
+    }
+}
+
+#[derive(Debug, Clone, Copy, Default)]
+pub struct CredentialManager;
+
+impl CredentialManager {
+    pub fn new() -> Self {
+        Self
+    }
+
+    pub fn password(connection_id: i64) -> Option<String> {
+        CredentialStore::new(SystemBackend).password(connection_id)
+    }
+
+    pub fn set_password(connection_id: i64, password: &str) -> bool {
+        CredentialStore::new(SystemBackend).set_password(connection_id, password)
+    }
+
+    pub fn delete_password(connection_id: i64) {
+        CredentialStore::new(SystemBackend).delete_password(connection_id);
+    }
+
+    pub fn passphrase(key_path: &str) -> Option<String> {
+        CredentialStore::new(SystemBackend).passphrase(key_path)
+    }
+
+    pub fn set_passphrase(key_path: &str, passphrase: &str) -> bool {
+        CredentialStore::new(SystemBackend).set_passphrase(key_path, passphrase)
+    }
+
+    pub fn secret(name: &str) -> Option<String> {
+        CredentialStore::new(SystemBackend).secret(name)
+    }
+
+    pub fn set_secret(name: &str, value: &str) -> bool {
+        CredentialStore::new(SystemBackend).set_secret(name, value)
+    }
+}
+
+fn read_service(service: &str, account: &str) -> Option<String> {
+    let entry = match Entry::new(service, account) {
+        Ok(entry) => entry,
+        Err(error) => {
+            debug!("keyring open {service}/{account}: {error}");
+            return None;
+        }
+    };
+    match entry.get_password() {
+        Ok(value) => Some(value),
+        Err(error) => {
+            debug!("keyring read {service}/{account}: {error}");
+            None
+        }
+    }
+}
+
+fn write_service(service: &str, account: &str, value: &str) -> bool {
+    let entry = match Entry::new(service, account) {
+        Ok(entry) => entry,
+        Err(error) => {
+            debug!("keyring open {service}/{account}: {error}");
+            return false;
+        }
+    };
+    if let Err(error) = entry.set_password(value) {
+        debug!("keyring write {service}/{account}: {error}");
+        return false;
+    }
+    match entry.get_password() {
+        Ok(read_back) if read_back == value => true,
+        Ok(_) => {
+            warn!("keyring read-back mismatch for {service}/{account}");
+            false
+        }
+        Err(error) => {
+            debug!("keyring read-back {service}/{account}: {error}");
+            false
+        }
+    }
+}
+
+fn delete_service(service: &str, account: &str) {
+    match Entry::new(service, account) {
+        Ok(entry) => {
+            if let Err(error) = entry.delete_credential() {
+                debug!("keyring delete {service}/{account}: {error}");
+            }
+        }
+        Err(error) => debug!("keyring open {service}/{account}: {error}"),
+    }
+}
+
+pub fn account_password(connection_id: i64) -> String {
+    format!("conn_{connection_id}")
+}
+
+pub fn account_passphrase(key_path: &str) -> String {
+    format!("key_{}", key_path.replace('/', "_"))
+}
+
+pub fn account_secret(name: &str) -> String {
+    format!("secret_{name}")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn account_names_match_python() {
+        assert_eq!(account_password(42), "conn_42");
+        assert_eq!(
+            account_passphrase("/home/me/.ssh/id_ed25519"),
+            "key__home_me_.ssh_id_ed25519"
+        );
+        assert_eq!(
+            account_secret("bw_refresh_token"),
+            "secret_bw_refresh_token"
+        );
+    }
+}
