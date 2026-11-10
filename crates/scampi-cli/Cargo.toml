@@ -1,0 +1,18 @@
+[package]
+name = "scampi-cli"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "scampi-cli"
+path = "main.rs"
+
+[dependencies]
+anyhow.workspace = true
+clap.workspace = true
+env_logger.workspace = true
+log.workspace = true
+scampi-core = { path = "../scampi-core" }
+scampi-storage = { path = "../scampi-storage" }
