@@ -335,16 +335,17 @@ void clearLayout(QLayout *layout) {
 
 } // namespace
 
-QString tailscaleTooltip(const QString &state) {
-    if (state == QStringLiteral("running")) {
+QString tailscaleTooltip(TailscaleState state) {
+    switch (state) {
+    case TailscaleState::Running:
         return QStringLiteral("Tailscale connesso — clic per disattivare (tailscale down)");
-    }
-    if (state == QStringLiteral("stopped")) {
+    case TailscaleState::Stopped:
         return QStringLiteral("Tailscale fermo — clic per attivare (tailscale up)");
-    }
-    if (state == QStringLiteral("needs_login")) {
+    case TailscaleState::NeedsLogin:
         return QStringLiteral(
             "Tailscale richiede login: esegui 'sudo tailscale up' da terminale");
+    case TailscaleState::Unknown:
+        break;
     }
     return QStringLiteral("Stato Tailscale sconosciuto");
 }
@@ -589,18 +590,23 @@ void DashboardWidget::setNetworkInfo(const NetworkInfoRecord &network) {
     }
     QString label;
     QString color;
-    if (network.tailscaleState == QStringLiteral("running")) {
+    switch (network.tailscaleState) {
+    case TailscaleState::Running:
         label = QStringLiteral("Tailscale connesso");
         if (!network.tailscaleIp.isEmpty()) {
             label += QStringLiteral(" · %1").arg(network.tailscaleIp);
         }
         color = m_palette.green;
-    } else if (network.tailscaleState == QStringLiteral("needs_login")) {
+        break;
+    case TailscaleState::NeedsLogin:
         label = QStringLiteral("Tailscale: login richiesto");
         color = m_palette.yellow;
-    } else {
+        break;
+    case TailscaleState::Stopped:
+    case TailscaleState::Unknown:
         label = QStringLiteral("Tailscale fermo");
         color = m_palette.overlay0;
+        break;
     }
     m_chipLayout->addWidget(new NetworkChip(
         QStringLiteral("shield"), label, color,

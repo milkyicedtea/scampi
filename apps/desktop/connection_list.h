@@ -52,7 +52,7 @@ public:
     void selectConnection(qint64 id);
     qint64 selectedConnectionId() const;
     void focusSearch();
-    void setReachability(qint64 id, const QString &status);
+    void setReachability(qint64 id, Reachability status);
     void setConnectionStatus(qint64 id, bool active);
     void setCollapsedGroups(const QSet<qint64> &collapsed);
     // Reachable (verified or not) plus open sessions.
@@ -106,7 +106,7 @@ private:
     Snapshot m_snapshot;
     Palette m_palette;
     QHash<qint64, QTreeWidgetItem *> m_items;
-    QHash<qint64, QString> m_reachability;
+    QHash<qint64, Reachability> m_reachability;
     QSet<qint64> m_active;
     QSet<qint64> m_collapsed;
     bool m_rebuilding = false;

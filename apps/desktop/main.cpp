@@ -84,7 +84,7 @@ int main(int argc, char *argv[]) {
         QTextStream out(stdout);
         const NetworkInfoRecord info = networkInfo();
         out << "available: " << (info.tailscaleAvailable ? "yes" : "no") << "\n";
-        out << "state: " << info.tailscaleState << "\n";
+        out << "state: " << tailscaleStateName(info.tailscaleState) << "\n";
         out << "ip: " << info.tailscaleIp << "\n";
         return info.tailscaleAvailable ? 0 : 1;
     }

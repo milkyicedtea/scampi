@@ -87,6 +87,14 @@ char *scampi_terminal_text_range(const ScampiTerminal *handle,
                                  size_t start_row, size_t start_col,
                                  size_t end_row, size_t end_col);
 
+// Values returned by scampi_ssh_status (crates/scampi-ssh STATUS_* constants).
+typedef enum ScampiSshStatus {
+    ScampiSshConnecting = 0,
+    ScampiSshConnected = 1,
+    ScampiSshDisconnected = 2,
+    ScampiSshError = 3,
+} ScampiSshStatus;
+
 ScampiSsh *scampi_ssh_connect_json(const char *config_json);
 uint8_t scampi_ssh_status(const ScampiSsh *handle);
 char *scampi_ssh_error(const ScampiSsh *handle);

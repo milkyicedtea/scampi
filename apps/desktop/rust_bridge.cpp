@@ -11,6 +11,76 @@
 
 #include <stdexcept>
 
+AuthType parseAuthType(const QString &value) {
+    if (value == QLatin1String("key")) {
+        return AuthType::Key;
+    }
+    if (value == QLatin1String("agent")) {
+        return AuthType::Agent;
+    }
+    if (value == QLatin1String("keyboard-interactive")) {
+        return AuthType::KeyboardInteractive;
+    }
+    return AuthType::Password;
+}
+
+QString authTypeName(AuthType type) {
+    switch (type) {
+    case AuthType::Password:
+        return QStringLiteral("password");
+    case AuthType::Key:
+        return QStringLiteral("key");
+    case AuthType::Agent:
+        return QStringLiteral("agent");
+    case AuthType::KeyboardInteractive:
+        return QStringLiteral("keyboard-interactive");
+    }
+    return QStringLiteral("password");
+}
+
+TailscaleState parseTailscaleState(const QString &value) {
+    if (value == QLatin1String("running")) {
+        return TailscaleState::Running;
+    }
+    if (value == QLatin1String("stopped")) {
+        return TailscaleState::Stopped;
+    }
+    if (value == QLatin1String("needs_login")) {
+        return TailscaleState::NeedsLogin;
+    }
+    return TailscaleState::Unknown;
+}
+
+QString tailscaleStateName(TailscaleState state) {
+    switch (state) {
+    case TailscaleState::Running:
+        return QStringLiteral("running");
+    case TailscaleState::Stopped:
+        return QStringLiteral("stopped");
+    case TailscaleState::NeedsLogin:
+        return QStringLiteral("needs_login");
+    case TailscaleState::Unknown:
+        break;
+    }
+    return QStringLiteral("unknown");
+}
+
+Reachability parseReachability(const QString &value) {
+    if (value == QLatin1String("reachable")) {
+        return Reachability::Reachable;
+    }
+    if (value == QLatin1String("unverified")) {
+        return Reachability::Unverified;
+    }
+    if (value == QLatin1String("unreachable")) {
+        return Reachability::Unreachable;
+    }
+    if (value == QLatin1String("mismatch")) {
+        return Reachability::Mismatch;
+    }
+    return Reachability::Unknown;
+}
+
 namespace {
 
 QString takeString(char *raw) {
@@ -63,7 +133,7 @@ ConnectionRecord parseConnection(const QJsonObject &object) {
     connection.port = integer(object, "port", 22);
     connection.connectionType = text(object, "connection_type");
     connection.color = text(object, "color");
-    connection.authType = text(object, "auth_type");
+    connection.authType = parseAuthType(text(object, "auth_type"));
     connection.keyPath = text(object, "key_path");
     connection.fingerprint = text(object, "host_fingerprint");
     connection.bitwardenId = text(object, "bitwarden_id");
@@ -780,7 +850,8 @@ NetworkInfoRecord networkInfo() {
         tailscaleResponse.value(QStringLiteral("data")).toObject();
     record.tailscaleAvailable =
         tailscale.value(QStringLiteral("available")).toBool();
-    record.tailscaleState = tailscale.value(QStringLiteral("state")).toString();
+    record.tailscaleState =
+        parseTailscaleState(tailscale.value(QStringLiteral("state")).toString());
     const QJsonValue tailscaleIp = tailscale.value(QStringLiteral("ip"));
     if (tailscaleIp.isString()) {
         record.tailscaleIp = tailscaleIp.toString();
@@ -844,7 +915,7 @@ QVector<ReachabilityEvent> pollReachability(ScampiReachability *handle) {
         const QJsonObject object = value.toObject();
         events.append(ReachabilityEvent{
             static_cast<qint64>(object.value(QStringLiteral("id")).toDouble()),
-            object.value(QStringLiteral("status")).toString(),
+            parseReachability(object.value(QStringLiteral("status")).toString()),
         });
     }
     return events;

@@ -9,6 +9,23 @@
 
 #include "rust_api.h"
 
+// Closed string sets produced by the Rust side, parsed once at the bridge.
+// SSH auth method ("password", "key", "agent", "keyboard-interactive");
+// empty or unknown values mean password, as in scampi-bridge.
+enum class AuthType { Password, Key, Agent, KeyboardInteractive };
+AuthType parseAuthType(const QString &value);
+// Wire name sent back to Rust in connect configs.
+QString authTypeName(AuthType type);
+
+// Tailscale daemon state ("running", "stopped", "needs_login", else unknown).
+enum class TailscaleState { Running, Stopped, NeedsLogin, Unknown };
+TailscaleState parseTailscaleState(const QString &value);
+QString tailscaleStateName(TailscaleState state);
+
+// Reachability probe result; Unknown = not checked yet or unrecognised.
+enum class Reachability { Unknown, Reachable, Unverified, Unreachable, Mismatch };
+Reachability parseReachability(const QString &value);
+
 struct ReviewMarkRecord {
     QString field;
     QString reason;
@@ -28,7 +45,7 @@ struct ConnectionRecord {
     qint64 port = 22;
     QString connectionType;
     QString color;
-    QString authType;
+    AuthType authType = AuthType::Password;
     QString keyPath;
     QString fingerprint;
     QString bitwardenId;
@@ -156,7 +173,7 @@ struct NetworkInfoRecord {
     QString vpnName;
     QString vpnIp;
     bool tailscaleAvailable = false;
-    QString tailscaleState;
+    TailscaleState tailscaleState = TailscaleState::Unknown;
     QString tailscaleIp;
 };
 
@@ -167,7 +184,7 @@ struct TailscaleCommandResult {
 
 struct ReachabilityEvent {
     qint64 id = 0;
-    QString status;
+    Reachability status = Reachability::Unknown;
 };
 
 QString bridgeVersion();

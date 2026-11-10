@@ -696,9 +696,9 @@ void MainWindow::openConnection(qint64 id, bool restoring) {
     };
 
     QString password;
-    if (connection->authType.isEmpty() ||
-        connection->authType == QStringLiteral("password") ||
-        connection->authType == QStringLiteral("keyboard-interactive")) {
+    switch (connection->authType) {
+    case AuthType::Password:
+    case AuthType::KeyboardInteractive:
         password = promptPassword(
             QStringLiteral("Password SSH"),
             QStringLiteral("Password per %1@%2:")
@@ -708,6 +708,10 @@ void MainWindow::openConnection(qint64 id, bool restoring) {
             return;
         }
         storePassword(id, password);
+        break;
+    case AuthType::Key:
+    case AuthType::Agent:
+        break;
     }
 
     JumpHostRecord jump;
@@ -719,9 +723,9 @@ void MainWindow::openConnection(qint64 id, bool restoring) {
                                                    Qt::CaseInsensitive) == 0) {
             jump.present = true;
             jump.connection = *jumpConnection;
-            if (jumpConnection->authType.isEmpty() ||
-                jumpConnection->authType == QStringLiteral("password") ||
-                jumpConnection->authType == QStringLiteral("keyboard-interactive")) {
+            switch (jumpConnection->authType) {
+            case AuthType::Password:
+            case AuthType::KeyboardInteractive:
                 jump.password = promptPassword(
                     QStringLiteral("Password jump host"),
                     QStringLiteral("Password per %1@%2 (jump host):")
@@ -731,16 +735,20 @@ void MainWindow::openConnection(qint64 id, bool restoring) {
                     return;
                 }
                 storePassword(jumpConnection->id, jump.password);
-            } else if (jumpConnection->authType == QStringLiteral("key") &&
-                       !jumpConnection->keyPath.isEmpty()) {
-                jump.passphrase = storedPassphrase(jumpConnection->keyPath);
+                break;
+            case AuthType::Key:
+                if (!jumpConnection->keyPath.isEmpty()) {
+                    jump.passphrase = storedPassphrase(jumpConnection->keyPath);
+                }
+                break;
+            case AuthType::Agent:
+                break;
             }
         }
     }
 
     QString passphrase;
-    if (connection->authType == QStringLiteral("key") &&
-        !connection->keyPath.isEmpty()) {
+    if (connection->authType == AuthType::Key && !connection->keyPath.isEmpty()) {
         passphrase = storedPassphrase(connection->keyPath);
         if (passphrase.isEmpty() && !restoring) {
             bool accepted = false;
@@ -1222,12 +1230,12 @@ void MainWindow::toggleTailscale() {
     if (m_tailscaleBusy || !m_network.tailscaleAvailable) {
         return;
     }
-    if (m_network.tailscaleState == QStringLiteral("needs_login")) {
+    if (m_network.tailscaleState == TailscaleState::NeedsLogin) {
         m_statusLabel->setText(QStringLiteral(
             "Tailscale non è autenticato: esegui 'sudo tailscale up' da terminale."));
         return;
     }
-    const bool up = m_network.tailscaleState != QStringLiteral("running");
+    const bool up = m_network.tailscaleState != TailscaleState::Running;
     m_tailscaleBusy = true;
     m_statusLabel->setText(up ? QStringLiteral("Attivazione Tailscale...")
                               : QStringLiteral("Disattivazione Tailscale..."));
@@ -1451,14 +1459,22 @@ void MainWindow::updateTailscaleButton() {
         corner->hide();
         return;
     }
-    const QString &state = m_network.tailscaleState;
+    const TailscaleState state = m_network.tailscaleState;
     QString color = m_palette.overlay0;
     if (m_tailscaleBusy) {
         color = m_palette.yellow;
-    } else if (state == QStringLiteral("running")) {
-        color = m_palette.green;
-    } else if (state == QStringLiteral("needs_login")) {
-        color = m_palette.yellow;
+    } else {
+        switch (state) {
+        case TailscaleState::Running:
+            color = m_palette.green;
+            break;
+        case TailscaleState::NeedsLogin:
+            color = m_palette.yellow;
+            break;
+        case TailscaleState::Stopped:
+        case TailscaleState::Unknown:
+            break;
+        }
     }
     m_tailscaleButton->setStyleSheet(
         QStringLiteral("QPushButton#tailscaleMenuButton { color: %1; "
@@ -1569,7 +1585,7 @@ void MainWindow::closeEvent(QCloseEvent *event) {
         m_networkMonitor->terminate();
         m_networkMonitor->waitForFinished(500);
     }
-    if (m_network.tailscaleState == QStringLiteral("running")) {
+    if (m_network.tailscaleState == TailscaleState::Running) {
         tailscaleDownSync();
     }
     QMainWindow::closeEvent(event);

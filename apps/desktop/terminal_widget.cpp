@@ -382,7 +382,7 @@ void TerminalWidget::start() {
                              const QString &password,
                              const QString &passphrase) {
         QJsonObject auth{
-            {QStringLiteral("auth_type"), connection.authType},
+            {QStringLiteral("auth_type"), authTypeName(connection.authType)},
         };
         if (!password.isEmpty()) {
             auth.insert(QStringLiteral("password"), password);
@@ -407,7 +407,7 @@ void TerminalWidget::start() {
         {QStringLiteral("legacy_algorithms"), settings.sshLegacyAlgorithms},
         {QStringLiteral("legacy_tmux"), settings.sshLegacyTmux},
     };
-    config.insert(QStringLiteral("auth_type"), m_connection.authType);
+    config.insert(QStringLiteral("auth_type"), authTypeName(m_connection.authType));
     const QJsonObject auth = authJson(m_connection, m_password, m_passphrase);
     for (auto it = auth.constBegin(); it != auth.constEnd(); ++it) {
         config.insert(it.key(), it.value());
@@ -442,8 +442,8 @@ void TerminalWidget::poll() {
         return;
     }
 
-    const uint8_t status = scampi_ssh_status(m_ssh);
-    if (status == 1) {
+    switch (static_cast<ScampiSshStatus>(scampi_ssh_status(m_ssh))) {
+    case ScampiSshConnected: {
         if (!m_connected) {
             m_connected = true;
             m_sessionStartedAt = QDateTime::currentMSecsSinceEpoch();
@@ -458,7 +458,9 @@ void TerminalWidget::poll() {
             scampi_terminal_feed(m_terminal, buffer, static_cast<size_t>(count));
         }
         m_status.clear();
-    } else if (status == 3) {
+        break;
+    }
+    case ScampiSshError: {
         char *raw = scampi_ssh_error(m_ssh);
         const QString error = raw != nullptr ? QString::fromUtf8(raw) : QStringLiteral("Errore SSH");
         if (raw != nullptr) {
@@ -476,7 +478,9 @@ void TerminalWidget::poll() {
         }
         emit connectionFailed(m_connection.id, error);
         emit sessionEnded(error);
-    } else if (status == 2) {
+        break;
+    }
+    case ScampiSshDisconnected:
         m_status = QStringLiteral("Sessione terminata.");
         m_running = false;
         if (m_connected) {
@@ -485,8 +489,12 @@ void TerminalWidget::poll() {
             emit connectionStateChanged(false);
         }
         emit sessionEnded(m_status);
-    } else {
+        break;
+    case ScampiSshConnecting:
+    default:
+        // Values outside the Rust constants are treated as still connecting.
         m_status = QStringLiteral("Connessione a %1…").arg(m_connection.host);
+        break;
     }
 
     refreshFrame();
@@ -700,19 +708,22 @@ void TerminalWidget::inputMethodEvent(QInputMethodEvent *event) {
 }
 
 QVariant TerminalWidget::inputMethodQuery(Qt::InputMethodQuery query) const {
-    if (query == Qt::ImEnabled) {
+    switch (query) {
+    case Qt::ImEnabled:
         return true;
-    }
-    if (query == Qt::ImCursorRectangle && m_frame != nullptr &&
-        m_frame->cursor_row >= 0) {
-        const QFontMetrics metrics(m_font);
-        const int cellWidth = std::max(1, metrics.horizontalAdvance(QChar('M')));
-        const int cellHeight = std::max(1, metrics.height());
-        return QRect(m_frame->cursor_col * cellWidth,
-                     m_frame->cursor_row * cellHeight, cellWidth, cellHeight);
-    }
-    if (query == Qt::ImSurroundingText) {
+    case Qt::ImCursorRectangle:
+        if (m_frame != nullptr && m_frame->cursor_row >= 0) {
+            const QFontMetrics metrics(m_font);
+            const int cellWidth = std::max(1, metrics.horizontalAdvance(QChar('M')));
+            const int cellHeight = std::max(1, metrics.height());
+            return QRect(m_frame->cursor_col * cellWidth,
+                         m_frame->cursor_row * cellHeight, cellWidth, cellHeight);
+        }
+        break;
+    case Qt::ImSurroundingText:
         return QString();
+    default:
+        break;
     }
     return QWidget::inputMethodQuery(query);
 }
@@ -980,15 +991,17 @@ void TerminalWidget::keyPressEvent(QKeyEvent *event) {
     resetCursorBlink();
     const Qt::KeyboardModifiers modifiers = event->modifiers();
     if ((modifiers & Qt::ControlModifier) && (modifiers & Qt::ShiftModifier)) {
-        if (event->key() == Qt::Key_C) {
+        switch (event->key()) {
+        case Qt::Key_C:
             copySelection();
             event->accept();
             return;
-        }
-        if (event->key() == Qt::Key_V) {
+        case Qt::Key_V:
             pasteClipboard();
             event->accept();
             return;
+        default:
+            break;
         }
     }
     if ((modifiers & Qt::ControlModifier) && !(modifiers & Qt::ShiftModifier) &&

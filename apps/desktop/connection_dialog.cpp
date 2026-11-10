@@ -246,7 +246,7 @@ void ConnectionDialog::populate(const QJsonObject &data) {
         return;
     }
     const QString type = data.value(QStringLiteral("connection_type")).toString();
-    m_type->setCurrentIndex(type == QStringLiteral("rdp") ? 1 : 0);
+    m_type->setCurrentIndex(qMax(0, m_type->findData(type)));
     m_name->setText(data.value(QStringLiteral("name")).toString());
     m_host->setText(data.value(QStringLiteral("host")).toString());
     const int port = data.value(QStringLiteral("port")).toInt(22);
@@ -279,13 +279,7 @@ void ConnectionDialog::populate(const QJsonObject &data) {
     }
 
     const QString auth = data.value(QStringLiteral("auth_type")).toString();
-    m_auth->setCurrentIndex(auth == QStringLiteral("key")
-                                ? 1
-                                : (auth == QStringLiteral("agent")
-                                       ? 2
-                                       : (auth == QStringLiteral("keyboard-interactive")
-                                              ? 3
-                                              : 0)));
+    m_auth->setCurrentIndex(qMax(0, m_auth->findData(auth)));
     m_keyPath->setText(data.value(QStringLiteral("key_path")).toString());
     m_domain->setText(data.value(QStringLiteral("domain")).toString());
 
@@ -372,12 +366,24 @@ void ConnectionDialog::updateVisibility() {
     m_rdpGroup->setVisible(rdp);
     m_auth->setVisible(!rdp);
     m_jumpHost->setVisible(!rdp);
-    const QString auth = m_auth->currentData().toString();
-    m_passwordGroup->setVisible(
-        !rdp && (auth == QStringLiteral("password") ||
-                 auth == QStringLiteral("keyboard-interactive")));
-    m_keyGroup->setVisible(!rdp && auth == QStringLiteral("key"));
-    m_agentGroup->setVisible(!rdp && auth == QStringLiteral("agent"));
+    bool password = false;
+    bool key = false;
+    bool agent = false;
+    switch (parseAuthType(m_auth->currentData().toString())) {
+    case AuthType::Password:
+    case AuthType::KeyboardInteractive:
+        password = true;
+        break;
+    case AuthType::Key:
+        key = true;
+        break;
+    case AuthType::Agent:
+        agent = true;
+        break;
+    }
+    m_passwordGroup->setVisible(!rdp && password);
+    m_keyGroup->setVisible(!rdp && key);
+    m_agentGroup->setVisible(!rdp && agent);
 }
 
 void ConnectionDialog::browseKey() {
@@ -401,7 +407,7 @@ void ConnectionDialog::validateAndAccept() {
     if (!rdp && m_username->text().trimmed().isEmpty()) {
         errors << QStringLiteral("L'utente è obbligatorio.");
     }
-    if (!rdp && m_auth->currentData().toString() == QStringLiteral("key") &&
+    if (!rdp && parseAuthType(m_auth->currentData().toString()) == AuthType::Key &&
         m_keyPath->text().trimmed().isEmpty()) {
         errors << QStringLiteral("Seleziona una chiave SSH.");
     }

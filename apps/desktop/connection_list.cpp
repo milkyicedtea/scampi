@@ -47,25 +47,38 @@ QPixmap dotPixmap(const QString &color) {
     return pixmap;
 }
 
-// Unverified SSH hosts answer but have no saved host key yet: they are online.
-bool isOnlineStatus(const QString &status) {
-    return status == QStringLiteral("reachable") || status == QStringLiteral("unverified");
+Reachability reachabilityOf(const QVariant &value) {
+    return static_cast<Reachability>(value.toInt());
 }
 
-QString statusText(const QString &status) {
-    if (status == QStringLiteral("reachable")) {
-        return QStringLiteral("● Raggiungibile");
+// Unverified SSH hosts answer but have no saved host key yet: they are online.
+bool isOnlineStatus(Reachability status) {
+    switch (status) {
+    case Reachability::Reachable:
+    case Reachability::Unverified:
+        return true;
+    case Reachability::Unknown:
+    case Reachability::Unreachable:
+    case Reachability::Mismatch:
+        return false;
     }
-    if (status == QStringLiteral("unverified")) {
+    return false;
+}
+
+QString statusText(Reachability status) {
+    switch (status) {
+    case Reachability::Reachable:
+        return QStringLiteral("● Raggiungibile");
+    case Reachability::Unverified:
         return QStringLiteral("● Raggiungibile, host key non verificata: connettiti una "
                               "volta per salvarla");
-    }
-    if (status == QStringLiteral("mismatch")) {
+    case Reachability::Mismatch:
         return QStringLiteral("⚠ Host key diversa da quella salvata: server reinstallato "
                               "o possibile MITM");
-    }
-    if (status == QStringLiteral("unreachable")) {
+    case Reachability::Unreachable:
         return QStringLiteral("● Non raggiungibile");
+    case Reachability::Unknown:
+        break;
     }
     return {};
 }
@@ -147,13 +160,16 @@ public:
                const QModelIndex &index) const override {
         painter->save();
         painter->setRenderHint(QPainter::Antialiasing);
-        const int kind = index.data(KindRole).toInt();
-        if (kind == GroupKind) {
+        switch (index.data(KindRole).toInt()) {
+        case GroupKind:
             paintGroup(painter, option, index);
-        } else if (kind == ConnectionKind) {
+            break;
+        case ConnectionKind:
             paintConnection(painter, option, index);
-        } else {
+            break;
+        default:
             QStyledItemDelegate::paint(painter, option, index);
+            break;
         }
         painter->restore();
     }
@@ -224,17 +240,29 @@ private:
             painter->drawText(avatar, Qt::AlignCenter, QStringLiteral(">_"));
         }
 
-        const QString reach = index.data(ReachabilityRole).toString();
+        const Reachability reach = reachabilityOf(index.data(ReachabilityRole));
         const bool active = index.data(ActiveRole).toBool();
         QColor badgeColor;
-        if (active || reach == QStringLiteral("reachable")) {
+        if (active) {
             badgeColor = QColor(m_palette.green);
-        } else if (reach == QStringLiteral("unverified")) {
-            badgeColor = QColor(m_palette.peach);
-        } else if (reach == QStringLiteral("unreachable")) {
-            badgeColor = QColor(m_palette.red);
-        } else if (reach == QStringLiteral("mismatch")) {
-            badgeColor = QColor(m_palette.mauve);
+        } else {
+            switch (reach) {
+            case Reachability::Reachable:
+                badgeColor = QColor(m_palette.green);
+                break;
+            case Reachability::Unverified:
+                badgeColor = QColor(m_palette.peach);
+                break;
+            case Reachability::Unreachable:
+                badgeColor = QColor(m_palette.red);
+                break;
+            case Reachability::Mismatch:
+                badgeColor = QColor(m_palette.mauve);
+                break;
+            case Reachability::Unknown:
+                // Invalid colour: no badge until the first check.
+                break;
+            }
         }
         if (badgeColor.isValid()) {
             const qreal cx = avatar.right() - 1.5;
@@ -306,8 +334,7 @@ private:
         const QString elidedName = nameMetrics.elidedText(
             name, Qt::ElideRight, qMax(20, static_cast<int>(nameLimit - textX)));
         const bool offline =
-            (reach == QStringLiteral("unreachable") ||
-             reach == QStringLiteral("mismatch")) &&
+            (reach == Reachability::Unreachable || reach == Reachability::Mismatch) &&
             !active;
         painter->setFont(nameFont);
         painter->setPen(QColor(offline ? m_palette.subtext0 : m_palette.text));
@@ -742,7 +769,7 @@ void ConnectionListWidget::updateGroupBadges() {
             }
             ++total;
             if (child->data(0, ActiveRole).toBool() ||
-                isOnlineStatus(child->data(0, ReachabilityRole).toString())) {
+                isOnlineStatus(reachabilityOf(child->data(0, ReachabilityRole)))) {
                 ++online;
             }
         }
@@ -751,10 +778,10 @@ void ConnectionListWidget::updateGroupBadges() {
     }
 }
 
-void ConnectionListWidget::setReachability(qint64 id, const QString &status) {
+void ConnectionListWidget::setReachability(qint64 id, Reachability status) {
     m_reachability[id] = status;
     if (QTreeWidgetItem *item = m_items.value(id, nullptr)) {
-        item->setData(0, ReachabilityRole, status);
+        item->setData(0, ReachabilityRole, static_cast<int>(status));
         updateTooltip(item);
     }
     updateGroupBadges();
@@ -798,7 +825,7 @@ QSet<qint64> ConnectionListWidget::onlineConnectionIds() const {
 QSet<qint64> ConnectionListWidget::unverifiedConnectionIds() const {
     QSet<qint64> ids;
     for (auto it = m_reachability.constBegin(); it != m_reachability.constEnd(); ++it) {
-        if (it.value() == QStringLiteral("unverified") && !m_active.contains(it.key())) {
+        if (it.value() == Reachability::Unverified && !m_active.contains(it.key())) {
             ids.insert(it.key());
         }
     }
@@ -808,7 +835,7 @@ QSet<qint64> ConnectionListWidget::unverifiedConnectionIds() const {
 QSet<qint64> ConnectionListWidget::mismatchConnectionIds() const {
     QSet<qint64> ids;
     for (auto it = m_reachability.constBegin(); it != m_reachability.constEnd(); ++it) {
-        if (it.value() == QStringLiteral("mismatch")) {
+        if (it.value() == Reachability::Mismatch) {
             ids.insert(it.key());
         }
     }
@@ -884,8 +911,9 @@ void ConnectionListWidget::rebuild() {
         item->setData(0, ColorRole, connection.color);
         item->setData(0, PinnedRole, connection.pinned);
         item->setData(0, GroupNameRole, groups.value(groupId).name);
-        // Empty until the first check: no badge.
-        item->setData(0, ReachabilityRole, m_reachability.value(connection.id));
+        // Unknown until the first check: no badge.
+        item->setData(0, ReachabilityRole,
+                      static_cast<int>(m_reachability.value(connection.id)));
         item->setData(0, ActiveRole, m_active.contains(connection.id));
         item->setData(0, ReviewRole, static_cast<int>(connection.reviewMarks.size()));
         QString tooltip = QStringLiteral("%1  %2@%3:%4")
@@ -920,7 +948,7 @@ void ConnectionListWidget::rebuild() {
 }
 
 void ConnectionListWidget::updateTooltip(QTreeWidgetItem *item) {
-    const QString status = statusText(item->data(0, ReachabilityRole).toString());
+    const QString status = statusText(reachabilityOf(item->data(0, ReachabilityRole)));
     const QString base = item->data(0, BaseTooltipRole).toString();
     item->setToolTip(0, status.isEmpty() ? base : QStringLiteral("%1\n%2").arg(base, status));
 }
@@ -957,7 +985,7 @@ void ConnectionListWidget::applyFilters() {
         for (int j = 0; j < group->childCount(); ++j) {
             QTreeWidgetItem *connection = group->child(j);
             const QString proto = connection->data(0, ProtoRole).toString();
-            const QString reach = connection->data(0, ReachabilityRole).toString();
+            const Reachability reach = reachabilityOf(connection->data(0, ReachabilityRole));
             const bool active = connection->data(0, ActiveRole).toBool();
             const bool protoMatches =
                 !filteringProtocol || (ssh && proto == QStringLiteral("SSH")) ||
@@ -995,7 +1023,9 @@ void ConnectionListWidget::showContextMenu(const QPoint &position) {
     QTreeWidgetItem *item = m_tree->itemAt(position);
     QMenu menu(this);
 
-    if (item != nullptr && item->data(0, KindRole).toInt() == ConnectionKind) {
+    const int kind = item != nullptr ? item->data(0, KindRole).toInt() : 0;
+    switch (kind) {
+    case ConnectionKind: {
         const qint64 id = item->data(0, IdRole).toLongLong();
         const bool pinned = item->data(0, PinnedRole).toBool();
 
@@ -1046,7 +1076,9 @@ void ConnectionListWidget::showContextMenu(const QPoint &position) {
             QStringLiteral("Elimina"));
         connect(deleteAction, &QAction::triggered, this,
                 [this, id]() { emit deleteRequested(id); });
-    } else if (item != nullptr && item->data(0, KindRole).toInt() == GroupKind) {
+        break;
+    }
+    case GroupKind: {
         const qint64 groupId = item->data(0, IdRole).toLongLong();
         QAction *newConnection = menu.addAction(
             themedIcon(QStringLiteral("plus"), m_palette.blue, 15),
@@ -1071,7 +1103,9 @@ void ConnectionListWidget::showContextMenu(const QPoint &position) {
             connect(remove, &QAction::triggered, this,
                     [this, groupId]() { emit deleteGroupRequested(groupId); });
         }
-    } else {
+        break;
+    }
+    default: {
         QAction *newConnection = menu.addAction(
             themedIcon(QStringLiteral("plus"), m_palette.blue, 15),
             QStringLiteral("Nuova connessione"));
@@ -1082,6 +1116,8 @@ void ConnectionListWidget::showContextMenu(const QPoint &position) {
             QStringLiteral("Nuovo gruppo"));
         connect(newGroup, &QAction::triggered, this,
                 &ConnectionListWidget::newGroupRequested);
+        break;
+    }
     }
 
     menu.exec(m_tree->viewport()->mapToGlobal(position));

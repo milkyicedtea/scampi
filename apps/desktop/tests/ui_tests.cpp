@@ -252,9 +252,9 @@ void UiTests::sideBarGroupsAndFilters() {
     QVERIFY(groupItem->isHidden());
     search->clear();
 
-    list.setReachability(10, QStringLiteral("reachable"));
-    list.setReachability(11, QStringLiteral("mismatch"));
-    list.setReachability(12, QStringLiteral("unverified"));
+    list.setReachability(10, Reachability::Reachable);
+    list.setReachability(11, Reachability::Mismatch);
+    list.setReachability(12, Reachability::Unverified);
     QCOMPARE(list.onlineConnectionIds(), QSet<qint64>({10, 12}));
     QCOMPARE(list.unverifiedConnectionIds(), QSet<qint64>({12}));
     QCOMPARE(list.mismatchConnectionIds(), QSet<qint64>({11}));
@@ -398,7 +398,7 @@ void UiTests::dashboardShowsNetworkChipsAndTailscaleAction() {
     network.lanIp = QStringLiteral("192.168.1.10");
     network.lanGateway = QStringLiteral("192.168.1.1");
     network.tailscaleAvailable = true;
-    network.tailscaleState = QStringLiteral("running");
+    network.tailscaleState = TailscaleState::Running;
     network.tailscaleIp = QStringLiteral("100.64.0.5");
     dashboard.setNetworkInfo(network);
 

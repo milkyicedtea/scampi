@@ -16,10 +16,9 @@ class QScrollArea;
 class QToolButton;
 class FlowLayout;
 
-// Tooltip of the Tailscale control for a state ("running", "stopped",
-// "needs_login", anything else = unknown); shared by the menu-bar button and
-// the dashboard chip, as in Remmona.
-QString tailscaleTooltip(const QString &state);
+// Tooltip of the Tailscale control for a state; shared by the menu-bar button
+// and the dashboard chip, as in Remmona.
+QString tailscaleTooltip(TailscaleState state);
 
 struct SessionInfo {
     qint64 connectionId = 0;
