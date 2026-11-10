@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 
 use scampi_core::paths::backup_file;
 
-use crate::model::{Connection, ConnectionInput, Group, Tag};
+use crate::model::{Connection, ConnectionInput, Group, ReviewMark, Tag};
 
 #[derive(Debug, thiserror::Error)]
 pub enum StorageError {
@@ -97,6 +97,7 @@ CREATE TABLE IF NOT EXISTS connections (
     last_error_at DATETIME,
     created_at DATETIME NOT NULL,
     updated_at DATETIME NOT NULL,
+    review_marks TEXT,
     PRIMARY KEY (id),
     FOREIGN KEY("group") REFERENCES groups (id) ON DELETE SET NULL,
     FOREIGN KEY(jump_host_id) REFERENCES connections (id) ON DELETE SET NULL
@@ -117,7 +118,8 @@ SELECT id, name, "group", host, port, username, auth_type, key_path,
        description, color, jump_host_id, bitwarden_id, host_fingerprint,
        connection_type, domain, rdp_width, rdp_height, rdp_fullscreen,
        rdp_network, rdp_cert_ignore, rdp_security, pinned,
-       last_connected_at, last_error, last_error_at, created_at, updated_at
+       last_connected_at, last_error, last_error_at, created_at, updated_at,
+       review_marks
 FROM connections
 ORDER BY name
 "#;
@@ -127,7 +129,8 @@ SELECT id, name, "group", host, port, username, auth_type, key_path,
        description, color, jump_host_id, bitwarden_id, host_fingerprint,
        connection_type, domain, rdp_width, rdp_height, rdp_fullscreen,
        rdp_network, rdp_cert_ignore, rdp_security, pinned,
-       last_connected_at, last_error, last_error_at, created_at, updated_at
+       last_connected_at, last_error, last_error_at, created_at, updated_at,
+       review_marks
 FROM connections
 WHERE id = ?1
 "#;
@@ -137,7 +140,8 @@ SELECT id, name, "group", host, port, username, auth_type, key_path,
        description, color, jump_host_id, bitwarden_id, host_fingerprint,
        connection_type, domain, rdp_width, rdp_height, rdp_fullscreen,
        rdp_network, rdp_cert_ignore, rdp_security, pinned,
-       last_connected_at, last_error, last_error_at, created_at, updated_at
+       last_connected_at, last_error, last_error_at, created_at, updated_at,
+       review_marks
 FROM connections
 WHERE "group" IS ?1
 ORDER BY name
@@ -149,11 +153,11 @@ INSERT INTO connections (
     color, jump_host_id, bitwarden_id, host_fingerprint, connection_type,
     domain, rdp_width, rdp_height, rdp_fullscreen, rdp_network,
     rdp_cert_ignore, rdp_security, pinned, last_connected_at, last_error,
-    last_error_at, created_at, updated_at
+    last_error_at, created_at, updated_at, review_marks
 ) VALUES (
     ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15,
     ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25,
-    COALESCE(?26, CURRENT_TIMESTAMP), COALESCE(?27, CURRENT_TIMESTAMP)
+    COALESCE(?26, CURRENT_TIMESTAMP), COALESCE(?27, CURRENT_TIMESTAMP), ?28
 )
 "#;
 
@@ -217,6 +221,7 @@ impl Storage {
             ("host_fingerprint", "TEXT"),
             ("last_error", "TEXT"),
             ("last_error_at", "DATETIME"),
+            ("review_marks", "TEXT"),
         ];
         for (name, declaration) in additions {
             if !existing.iter().any(|column| column == name) {
@@ -262,7 +267,8 @@ impl Storage {
                    description, color, jump_host_id, bitwarden_id, host_fingerprint,
                    connection_type, domain, rdp_width, rdp_height, rdp_fullscreen,
                    rdp_network, rdp_cert_ignore, rdp_security, pinned,
-                   last_connected_at, last_error, last_error_at, created_at, updated_at
+                   last_connected_at, last_error, last_error_at, created_at, updated_at,
+                   review_marks
             FROM connections
             WHERE LOWER(name) LIKE LOWER(?1)
                OR LOWER(host) LIKE LOWER(?1)
@@ -364,12 +370,13 @@ impl Storage {
                 name, "group", host, port, username, auth_type, key_path,
                 description, color, jump_host_id, connection_type, domain,
                 rdp_width, rdp_height, rdp_fullscreen, rdp_network,
-                rdp_cert_ignore, rdp_security, pinned, created_at, updated_at
+                rdp_cert_ignore, rdp_security, pinned, review_marks,
+                created_at, updated_at
             )
             SELECT name || ' (Copy)', "group", host, port, username, auth_type,
                    key_path, description, color, jump_host_id, connection_type,
                    domain, rdp_width, rdp_height, rdp_fullscreen, rdp_network,
-                   rdp_cert_ignore, rdp_security, pinned,
+                   rdp_cert_ignore, rdp_security, pinned, review_marks,
                    CURRENT_TIMESTAMP, CURRENT_TIMESTAMP
             FROM connections WHERE id = ?1
             "#,
@@ -400,6 +407,15 @@ impl Storage {
              last_error_at = CASE WHEN ?2 IS NULL THEN NULL ELSE CURRENT_TIMESTAMP END \
              WHERE id = ?1",
             params![id, text],
+        )?;
+        Ok(changed > 0)
+    }
+
+    /// Replace the review marks; an empty slice clears them.
+    pub fn set_review_marks(&self, id: i64, marks: &[ReviewMark]) -> Result<bool> {
+        let changed = self.conn.execute(
+            "UPDATE connections SET review_marks = ?2 WHERE id = ?1",
+            params![id, encode_review_marks(marks)],
         )?;
         Ok(changed > 0)
     }
@@ -610,6 +626,7 @@ impl Storage {
                     connection.last_error_at,
                     connection.created_at,
                     connection.updated_at,
+                    encode_review_marks(&connection.review_marks),
                 ],
             )?;
         }
@@ -755,7 +772,26 @@ fn row_to_connection(row: &Row<'_>) -> rusqlite::Result<Connection> {
         created_at: row.get(25)?,
         updated_at: row.get(26)?,
         tags: Vec::new(),
+        review_marks: decode_review_marks(row.get(27)?),
     })
+}
+
+fn encode_review_marks(marks: &[ReviewMark]) -> Option<String> {
+    if marks.is_empty() {
+        return None;
+    }
+    serde_json::to_string(marks)
+        .inspect_err(|error| log::error!("review_marks non serializzabili: {error}"))
+        .ok()
+}
+
+fn decode_review_marks(text: Option<String>) -> Vec<ReviewMark> {
+    text.and_then(|text| {
+        serde_json::from_str(&text)
+            .inspect_err(|error| log::warn!("review_marks illeggibili ignorati: {error}"))
+            .ok()
+    })
+    .unwrap_or_default()
 }
 
 fn read_groups(conn: &SqliteConnection) -> Result<Vec<Group>> {
@@ -871,6 +907,7 @@ fn read_connections(conn: &SqliteConnection) -> Result<Vec<Connection>> {
             created_at: row.get("created_at")?,
             updated_at: row.get("updated_at")?,
             tags: Vec::new(),
+            review_marks: Vec::new(),
         })
     })?;
     rows.collect::<std::result::Result<Vec<_>, _>>()

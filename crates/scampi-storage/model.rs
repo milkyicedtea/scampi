@@ -35,6 +35,9 @@ pub struct Connection {
     pub updated_at: Option<String>,
     #[serde(default)]
     pub tags: Vec<String>,
+    /// Fields the user must check, set by importers (e.g. XPipe). Local-only.
+    #[serde(default)]
+    pub review_marks: Vec<ReviewMark>,
 }
 
 impl Default for Connection {
@@ -68,6 +71,7 @@ impl Default for Connection {
             created_at: None,
             updated_at: None,
             tags: Vec::new(),
+            review_marks: Vec::new(),
         }
     }
 }
@@ -136,4 +140,14 @@ pub struct Tag {
     pub id: i64,
     pub name: String,
     pub color: Option<String>,
+}
+
+/// A connection field an importer could not carry over faithfully.
+///
+/// `field` uses the connection column names (`password`, `host`,
+/// `jump_host_id`, `rdp_security`, …); `reason` is shown to the user.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ReviewMark {
+    pub field: String,
+    pub reason: String,
 }

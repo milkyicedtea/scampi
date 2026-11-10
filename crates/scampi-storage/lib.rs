@@ -4,4 +4,4 @@ pub mod db;
 pub mod model;
 
 pub use db::{ExportData, ImportReport, Storage, StorageError};
-pub use model::{Connection, ConnectionInput, Group, Tag};
+pub use model::{Connection, ConnectionInput, Group, ReviewMark, Tag};

@@ -1,4 +1,4 @@
-use scampi_storage::{ConnectionInput, Storage};
+use scampi_storage::{ConnectionInput, ReviewMark, Storage};
 
 fn input(name: &str) -> ConnectionInput {
     ConnectionInput {
@@ -45,4 +45,36 @@ fn create_read_update_pin_group_duplicate_delete() {
     assert!(storage.delete_connection(copy).unwrap());
     assert!(storage.delete_connection(id).unwrap());
     assert!(storage.get_connection(id).unwrap().is_none());
+}
+
+#[test]
+fn review_marks_round_trip_through_duplicate_export_and_clear() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut storage = Storage::open(&dir.path().join("scampi.db")).unwrap();
+    let id = storage.create_connection(&input("Imported")).unwrap();
+    assert!(storage.get_connection(id).unwrap().unwrap().review_marks.is_empty());
+
+    let marks = vec![
+        ReviewMark {
+            field: "password".to_owned(),
+            reason: "non importata".to_owned(),
+        },
+        ReviewMark {
+            field: "rdp_security".to_owned(),
+            reason: "da verificare".to_owned(),
+        },
+    ];
+    assert!(storage.set_review_marks(id, &marks).unwrap());
+    assert_eq!(storage.get_connection(id).unwrap().unwrap().review_marks, marks);
+
+    let copy = storage.duplicate_connection(id).unwrap().unwrap();
+    assert_eq!(storage.get_connection(copy).unwrap().unwrap().review_marks, marks);
+
+    let exported = storage.export_all().unwrap();
+    storage.import_all(&exported).unwrap();
+    assert_eq!(storage.get_connection(id).unwrap().unwrap().review_marks, marks);
+
+    assert!(storage.set_review_marks(id, &[]).unwrap());
+    assert!(storage.get_connection(id).unwrap().unwrap().review_marks.is_empty());
+    assert_eq!(storage.get_connection(copy).unwrap().unwrap().review_marks, marks);
 }
