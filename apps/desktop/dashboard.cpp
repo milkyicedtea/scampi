@@ -582,8 +582,13 @@ void DashboardWidget::setSessions(const QVector<SessionInfo> &sessions) {
         }
     }
     m_sessions = sessions;
-    if (same && !m_sessionDurationLabels.isEmpty()) {
-        refreshSessionDurations();
+    if (same) {
+        if (!m_sessionDurationLabels.isEmpty()) {
+            refreshSessionDurations();
+        }
+        // Nothing changed: rebuilding here would destroy and recreate every
+        // card once per second, taking the hovered card (and its tooltip)
+        // away from under the cursor.
         return;
     }
     rebuild();

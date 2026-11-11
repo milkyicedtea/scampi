@@ -95,6 +95,7 @@ private slots:
     void sideBarCollapseAndSelection();
     void dashboardDeduplicatesCardsAndWiresActions();
     void dashboardClickSurvivesRebuild();
+    void dashboardDoesNotRebuildOnSessionRefresh();
     void dashboardShowsNetworkChipsAndTailscaleAction();
     void bitwardenDialogLoadsSavedSettings();
     void menuAndStatusIconsLoad();
@@ -470,6 +471,26 @@ void UiTests::dashboardClickSurvivesRebuild() {
 
     QTRY_COMPARE(activated.count(), 1);
     QCOMPARE(activated.at(0).at(0).toLongLong(), 1);
+}
+
+void UiTests::dashboardDoesNotRebuildOnSessionRefresh() {
+    Snapshot snapshot;
+    ConnectionRecord pinned =
+        makeConnection(1, QStringLiteral("Alpha"), QStringLiteral("ssh"));
+    pinned.pinned = true;
+    snapshot.connections = {pinned};
+    DashboardWidget dashboard;
+    dashboard.setSnapshot(snapshot);
+    QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+
+    QPointer<QFrame> card =
+        dashboard.findChild<QFrame *>(QStringLiteral("connCard"));
+    QVERIFY(!card.isNull());
+
+    dashboard.setSessions({});
+    QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+    QVERIFY2(!card.isNull(),
+             "unchanged sessions must not recreate the dashboard cards");
 }
 
 void UiTests::dashboardShowsNetworkChipsAndTailscaleAction() {
