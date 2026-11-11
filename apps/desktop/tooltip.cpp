@@ -30,18 +30,36 @@ QAbstractItemView *itemViewFor(QWidget *widget) {
     return nullptr;
 }
 
-QString hoverTextFor(QWidget *widget, const QModelIndex &index,
-                     QAbstractItemView *view) {
+// The widget that actually owns the tooltip under `widget`, plus the item
+// index when the tooltip comes from Qt::ToolTipRole.
+struct HoverTip {
+    QWidget *owner = nullptr;
+    QPersistentModelIndex index;
+};
+
+HoverTip hoverTipFor(QWidget *widget) {
+    HoverTip tip;
     for (QWidget *candidate = widget; candidate != nullptr;
          candidate = candidate->parentWidget()) {
         if (!candidate->toolTip().isEmpty()) {
-            return candidate->toolTip();
+            tip.owner = candidate;
+            return tip;
         }
     }
-    if (view != nullptr && index.isValid()) {
-        return index.data(Qt::ToolTipRole).toString();
+    QAbstractItemView *view = itemViewFor(widget);
+    if (view == nullptr) {
+        return tip;
     }
-    return {};
+    view->viewport()->setMouseTracking(true);
+    tip.index = QPersistentModelIndex(
+        view->indexAt(view->viewport()->mapFromGlobal(QCursor::pos())));
+    if (tip.index.isValid() &&
+        !tip.index.data(Qt::ToolTipRole).toString().isEmpty()) {
+        tip.owner = view;
+    } else {
+        tip.index = QModelIndex();
+    }
+    return tip;
 }
 
 QPoint tooltipPosition(const QSize &size, const QPoint &globalPosition) {
@@ -66,24 +84,28 @@ QPoint tooltipPosition(const QSize &size, const QPoint &globalPosition) {
     return QPoint(x, y);
 }
 
-// Tracks the widget/item under the cursor and resets the delay whenever it
-// changes, so moving quickly between widgets never carries the previous
-// tooltip timer over.
+// Tracks the widget that owns the tooltip under the cursor and resets the
+// delay only when that owner (or item) changes. Moving between children of the
+// same card must not hide and restart the tooltip.
 class TooltipFilter : public QObject {
 public:
     explicit TooltipFilter(QObject *parent) : QObject(parent) {
         m_delay.setSingleShot(true);
         m_delay.setInterval(kShowDelayMs);
         connect(&m_delay, &QTimer::timeout, this, [this]() {
-            if (m_hoverWidget.isNull()) {
+            if (m_hoverOwner.isNull()) {
                 return;
             }
-            QAbstractItemView *view = itemViewFor(m_hoverWidget);
-            const QString text = hoverTextFor(m_hoverWidget, m_hoverIndex, view);
+            const QString text =
+                m_hoverIndex.isValid()
+                    ? m_hoverIndex.data(Qt::ToolTipRole).toString()
+                    : m_hoverOwner->toolTip();
             if (text.isEmpty()) {
                 return;
             }
-            m_tooltip = new Tooltip(m_hoverWidget);
+            QWidget *anchor = m_hoverOwner->window();
+            m_tooltip =
+                new Tooltip(anchor != nullptr ? anchor : m_hoverOwner.data());
             m_tooltip->showText(text, QCursor::pos());
         });
     }
@@ -107,8 +129,15 @@ public:
             }
             break;
         case QEvent::Leave:
+            // Leaving a child is normal while hovering a card; only leaving
+            // the owner's window (or the app) dismisses the tooltip.
+            if (widget != nullptr && widget->isWindow() &&
+                relatesToOwner(widget)) {
+                reset();
+            }
+            break;
         case QEvent::Hide:
-            if (widget != nullptr && relatesToHover(widget)) {
+            if (widget != nullptr && relatesToOwner(widget)) {
                 reset();
             }
             break;
@@ -128,37 +157,33 @@ public:
 
 private:
     void hover(QWidget *widget) {
-        QAbstractItemView *view = itemViewFor(widget);
-        QPersistentModelIndex index;
-        if (view != nullptr) {
-            view->viewport()->setMouseTracking(true);
-            index = QPersistentModelIndex(
-                view->indexAt(view->viewport()->mapFromGlobal(QCursor::pos())));
+        const HoverTip tip = hoverTipFor(widget);
+        if (tip.owner == nullptr && m_hoverOwner == nullptr) {
+            return;
         }
-        if (widget == m_hoverWidget && index == m_hoverIndex &&
-            !m_hoverWidget.isNull()) {
+        if (tip.owner == m_hoverOwner && tip.index == m_hoverIndex) {
             return;
         }
         reset();
-        m_hoverWidget = widget;
-        m_hoverIndex = index;
-        m_destroyed = connect(widget, &QObject::destroyed, this,
-                              [this]() { reset(); });
-        if (!hoverTextFor(widget, index, view).isEmpty()) {
-            m_delay.start();
+        if (tip.owner == nullptr) {
+            return;
         }
+        m_hoverOwner = tip.owner;
+        m_hoverIndex = tip.index;
+        m_destroyed = connect(tip.owner, &QObject::destroyed, this,
+                              [this]() { reset(); });
+        m_delay.start();
     }
 
-    bool relatesToHover(QWidget *widget) const {
-        QWidget *hover = m_hoverWidget;
-        return hover != nullptr &&
-               (widget == hover || widget->isAncestorOf(hover) ||
-                hover->isAncestorOf(widget));
+    bool relatesToOwner(QWidget *widget) const {
+        QWidget *owner = m_hoverOwner;
+        return owner != nullptr &&
+               (widget == owner || widget->isAncestorOf(owner));
     }
 
     void reset() {
         m_delay.stop();
-        m_hoverWidget = nullptr;
+        m_hoverOwner = nullptr;
         m_hoverIndex = QModelIndex();
         if (m_destroyed) {
             disconnect(m_destroyed);
@@ -171,7 +196,7 @@ private:
         }
     }
 
-    QPointer<QWidget> m_hoverWidget;
+    QPointer<QWidget> m_hoverOwner;
     QPersistentModelIndex m_hoverIndex;
     QPointer<Tooltip> m_tooltip;
     QTimer m_delay;
