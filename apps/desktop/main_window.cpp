@@ -349,6 +349,10 @@ void MainWindow::setupUi() {
                            "Ctrl+Shift+T — Nuovo tunnel\n"
                            "Ctrl+Shift+B — Sincronizza Bitwarden"));
     });
+    connect(m_dashboard, &DashboardWidget::refreshRequested, this, [this]() {
+        refreshNetwork();
+        loadSnapshot();
+    });
     connect(m_tabs->tabBar(), &QTabBar::tabCloseRequested, this,
             &MainWindow::closeTab);
 }

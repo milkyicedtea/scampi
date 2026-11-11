@@ -9,11 +9,11 @@
 #include <QFrame>
 #include <QGuiApplication>
 #include <QHBoxLayout>
+#include <QImage>
 #include <QLabel>
 #include <QMouseEvent>
 #include <QPainter>
 #include <QPixmap>
-#include <QProgressBar>
 #include <QPushButton>
 #include <QScreen>
 #include <QScrollArea>
@@ -36,6 +36,32 @@ QString rgba(const QString &hex, double alpha) {
         .arg(color.green())
         .arg(color.blue())
         .arg(alpha, 0, 'f', 3);
+}
+
+// Rotate in raw device pixels, then restore the DPR, so the icon keeps its
+// logical size on HiDPI screens and its ink never gets scaled down.
+QPixmap rotatedPixmap(const QPixmap &source, qreal degrees) {
+    if (source.isNull()) {
+        return source;
+    }
+    const qreal dpr = source.devicePixelRatio();
+    QImage image = source.toImage();
+    image.setDevicePixelRatio(1.0);
+    QImage rotated(image.size(), QImage::Format_ARGB32_Premultiplied);
+    rotated.fill(Qt::transparent);
+    {
+        QPainter painter(&rotated);
+        painter.setRenderHint(QPainter::SmoothPixmapTransform);
+        const qreal cx = image.width() / 2.0;
+        const qreal cy = image.height() / 2.0;
+        painter.translate(cx, cy);
+        painter.rotate(degrees);
+        painter.translate(-cx, -cy);
+        painter.drawImage(0, 0, image);
+    }
+    QPixmap pixmap = QPixmap::fromImage(rotated);
+    pixmap.setDevicePixelRatio(dpr);
+    return pixmap;
 }
 
 // `last_error_at` is local time ("yyyy-MM-dd HH:mm:ss[.ffffff]"), written by
@@ -398,12 +424,29 @@ DashboardWidget::DashboardWidget(QWidget *parent)
     m_chipLayout->setContentsMargins(0, 0, 0, 0);
     m_chipLayout->setSpacing(8);
     networkRow->addLayout(m_chipLayout);
-    m_checkingBar = new QProgressBar(this);
-    m_checkingBar->setRange(0, 0);
-    m_checkingBar->setTextVisible(false);
-    m_checkingBar->setFixedSize(74, 4);
-    m_checkingBar->hide();
-    networkRow->addWidget(m_checkingBar, 0, Qt::AlignVCenter);
+    m_refreshButton = new QToolButton(this);
+    m_refreshButton->setObjectName(QStringLiteral("refreshButton"));
+    m_refreshButton->setCursor(Qt::PointingHandCursor);
+    m_refreshButton->setFixedSize(24, 24);
+    m_refreshButton->setIconSize(QSize(14, 14));
+    m_refreshButton->setToolTip(QStringLiteral("Aggiorna"));
+    connect(m_refreshButton, &QToolButton::clicked, this,
+            &DashboardWidget::refreshRequested);
+    networkRow->addWidget(m_refreshButton, 0, Qt::AlignVCenter);
+
+    m_spinTimer = new QTimer(this);
+    m_spinTimer->setInterval(30);
+    connect(m_spinTimer, &QTimer::timeout, this, [this]() {
+        if (m_refreshIcon.isNull() || m_refreshButton == nullptr) {
+            return;
+        }
+        m_refreshAngle += 12.0;
+        if (m_refreshAngle >= 360.0) {
+            m_refreshAngle -= 360.0;
+        }
+        m_refreshButton->setIcon(
+            QIcon(rotatedPixmap(m_refreshIcon, m_refreshAngle)));
+    });
     networkRow->addStretch();
     outer->addLayout(networkRow);
 
@@ -478,11 +521,15 @@ void DashboardWidget::applyStaticStyles() {
                        "font-size: 12px; font-weight: 600; } "
                        "QPushButton:hover { border-color: %3; color: %4; }")
             .arg(p.subtext0, p.surface1, p.surface2, p.text));
-    m_checkingBar->setStyleSheet(
-        QStringLiteral("QProgressBar { border: none; background-color: %1; "
-                       "border-radius: 2px; } QProgressBar::chunk { "
-                       "background-color: %2; border-radius: 2px; }")
-            .arg(rgba(p.surface1, 0.6), p.blue));
+    m_refreshIcon = themedPixmap(QStringLiteral("refresh"), p.subtext0, 14);
+    m_refreshButton->setIcon(QIcon(rotatedPixmap(m_refreshIcon, m_refreshAngle)));
+    m_refreshButton->setStyleSheet(
+        QStringLiteral("QToolButton { background-color: transparent; "
+                       "border: 1px solid %1; border-radius: 12px; } "
+                       "QToolButton:hover { background-color: %2; "
+                       "border-color: %3; } "
+                       "QToolButton:pressed { background-color: %1; }")
+            .arg(p.surface1, p.surface0, p.surface2));
     for (QLabel *label : m_sectionLabels) {
         label->setStyleSheet(
             QStringLiteral("color: %1; font-size: 10px; font-weight: 700; "
@@ -558,8 +605,16 @@ void DashboardWidget::setChecking(bool checking) {
         return;
     }
     m_checking = checking;
-    if (m_checkingBar != nullptr) {
-        m_checkingBar->setVisible(checking);
+    if (m_spinTimer != nullptr) {
+        if (checking) {
+            m_refreshAngle = 0.0;
+            m_refreshButton->setIcon(QIcon(m_refreshIcon));
+            m_spinTimer->start();
+        } else {
+            m_spinTimer->stop();
+            m_refreshAngle = 0.0;
+            m_refreshButton->setIcon(QIcon(m_refreshIcon));
+        }
     }
     rebuild();
 }

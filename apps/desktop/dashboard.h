@@ -10,9 +10,9 @@
 
 class QHBoxLayout;
 class QLabel;
-class QProgressBar;
 class QPushButton;
 class QScrollArea;
+class QTimer;
 class QToolButton;
 class FlowLayout;
 
@@ -48,6 +48,7 @@ signals:
     void tailscaleToggleRequested();
     void newConnectionRequested();
     void shortcutsRequested();
+    void refreshRequested();
 
 private:
     void rebuild();
@@ -68,7 +69,10 @@ private:
     NetworkInfoRecord m_network;
     bool m_hasNetwork = false;
     QHBoxLayout *m_chipLayout = nullptr;
-    QProgressBar *m_checkingBar = nullptr;
+    QToolButton *m_refreshButton = nullptr;
+    QPixmap m_refreshIcon;
+    QTimer *m_spinTimer = nullptr;
+    qreal m_refreshAngle = 0.0;
     QPushButton *m_newButton = nullptr;
     QPushButton *m_shortcutsButton = nullptr;
     QLabel *m_appNameLabel = nullptr;
