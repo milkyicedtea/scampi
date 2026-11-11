@@ -183,10 +183,19 @@ QFrame#connCard:hover {
     border-color: @surface1;
 }
 QToolTip {
-    background-color: @mantle;
+    background-color: @base;
     color: @text;
     border: 1px solid @surface0;
     padding: 4px 8px;
+}
+QWidget#scampiTooltip {
+    background-color: @base;
+    color: @text;
+    border: 1px solid @surface0;
+}
+QLabel#scampiTooltipLabel {
+    background: transparent;
+    color: @text;
 }
 QMessageBox {
     background-color: @base;

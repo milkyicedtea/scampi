@@ -2,6 +2,7 @@
 #include "crash_reporter.h"
 #include "rust_api.h"
 #include "rust_bridge.h"
+#include "tooltip.h"
 
 #include <QApplication>
 #include <QCommandLineOption>
@@ -218,6 +219,7 @@ int main(int argc, char *argv[]) {
         return 0;
     }
 
+    Tooltip::install();
     MainWindow window(parser.value(databaseOption));
     window.loadSnapshot();
 

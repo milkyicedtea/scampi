@@ -55,6 +55,8 @@ add_executable(scampi
     xpipe_import_dialog.h
     toast.cpp
     toast.h
+    tooltip.cpp
+    tooltip.h
     resources.qrc
     flow_layout.cpp
     flow_layout.h
