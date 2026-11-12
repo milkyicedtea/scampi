@@ -1604,9 +1604,11 @@ void MainWindow::closeEvent(QCloseEvent *event) {
     if (active > 0) {
         const QMessageBox::StandardButton answer = QMessageBox::question(
             this, QStringLiteral("Sessioni attive"),
-            QStringLiteral("Ci sono %1 sessioni attive.\n"
+            QStringLiteral("%1 %2 %3.\n"
                            "Chiudere e disconnettere tutto?")
-                .arg(active),
+                .arg(active > 1 ? "Ci sono" : "C\'e")
+                .arg(active)
+                .arg(active > 1 ? "sessioni attive" : "sessione attiva"),
             QMessageBox::Yes | QMessageBox::No, QMessageBox::No);
         if (answer != QMessageBox::Yes) {
             event->ignore();
