@@ -105,14 +105,20 @@ QSplitter::handle {
 }
 QTreeWidget {
     background-color: @mantle;
+    alternate-background-color: @base;
     color: @text;
     border: none;
     outline: none;
 }
-QTreeWidget::item,
-QTreeWidget::item:selected,
-QTreeWidget::item:hover {
+QTreeWidget::item {
     background-color: transparent;
+}
+QTreeWidget::item:hover:!selected {
+    background-color: @hoverRow;
+}
+QTreeWidget::item:selected {
+    background-color: @blue;
+    color: @base;
 }
 QLineEdit {
     background-color: @surface0;

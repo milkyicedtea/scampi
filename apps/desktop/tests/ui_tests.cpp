@@ -1,5 +1,11 @@
 #include <QtTest>
 
+#include <QDataStream>
+#include <QDragEnterEvent>
+#include <QDragMoveEvent>
+#include <QDropEvent>
+#include <QIODevice>
+#include <QMimeData>
 #include <QClipboard>
 #include <QCheckBox>
 #include <QCoreApplication>
@@ -31,6 +37,7 @@
 #include "passphrase_dialog.h"
 #include "connection_list.h"
 #include "dashboard.h"
+#include "sftp_browser.h"
 #include "terminal_tab.h"
 #include "terminal_widget.h"
 #include "theme.h"
@@ -97,6 +104,7 @@ private slots:
     void dashboardClickSurvivesRebuild();
     void dashboardDoesNotRebuildOnSessionRefresh();
     void dashboardShowsNetworkChipsAndTailscaleAction();
+    void sftpBrowserSupportsDragAndDrop();
     void bitwardenDialogLoadsSavedSettings();
     void menuAndStatusIconsLoad();
     void mainWindowMenuActionsHaveIcons();
@@ -536,6 +544,69 @@ void UiTests::dashboardShowsNetworkChipsAndTailscaleAction() {
     QSignalSpy toggled(&dashboard, &DashboardWidget::tailscaleToggleRequested);
     QTest::mouseClick(tailscale, Qt::LeftButton);
     QTRY_COMPARE(toggled.count(), 1);
+}
+
+void UiTests::sftpBrowserSupportsDragAndDrop() {
+    QTemporaryDir home;
+    QVERIFY(home.isValid());
+    ScopedEnv homeEnv("HOME", home.path().toUtf8());
+    QFile localFile(home.filePath(QStringLiteral("local.txt")));
+    QVERIFY(localFile.open(QIODevice::WriteOnly));
+    localFile.write("x");
+    localFile.close();
+
+    SftpBrowserWidget browser(nullptr, QStringLiteral("Test"));
+    browser.resize(1000, 700);
+    browser.show();
+    QCoreApplication::processEvents();
+
+    auto *local = browser.findChild<QTreeWidget *>(QStringLiteral("sftpLocalTree"));
+    auto *remote = browser.findChild<QTreeWidget *>(QStringLiteral("sftpRemoteTree"));
+    QVERIFY(local != nullptr);
+    QVERIFY(remote != nullptr);
+    QVERIFY(local->dragEnabled());
+    QVERIFY(remote->dragEnabled());
+    QVERIFY(local->acceptDrops());
+    QVERIFY(remote->acceptDrops());
+    QCOMPARE(local->selectionMode(), QAbstractItemView::ExtendedSelection);
+    QCOMPARE(remote->selectionMode(), QAbstractItemView::ExtendedSelection);
+
+    auto *item = new QTreeWidgetItem(local);
+    item->setText(0, QStringLiteral("row"));
+    QCoreApplication::processEvents();
+    QVERIFY2(local->visualItemRect(item).height() >=
+                 local->fontMetrics().height() + 8,
+             "SFTP rows should be taller than the plain font height");
+
+    auto payload = [](quint8 source) {
+        QByteArray data;
+        QDataStream stream(&data, QIODevice::WriteOnly);
+        stream.setVersion(QDataStream::Qt_6_0);
+        stream << quint32(0x53465450) << source << quint32(1)
+               << QStringLiteral("/tmp/file.txt") << false << false;
+        return data;
+    };
+    auto sendDrop = [&payload](QTreeWidget *target, quint8 source) {
+        QMimeData mime;
+        mime.setData(QStringLiteral("application/x-scampi-sftp-items"),
+                     payload(source));
+        const QPointF pos = target->viewport()->rect().center();
+        QDragEnterEvent enter(pos, Qt::CopyAction, &mime, Qt::LeftButton,
+                              Qt::NoModifier);
+        QCoreApplication::sendEvent(target->viewport(), &enter);
+        QDragMoveEvent move(pos, Qt::CopyAction, &mime, Qt::LeftButton,
+                            Qt::NoModifier);
+        QCoreApplication::sendEvent(target->viewport(), &move);
+        QDropEvent drop(pos, Qt::CopyAction, &mime, Qt::LeftButton,
+                        Qt::NoModifier);
+        QCoreApplication::sendEvent(target->viewport(), &drop);
+        return drop.isAccepted();
+    };
+
+    QVERIFY2(sendDrop(local, 2), "remote item dropped on the local pane");
+    QVERIFY2(sendDrop(remote, 1), "local item dropped on the remote pane");
+    QVERIFY2(!sendDrop(local, 1), "local item dropped on the local pane");
+    QVERIFY2(!sendDrop(remote, 2), "remote item dropped on the remote pane");
 }
 
 void UiTests::bitwardenDialogLoadsSavedSettings() {

@@ -1,31 +1,40 @@
 #include "sftp_browser.h"
 
+#include <QAbstractItemView>
 #include <QComboBox>
+#include <QDataStream>
 #include <QDateTime>
 #include <QDirIterator>
 #include <QDir>
+#include <QDragEnterEvent>
+#include <QDragMoveEvent>
+#include <QDropEvent>
 #include <QFileInfo>
+#include <QFont>
 #include <QFutureWatcher>
 #include <QHBoxLayout>
 #include <QHeaderView>
 #include <QInputDialog>
+#include <QIODevice>
+#include <QMimeData>
 #include <QSet>
 #include <QLabel>
 #include <QLineEdit>
 #include <QMessageBox>
 #include <QProgressBar>
 #include <QPushButton>
-#include <QSet>
 #include <QSplitter>
 #include <QTableWidget>
 #include <QTimer>
 #include <QTreeWidget>
+#include <QUrl>
 #include <QVBoxLayout>
 #include <QtConcurrent/QtConcurrentRun>
 
 #include <algorithm>
 #include <exception>
 #include <functional>
+#include <utility>
 
 namespace {
 
@@ -67,6 +76,216 @@ QTreeWidgetItem *makeItem(QTreeWidget *tree, const QString &name,
     item->setData(0, Qt::UserRole + 2, isSymlink);
     return item;
 }
+
+constexpr char kSftpDragMimeType[] = "application/x-scampi-sftp-items";
+constexpr quint32 kSftpDragMagic = 0x53465450; // "SFTP"
+constexpr quint32 kSftpDragMaxEntries = 100000;
+constexpr int kSftpItemPadding = 7;
+
+enum class SftpDragSource : quint8 {
+    Local = 1,
+    Remote = 2,
+};
+
+SftpDropEntry dropEntryForItem(const QTreeWidgetItem *item) {
+    SftpDropEntry entry;
+    if (item == nullptr) {
+        return entry;
+    }
+    entry.path = item->data(0, Qt::UserRole).toString();
+    entry.isDir = item->data(0, Qt::UserRole + 1).toBool();
+    entry.isSymlink = item->data(0, Qt::UserRole + 2).toBool();
+    return entry;
+}
+
+QVector<SftpDropEntry> selectedDropEntries(QTreeWidget *tree) {
+    QVector<SftpDropEntry> entries;
+    for (QTreeWidgetItem *item : tree->selectedItems()) {
+        const SftpDropEntry entry = dropEntryForItem(item);
+        if (!entry.path.isEmpty()) {
+            entries.append(entry);
+        }
+    }
+    return entries;
+}
+
+QByteArray encodeSftpDrag(SftpDragSource source,
+                          const QVector<SftpDropEntry> &entries) {
+    QByteArray payload;
+    QDataStream stream(&payload, QIODevice::WriteOnly);
+    stream.setVersion(QDataStream::Qt_6_0);
+    stream << kSftpDragMagic << static_cast<quint8>(source)
+           << static_cast<quint32>(entries.size());
+    for (const SftpDropEntry &entry : entries) {
+        stream << entry.path << entry.isDir << entry.isSymlink;
+    }
+    return payload;
+}
+
+bool decodeSftpDrag(const QMimeData *mime, SftpDragSource *source,
+                    QVector<SftpDropEntry> *entries) {
+    if (mime == nullptr || !mime->hasFormat(QString::fromLatin1(kSftpDragMimeType))) {
+        return false;
+    }
+    const QByteArray payload =
+        mime->data(QString::fromLatin1(kSftpDragMimeType));
+    QDataStream stream(payload);
+    stream.setVersion(QDataStream::Qt_6_0);
+    quint32 magic = 0;
+    quint8 sourceValue = 0;
+    quint32 count = 0;
+    stream >> magic >> sourceValue >> count;
+    if (stream.status() != QDataStream::Ok || magic != kSftpDragMagic ||
+        sourceValue < static_cast<quint8>(SftpDragSource::Local) ||
+        sourceValue > static_cast<quint8>(SftpDragSource::Remote) ||
+        count == 0 || count > kSftpDragMaxEntries) {
+        return false;
+    }
+    QVector<SftpDropEntry> parsed;
+    parsed.reserve(static_cast<qsizetype>(count));
+    for (quint32 i = 0; i < count; ++i) {
+        SftpDropEntry entry;
+        stream >> entry.path >> entry.isDir >> entry.isSymlink;
+        if (stream.status() != QDataStream::Ok || entry.path.isEmpty()) {
+            return false;
+        }
+        parsed.append(entry);
+    }
+    if (!parsed.isEmpty()) {
+        if (source != nullptr) {
+            *source = static_cast<SftpDragSource>(sourceValue);
+        }
+        if (entries != nullptr) {
+            *entries = std::move(parsed);
+        }
+    }
+    return true;
+}
+
+void styleSftpTree(QTreeWidget *tree) {
+    QFont font = tree->font();
+    if (font.pointSizeF() > 0.0) {
+        font.setPointSizeF(font.pointSizeF() + 1.0);
+    } else if (font.pixelSize() > 0) {
+        font.setPixelSize(font.pixelSize() + 2);
+    }
+    tree->setFont(font);
+    tree->setUniformRowHeights(true);
+    tree->setAlternatingRowColors(true);
+    tree->setAllColumnsShowFocus(true);
+    tree->setStyleSheet(
+        QStringLiteral("QTreeWidget::item { padding: %1px 4px; }")
+            .arg(kSftpItemPadding));
+}
+
+class SftpTreeWidget : public QTreeWidget {
+public:
+    using DropHandler =
+        std::function<void(const QVector<SftpDropEntry> &, const QString &)>;
+    using DirectoryProvider = std::function<QString()>;
+
+    SftpTreeWidget(SftpDragSource source, QWidget *parent)
+        : QTreeWidget(parent), m_source(source) {
+        setDragEnabled(true);
+        setAcceptDrops(true);
+        setDragDropMode(QAbstractItemView::DragDrop);
+        setDefaultDropAction(Qt::CopyAction);
+        setDropIndicatorShown(false);
+        setSelectionMode(QAbstractItemView::ExtendedSelection);
+    }
+
+    void setDropHandler(DropHandler handler) {
+        m_dropHandler = std::move(handler);
+    }
+
+    void setDirectoryProvider(DirectoryProvider provider) {
+        m_directoryProvider = std::move(provider);
+    }
+
+protected:
+    QMimeData *mimeData(const QList<QTreeWidgetItem *> &items) const override {
+        QVector<SftpDropEntry> entries;
+        entries.reserve(items.size());
+        for (QTreeWidgetItem *item : items) {
+            const SftpDropEntry entry = dropEntryForItem(item);
+            if (!entry.path.isEmpty()) {
+                entries.append(entry);
+            }
+        }
+        if (entries.isEmpty()) {
+            return nullptr;
+        }
+        auto *mime = new QMimeData;
+        mime->setData(QString::fromLatin1(kSftpDragMimeType),
+                      encodeSftpDrag(m_source, entries));
+        if (m_source == SftpDragSource::Local) {
+            QList<QUrl> urls;
+            urls.reserve(entries.size());
+            for (const SftpDropEntry &entry : entries) {
+                urls.append(QUrl::fromLocalFile(entry.path));
+            }
+            mime->setUrls(urls);
+        }
+        return mime;
+    }
+
+    Qt::DropActions supportedDropActions() const override {
+        return Qt::CopyAction;
+    }
+
+    void dragEnterEvent(QDragEnterEvent *event) override {
+        if (acceptsDrop(event->mimeData())) {
+            event->acceptProposedAction();
+        } else {
+            event->ignore();
+        }
+    }
+
+    void dragMoveEvent(QDragMoveEvent *event) override {
+        if (acceptsDrop(event->mimeData())) {
+            event->setDropAction(Qt::CopyAction);
+            event->accept();
+        } else {
+            event->ignore();
+        }
+    }
+
+    void dropEvent(QDropEvent *event) override {
+        SftpDragSource source = SftpDragSource::Local;
+        QVector<SftpDropEntry> entries;
+        if (!decodeSftpDrag(event->mimeData(), &source, &entries) ||
+            source == m_source) {
+            event->ignore();
+            return;
+        }
+        QString destination =
+            m_directoryProvider != nullptr ? m_directoryProvider() : QString();
+        QTreeWidgetItem *item = itemAt(event->position().toPoint());
+        if (item != nullptr && item->data(0, Qt::UserRole + 1).toBool()) {
+            const QString path = item->data(0, Qt::UserRole).toString();
+            if (!path.isEmpty()) {
+                destination = path;
+            }
+        }
+        if (m_dropHandler != nullptr) {
+            m_dropHandler(entries, destination);
+        }
+        event->setDropAction(Qt::CopyAction);
+        event->accept();
+    }
+
+private:
+    bool acceptsDrop(const QMimeData *mime) const {
+        SftpDragSource source = SftpDragSource::Local;
+        QVector<SftpDropEntry> entries;
+        return decodeSftpDrag(mime, &source, &entries) && source != m_source &&
+               !entries.isEmpty();
+    }
+
+    SftpDragSource m_source;
+    DropHandler m_dropHandler;
+    DirectoryProvider m_directoryProvider;
+};
 
 } // namespace
 
@@ -184,11 +403,19 @@ void SftpBrowserWidget::setupUi(const QString &title) {
     m_localPath = new QLineEdit(localPane);
     localNav->addWidget(m_localPath);
     localLayout->addLayout(localNav);
-    m_localTree = new QTreeWidget(localPane);
+    m_localTree = new SftpTreeWidget(SftpDragSource::Local, localPane);
+    m_localTree->setObjectName(QStringLiteral("sftpLocalTree"));
     m_localTree->setHeaderLabels({QStringLiteral("Nome"), QStringLiteral("Dimensione"),
                                   QStringLiteral("Permessi"), QStringLiteral("Modificato")});
     m_localTree->setRootIsDecorated(false);
     m_localTree->setColumnWidth(0, 200);
+    styleSftpTree(m_localTree);
+    auto *localTree = static_cast<SftpTreeWidget *>(m_localTree);
+    localTree->setDirectoryProvider([this]() { return m_localPath->text(); });
+    localTree->setDropHandler(
+        [this](const QVector<SftpDropEntry> &entries, const QString &directory) {
+            downloadEntries(entries, directory);
+        });
     localLayout->addWidget(m_localTree);
     splitter->addWidget(localPane);
 
@@ -201,11 +428,19 @@ void SftpBrowserWidget::setupUi(const QString &title) {
     m_remotePath = new QLineEdit(remotePane);
     remoteNav->addWidget(m_remotePath);
     remoteLayout->addLayout(remoteNav);
-    m_remoteTree = new QTreeWidget(remotePane);
+    m_remoteTree = new SftpTreeWidget(SftpDragSource::Remote, remotePane);
+    m_remoteTree->setObjectName(QStringLiteral("sftpRemoteTree"));
     m_remoteTree->setHeaderLabels({QStringLiteral("Nome"), QStringLiteral("Dimensione"),
                                    QStringLiteral("Permessi"), QStringLiteral("Modificato")});
     m_remoteTree->setRootIsDecorated(false);
     m_remoteTree->setColumnWidth(0, 200);
+    styleSftpTree(m_remoteTree);
+    auto *remoteTree = static_cast<SftpTreeWidget *>(m_remoteTree);
+    remoteTree->setDirectoryProvider([this]() { return m_remotePath->text(); });
+    remoteTree->setDropHandler(
+        [this](const QVector<SftpDropEntry> &entries, const QString &directory) {
+            uploadEntries(entries, directory);
+        });
     remoteLayout->addWidget(m_remoteTree);
     splitter->addWidget(remotePane);
     splitter->setSizes({500, 500});
@@ -373,28 +608,33 @@ void SftpBrowserWidget::uploadSelection() {
     if (m_busy || m_session == nullptr) {
         return;
     }
-    const QList<QTreeWidgetItem *> selected = m_localTree->selectedItems();
-    if (selected.isEmpty()) {
+    const QVector<SftpDropEntry> entries = selectedDropEntries(m_localTree);
+    if (entries.isEmpty()) {
         showError(QStringLiteral("Seleziona almeno un file locale."));
         return;
     }
-    const QString remoteDirectory = m_remotePath->text();
+    uploadEntries(entries, m_remotePath->text());
+}
+
+void SftpBrowserWidget::uploadEntries(const QVector<SftpDropEntry> &entries,
+                                      const QString &remoteDirectory) {
+    if (m_busy || m_session == nullptr) {
+        return;
+    }
     QSet<QString> visited;
     int skipped = 0;
     int queued = 0;
-    for (QTreeWidgetItem *item : selected) {
-        const QString local = item->data(0, Qt::UserRole).toString();
-        const bool isDir = item->data(0, Qt::UserRole + 1).toBool();
-        const bool isSymlink = item->data(0, Qt::UserRole + 2).toBool();
-        if (isSymlink && !followSymlinks()) {
+    for (const SftpDropEntry &entry : entries) {
+        if (entry.isSymlink && !followSymlinks()) {
             skipped++;
             continue;
         }
-        const QString remote = joinRemotePath(remoteDirectory, QFileInfo(local).fileName());
-        if (isDir) {
-            uploadDirectoryRecursive(local, remote, visited);
+        const QString remote =
+            joinRemotePath(remoteDirectory, QFileInfo(entry.path).fileName());
+        if (entry.isDir) {
+            uploadDirectoryRecursive(entry.path, remote, visited);
         } else {
-            enqueueTransfer(true, local, remote);
+            enqueueTransfer(true, entry.path, remote);
         }
         queued++;
     }
@@ -444,28 +684,33 @@ void SftpBrowserWidget::downloadSelection() {
     if (m_busy || m_session == nullptr) {
         return;
     }
-    const QList<QTreeWidgetItem *> selected = m_remoteTree->selectedItems();
-    if (selected.isEmpty()) {
+    const QVector<SftpDropEntry> entries = selectedDropEntries(m_remoteTree);
+    if (entries.isEmpty()) {
         showError(QStringLiteral("Seleziona almeno un file remoto."));
         return;
     }
-    const QString localDirectory = m_localPath->text();
+    downloadEntries(entries, m_localPath->text());
+}
+
+void SftpBrowserWidget::downloadEntries(const QVector<SftpDropEntry> &entries,
+                                        const QString &localDirectory) {
+    if (m_busy || m_session == nullptr) {
+        return;
+    }
     QSet<QString> visited;
     int skipped = 0;
     int queued = 0;
-    for (QTreeWidgetItem *item : selected) {
-        const QString remote = item->data(0, Qt::UserRole).toString();
-        const bool isDir = item->data(0, Qt::UserRole + 1).toBool();
-        const bool isSymlink = item->data(0, Qt::UserRole + 2).toBool();
-        if (isSymlink && !followSymlinks()) {
+    for (const SftpDropEntry &entry : entries) {
+        if (entry.isSymlink && !followSymlinks()) {
             skipped++;
             continue;
         }
-        const QString local = QDir(localDirectory).filePath(QFileInfo(remote).fileName());
-        if (isDir) {
-            downloadDirectoryRecursive(remote, local, visited);
+        const QString local =
+            QDir(localDirectory).filePath(QFileInfo(entry.path).fileName());
+        if (entry.isDir) {
+            downloadDirectoryRecursive(entry.path, local, visited);
         } else {
-            enqueueTransfer(false, remote, local);
+            enqueueTransfer(false, entry.path, local);
         }
         queued++;
     }

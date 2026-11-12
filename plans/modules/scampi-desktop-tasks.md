@@ -23,6 +23,7 @@
 - [x] Add close confirmation, last-session save, and startup restore.
 - [x] Add terminal selection/copy, mouse reporting, bracketed paste, and tmux.
 - [x] Add SFTP browser and SSH tunnel dialog.
+- [x] Add drag-and-drop transfers between the SFTP local and remote panes, with larger rows.
 - [x] Add reachability badges and the online filter.
 - [x] Add dashboard sections and LAN/VPN network strip.
 - [x] Add RDP UI on top of external FreeRDP.

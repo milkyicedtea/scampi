@@ -332,3 +332,22 @@ Output against the migrated Python data: `connections: 1`.
   unverified and mismatch sets are unchanged (it runs once per second).
 - Regression test `dashboardClickSurvivesRebuild`: click a card, force a rebuild
   that destroys it, and verify the deferred activation still fires.
+
+## 2026-11-12 (SFTP drag and drop)
+
+- The local and remote panes accept drops from each other: local → remote
+  uploads, remote → local downloads. Blank-area drops target the pane's current
+  directory; dropping on a folder row targets that folder.
+- Drag payloads use an app-private MIME type carrying path/dir/symlink flags,
+  so remote paths never get mistaken for local files. Local drags also expose
+  `text/uri-list` for dragging files out to the desktop.
+- Same-pane drops and non-SFTP payloads are rejected; multi-selection drags are
+  supported. Rows use one extra font point and 7 px vertical padding (32 px
+  tall), with alternating row backgrounds, hover highlighting, and a blue
+  selected-row background across all columns.
+- Verified with a throwaway Qt harness (payload round-trip, cross-pane drops,
+  folder targeting, same-pane/malformed rejection, rendered row colors) plus
+  `UiTests::sftpBrowserSupportsDragAndDrop`; 21/21 UI tests pass.
+- Left for later: dragging from the OS directly onto a remote pane, dragging
+  remote entries out to the OS, move semantics, and a drop-target highlight on
+  folder rows. The current implementation transfers copies between the panes.

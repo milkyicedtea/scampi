@@ -22,6 +22,12 @@ struct SftpListResult {
     QString error;
 };
 
+struct SftpDropEntry {
+    QString path;
+    bool isDir = false;
+    bool isSymlink = false;
+};
+
 struct SftpTransferJob;
 
 class SftpBrowserWidget : public QWidget {
@@ -47,6 +53,10 @@ private:
     void populateRemote(const SftpListResult &result);
     void uploadSelection();
     void downloadSelection();
+    void uploadEntries(const QVector<SftpDropEntry> &entries,
+                       const QString &remoteDirectory);
+    void downloadEntries(const QVector<SftpDropEntry> &entries,
+                         const QString &localDirectory);
     void uploadDirectoryRecursive(const QString &localDir,
                                   const QString &remoteDir,
                                   QSet<QString> &visited);
