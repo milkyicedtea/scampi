@@ -1,6 +1,10 @@
 find_program(CARGO_EXECUTABLE cargo REQUIRED)
 
-if(CMAKE_BUILD_TYPE MATCHES "Release|RelWithDebInfo|MinSizeRel")
+# Packaging builds with CMAKE_BUILD_TYPE=None (makepkg owns CXXFLAGS) but still
+# needs an optimized Rust bridge, hence the explicit override.
+option(SCAMPI_RUST_RELEASE "Build the Rust crates with cargo --release" OFF)
+
+if(CMAKE_BUILD_TYPE MATCHES "Release|RelWithDebInfo|MinSizeRel" OR SCAMPI_RUST_RELEASE)
     set(RUST_CARGO_ARGS --release)
     set(RUST_TARGET_DIR "${CMAKE_SOURCE_DIR}/target/release")
 else()
