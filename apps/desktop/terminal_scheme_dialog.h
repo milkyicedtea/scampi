@@ -18,7 +18,7 @@ class TerminalSchemeDialog : public QDialog {
 public:
     TerminalSchemeDialog(const Palette &palette, const QString &current, QWidget *parent = nullptr);
 
-    QString selectedScheme() const;
+    [[nodiscard]] QString selectedScheme() const;
 
 private:
     void applyFilter(const QString &text);

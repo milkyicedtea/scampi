@@ -25,10 +25,10 @@ public:
     void start();
     void retryWithPassphrase(const QString &passphrase, bool jumpHost);
     void cancelPassphrasePrompt();
-    qint64 connectionId() const;
-    bool isConnected() const;
-    qint64 sessionStartedAt() const;
-    ScampiSsh *sshHandle() const;
+    [[nodiscard]] qint64 connectionId() const;
+    [[nodiscard]] bool isConnected() const;
+    [[nodiscard]] qint64 sessionStartedAt() const;
+    [[nodiscard]] ScampiSsh *sshHandle() const;
     // Group shown in the info bar as "group  /  name  (host)".
     void setConnectionGroup(const QString &group);
     void setTerminalOptions(const TerminalOptions &options);

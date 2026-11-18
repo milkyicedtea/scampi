@@ -1,10 +1,18 @@
-# Qt-side checks. The excluded bugprone checks fire on Qt idioms (enum flag
-# bitwise ORs, int/double UI metrics, swappable parameter guesses) and are noise
-# here; the rest of bugprone, performance and the static analyzer stay on.
 Checks: >
-  -*,bugprone-*,performance-*,clang-analyzer-*,
+  -*,
+  clang-diagnostic-*,
+  bugprone-*,
+  performance-*,
+  clang-analyzer-*,
+  modernize-*,
+  readability-*,
   -bugprone-signed-bitwise,
   -bugprone-narrowing-conversions,
   -bugprone-easily-swappable-parameters,
-  -performance-enum-size
+  -performance-enum-size,
+  -modernize-use-trailing-return-type,
+  -readability-magic-numbers,
+  -readability-identifier-length,
+  -readability-function-cognitive-complexity
+WarningsAsErrors: '*'
 HeaderFilterRegex: 'apps/desktop/'

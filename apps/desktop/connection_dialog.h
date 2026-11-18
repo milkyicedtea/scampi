@@ -23,11 +23,11 @@ public:
                      const QJsonObject &data, const QString &password, const QString &passphrase, qint64 editingId = 0,
                      QWidget *parent = nullptr, bool passphraseStored = false);
 
-    QJsonObject data() const;
-    QString password() const;
-    QString passphrase() const;
-    bool savePassword() const;
-    bool savePassphrase() const;
+    [[nodiscard]] QJsonObject data() const;
+    [[nodiscard]] QString password() const;
+    [[nodiscard]] QString passphrase() const;
+    [[nodiscard]] bool savePassword() const;
+    [[nodiscard]] bool savePassphrase() const;
 
 private:
     void setupUi(const QVector<GroupRecord> &groups, const QVector<ConnectionRecord> &connections, qint64 editingId);

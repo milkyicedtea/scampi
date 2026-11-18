@@ -57,7 +57,7 @@ QSize FlowLayout::minimumSize() const {
 
 void FlowLayout::setGeometry(const QRect &rect) {
     QLayout::setGeometry(rect);
-    doLayout(rect, false);
+    (void)doLayout(rect, false);
 }
 
 int FlowLayout::doLayout(const QRect &rect, bool testOnly) const {

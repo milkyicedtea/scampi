@@ -11,8 +11,8 @@ class CommandPaletteDialog : public QDialog {
     Q_OBJECT
 
 public:
-    CommandPaletteDialog(const Snapshot &snapshot, QWidget *parent = nullptr);
-    qint64 selectedConnectionId() const;
+    CommandPaletteDialog(Snapshot snapshot, QWidget *parent = nullptr);
+    [[nodiscard]] qint64 selectedConnectionId() const;
 
 private:
     void applyFilter(const QString &query);

@@ -304,8 +304,10 @@ void ConnectionDialog::showReviewMarks(const QJsonArray &marks) {
     QVector<ReviewMarkRecord> records;
     for (const auto &value : marks) {
         const QJsonObject mark = value.toObject();
-        records.append(
-            {mark.value(QStringLiteral("field")).toString(), mark.value(QStringLiteral("reason")).toString()});
+        records.append({
+            .field = mark.value(QStringLiteral("field")).toString(),
+            .reason = mark.value(QStringLiteral("reason")).toString(),
+        });
     }
     if (records.isEmpty()) {
         return;

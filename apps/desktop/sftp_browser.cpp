@@ -58,7 +58,12 @@ QString formatSize(qint64 size) {
 QTreeWidgetItem *makeItem(QTreeWidget *tree, const QString &name, const QString &path, qint64 size, bool isDir,
                           const QString &permissions, qint64 modified, bool isSymlink = false) {
     auto *item = new QTreeWidgetItem(tree);
-    const QString icon = isSymlink ? QStringLiteral("🔗 ") : (isDir ? QStringLiteral("📁 ") : QStringLiteral("📄 "));
+    QString icon = QStringLiteral("📄 ");
+    if (isSymlink) {
+        icon = QStringLiteral("🔗 ");
+    } else if (isDir) {
+        icon = QStringLiteral("📁 ");
+    }
     item->setText(0, icon + name);
     item->setText(1, isDir ? QString() : formatSize(size));
     item->setText(2, permissions);
@@ -71,7 +76,7 @@ QTreeWidgetItem *makeItem(QTreeWidget *tree, const QString &name, const QString 
     return item;
 }
 
-constexpr char kSftpDragMimeType[] = "application/x-scampi-sftp-items";
+constexpr const char *kSftpDragMimeType = "application/x-scampi-sftp-items";
 constexpr quint32 kSftpDragMagic = 0x53465450; // "SFTP"
 constexpr quint32 kSftpDragMaxEntries = 100000;
 constexpr int kSftpItemPadding = 7;
@@ -186,7 +191,7 @@ public:
     void setDirectoryProvider(DirectoryProvider provider) { m_directoryProvider = std::move(provider); }
 
 protected:
-    QMimeData *mimeData(const QList<QTreeWidgetItem *> &items) const override {
+    [[nodiscard]] QMimeData *mimeData(const QList<QTreeWidgetItem *> &items) const override {
         QVector<SftpDropEntry> entries;
         entries.reserve(items.size());
         for (QTreeWidgetItem *item : items) {
@@ -211,7 +216,7 @@ protected:
         return mime;
     }
 
-    Qt::DropActions supportedDropActions() const override { return Qt::CopyAction; }
+    [[nodiscard]] Qt::DropActions supportedDropActions() const override { return Qt::CopyAction; }
 
     void dragEnterEvent(QDragEnterEvent *event) override {
         if (acceptsDrop(event->mimeData())) {
@@ -374,13 +379,17 @@ void SftpBrowserWidget::setupUi(const QString &title) {
     localLayout->addLayout(localNav);
     m_localTree = new SftpTreeWidget(SftpDragSource::Local, localPane);
     m_localTree->setObjectName(QStringLiteral("sftpLocalTree"));
-    m_localTree->setHeaderLabels({QStringLiteral("Nome"), QStringLiteral("Dimensione"), QStringLiteral("Permessi"),
-                                  QStringLiteral("Modificato")});
+    m_localTree->setHeaderLabels({
+        QStringLiteral("Nome"),
+        QStringLiteral("Dimensione"),
+        QStringLiteral("Permessi"),
+        QStringLiteral("Modificato"),
+    });
     m_localTree->setRootIsDecorated(false);
     m_localTree->setColumnWidth(0, 200);
     styleSftpTree(m_localTree);
     auto *localTree = static_cast<SftpTreeWidget *>(m_localTree);
-    localTree->setDirectoryProvider([this]() { return m_localPath->text(); });
+    localTree->setDirectoryProvider([this] { return m_localPath->text(); });
     localTree->setDropHandler([this](const QVector<SftpDropEntry> &entries, const QString &directory) {
         downloadEntries(entries, directory);
     });
@@ -398,13 +407,17 @@ void SftpBrowserWidget::setupUi(const QString &title) {
     remoteLayout->addLayout(remoteNav);
     m_remoteTree = new SftpTreeWidget(SftpDragSource::Remote, remotePane);
     m_remoteTree->setObjectName(QStringLiteral("sftpRemoteTree"));
-    m_remoteTree->setHeaderLabels({QStringLiteral("Nome"), QStringLiteral("Dimensione"), QStringLiteral("Permessi"),
-                                   QStringLiteral("Modificato")});
+    m_remoteTree->setHeaderLabels({
+        QStringLiteral("Nome"),
+        QStringLiteral("Dimensione"),
+        QStringLiteral("Permessi"),
+        QStringLiteral("Modificato"),
+    });
     m_remoteTree->setRootIsDecorated(false);
     m_remoteTree->setColumnWidth(0, 200);
     styleSftpTree(m_remoteTree);
     auto *remoteTree = static_cast<SftpTreeWidget *>(m_remoteTree);
-    remoteTree->setDirectoryProvider([this]() { return m_remotePath->text(); });
+    remoteTree->setDirectoryProvider([this] { return m_remotePath->text(); });
     remoteTree->setDropHandler(
         [this](const QVector<SftpDropEntry> &entries, const QString &directory) { uploadEntries(entries, directory); });
     remoteLayout->addWidget(m_remoteTree);
@@ -448,8 +461,8 @@ void SftpBrowserWidget::setupUi(const QString &title) {
     m_status->setStyleSheet(QStringLiteral("padding: 4px 8px;"));
     layout->addWidget(m_status);
 
-    connect(m_localPath, &QLineEdit::returnPressed, this, [this]() { loadLocal(m_localPath->text()); });
-    connect(m_remotePath, &QLineEdit::returnPressed, this, [this]() { loadRemote(m_remotePath->text()); });
+    connect(m_localPath, &QLineEdit::returnPressed, this, [this] { loadLocal(m_localPath->text()); });
+    connect(m_remotePath, &QLineEdit::returnPressed, this, [this] { loadRemote(m_remotePath->text()); });
     connect(m_localTree, &QTreeWidget::itemDoubleClicked, this, [this](QTreeWidgetItem *item) {
         if (item->data(0, Qt::UserRole + 1).toBool()) {
             loadLocal(item->data(0, Qt::UserRole).toString());
@@ -466,7 +479,7 @@ void SftpBrowserWidget::setupUi(const QString &title) {
     connect(rename, &QPushButton::clicked, this, &SftpBrowserWidget::renameRemoteSelection);
     connect(permissions, &QPushButton::clicked, this, &SftpBrowserWidget::chmodRemoteSelection);
     connect(remove, &QPushButton::clicked, this, &SftpBrowserWidget::deleteRemoteSelection);
-    connect(refresh, &QPushButton::clicked, this, [this]() { loadRemote(m_remotePath->text()); });
+    connect(refresh, &QPushButton::clicked, this, [this] { loadRemote(m_remotePath->text()); });
     connect(m_policy, &QComboBox::currentIndexChanged, this, [this](int) {
         m_concurrency = m_policy->currentData().toInt();
         startNextTransfers();
@@ -474,7 +487,7 @@ void SftpBrowserWidget::setupUi(const QString &title) {
     connect(m_cancelSelected, &QPushButton::clicked, this, &SftpBrowserWidget::cancelSelectedTransfer);
     connect(m_cancelAll, &QPushButton::clicked, this, &SftpBrowserWidget::cancelAllTransfers);
     connect(m_transferTable, &QTableWidget::itemSelectionChanged, this,
-            [this]() { m_cancelSelected->setEnabled(!m_transferTable->selectedItems().isEmpty()); });
+            [this] { m_cancelSelected->setEnabled(!m_transferTable->selectedItems().isEmpty()); });
 
     m_transferTimer = new QTimer(this);
     m_transferTimer->setInterval(100);
@@ -507,7 +520,7 @@ void SftpBrowserWidget::loadRemote(const QString &path) {
     ScampiSsh *session = m_session;
     auto *watcher = new QFutureWatcher<SftpListResult>(this);
     trackWatcher(watcher);
-    connect(watcher, &QFutureWatcher<SftpListResult>::finished, this, [this, watcher]() {
+    connect(watcher, &QFutureWatcher<SftpListResult>::finished, this, [this, watcher] {
         const SftpListResult result = watcher->result();
         untrackWatcher(watcher);
         watcher->deleteLater();
@@ -520,7 +533,7 @@ void SftpBrowserWidget::loadRemote(const QString &path) {
         }
         populateRemote(result);
     });
-    watcher->setFuture(QtConcurrent::run([session, path]() {
+    watcher->setFuture(QtConcurrent::run([session, path] {
         SftpListResult result;
         try {
             result.entries = sftpList(session, path, &result.error);
@@ -747,7 +760,7 @@ void SftpBrowserWidget::startNextTransfers() {
         auto *watcher = new QFutureWatcher<TransferStatus>(this);
         job->watcher = watcher;
         trackWatcher(watcher);
-        connect(watcher, &QFutureWatcher<TransferStatus>::finished, this, [this, job, watcher]() {
+        connect(watcher, &QFutureWatcher<TransferStatus>::finished, this, [this, job, watcher] {
             const TransferStatus status = watcher->result();
             untrackWatcher(watcher);
             watcher->deleteLater();
@@ -760,7 +773,7 @@ void SftpBrowserWidget::startNextTransfers() {
         const bool upload = job->upload;
         const QString source = job->source;
         const QString destination = job->destination;
-        watcher->setFuture(QtConcurrent::run([session, slot, upload, source, destination, transfer]() {
+        watcher->setFuture(QtConcurrent::run([session, slot, upload, source, destination, transfer] {
             QString error;
             if (!startSftpTransfer(session, slot, upload, source, destination, transfer, &error)) {
                 TransferStatus status;

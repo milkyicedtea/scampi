@@ -48,7 +48,7 @@ RDPWidget::RDPWidget(const ConnectionRecord &connection, ScampiRdp *rdp, QWidget
 #endif
 
     connect(m_disconnect, &QPushButton::clicked, this, &RDPWidget::disconnectSession);
-    connect(m_fullscreen, &QPushButton::clicked, this, [this]() {
+    connect(m_fullscreen, &QPushButton::clicked, this, [this] {
         if (m_rdp != nullptr && toggleRdpFullscreen(m_rdp)) {
             setStatus(QStringLiteral("● Schermo intero commutato"));
         } else {

@@ -17,9 +17,9 @@ class XpipeImportDialog : public QDialog {
 public:
     explicit XpipeImportDialog(QWidget *parent = nullptr);
 
-    QString storageDir() const;
+    [[nodiscard]] QString storageDir() const;
     // "mstsc" or "remmina".
-    QString rdpClient() const;
+    [[nodiscard]] QString rdpClient() const;
 
 private:
     void browse();

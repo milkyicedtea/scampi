@@ -30,8 +30,8 @@ public:
     static Toast *showOn(QWidget *window, const QString &text, ToastKind kind, const Palette &palette);
 
     void dismiss();
-    QString text() const { return m_text; }
-    QColor accent() const { return m_accent; }
+    [[nodiscard]] QString text() const { return m_text; }
+    [[nodiscard]] QColor accent() const { return m_accent; }
 
 protected:
     void paintEvent(QPaintEvent *event) override;

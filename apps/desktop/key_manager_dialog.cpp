@@ -34,9 +34,13 @@ void KeyManagerDialog::setupUi() {
 
     m_table = new QTableWidget(this);
     m_table->setColumnCount(5);
-    m_table->setHorizontalHeaderLabels({QStringLiteral("Nome"), QStringLiteral("Algoritmo"),
-                                        QStringLiteral("Fingerprint SHA256"), QStringLiteral("Fingerprint MD5"),
-                                        QStringLiteral("Percorso")});
+    m_table->setHorizontalHeaderLabels({
+        QStringLiteral("Nome"),
+        QStringLiteral("Algoritmo"),
+        QStringLiteral("Fingerprint SHA256"),
+        QStringLiteral("Fingerprint MD5"),
+        QStringLiteral("Percorso"),
+    });
     m_table->horizontalHeader()->setStretchLastSection(true);
     m_table->horizontalHeader()->setSectionResizeMode(0, QHeaderView::ResizeToContents);
     m_table->horizontalHeader()->setSectionResizeMode(1, QHeaderView::ResizeToContents);
@@ -71,7 +75,7 @@ void KeyManagerDialog::setupUi() {
     connect(m_export, &QPushButton::clicked, this, &KeyManagerDialog::exportPublicKey);
     connect(m_delete, &QPushButton::clicked, this, &KeyManagerDialog::deleteKey);
     connect(m_copy, &QPushButton::clicked, this, &KeyManagerDialog::copyFingerprint);
-    connect(m_table, &QTableWidget::itemSelectionChanged, this, [this]() {
+    connect(m_table, &QTableWidget::itemSelectionChanged, this, [this] {
         const bool hasSelection = !selectedPath().isEmpty();
         m_export->setEnabled(hasSelection);
         m_delete->setEnabled(hasSelection);
@@ -106,7 +110,7 @@ void KeyManagerDialog::refresh() {
     }
 }
 
-QString KeyManagerDialog::defaultKeyDirectory() const { return QDir::home().filePath(QStringLiteral(".ssh")); }
+QString KeyManagerDialog::defaultKeyDirectory() { return QDir::home().filePath(QStringLiteral(".ssh")); }
 
 QString KeyManagerDialog::selectedPath() const {
     const int row = m_table->currentRow();

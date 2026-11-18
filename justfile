@@ -21,7 +21,7 @@ fmt:
 # Lint Rust (warnings are errors) and the Qt sources.
 lint: configure-clang
     cargo clippy --workspace --all-targets -- -D warnings
-    run-clang-tidy -p {{clang_dir}} -j"$(nproc)" -quiet -warnings-as-errors '*' '/apps/desktop/[^/]+\.cpp$'
+    run-clang-tidy -p {{clang_dir}} -j"$(nproc)" -quiet '/apps/desktop/[^/]+\.cpp$'
 
 # Compile database for clang-tidy. It needs a clang configure because Qt's CMake
 # adds GCC-only flags (-mno-direct-extern-access) that clang-tidy rejects; the

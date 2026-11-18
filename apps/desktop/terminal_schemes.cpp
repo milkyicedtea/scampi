@@ -17,7 +17,7 @@ constexpr auto SchemeDirectory = ":/resources/color-schemes";
 // "#rrggbb" or "#rgb"; anything else becomes black.
 uint32_t parseColor(const QString &value) {
     const QColor color(value);
-    return color.isValid() ? (color.rgb() & 0xffffffu) : 0u;
+    return color.isValid() ? (color.rgb() & 0xffffffU) : 0U;
 }
 
 void warnInvalid(const QString &path, const QString &reason) {
@@ -71,7 +71,7 @@ QVector<TerminalScheme> loadSchemes() {
         scheme.cursor = parseColor(object.value(QStringLiteral("cursor")).toString());
         schemes.append(scheme);
     }
-    std::sort(schemes.begin(), schemes.end(), [](const TerminalScheme &a, const TerminalScheme &b) {
+    std::ranges::sort(schemes, [](const TerminalScheme &a, const TerminalScheme &b) {
         const int order = QString::compare(a.name, b.name, Qt::CaseInsensitive);
         return order != 0 ? order < 0 : a.name < b.name;
     });

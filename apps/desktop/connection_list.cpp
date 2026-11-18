@@ -23,6 +23,8 @@
 #include <QTimer>
 #include <QTreeWidget>
 
+#include <algorithm>
+#include <array>
 #include <functional>
 
 namespace {
@@ -148,7 +150,7 @@ public:
         m_light = base.lightnessF() > 0.5;
     }
 
-    QSize sizeHint(const QStyleOptionViewItem &option, const QModelIndex &index) const override {
+    [[nodiscard]] QSize sizeHint(const QStyleOptionViewItem &option, const QModelIndex &index) const override {
         QSize hint = QStyledItemDelegate::sizeHint(option, index);
         const int kind = index.data(KindRole).toInt();
         hint.setHeight(kind == GroupKind ? GroupRowHeight : ConnectionRowHeight);
@@ -176,8 +178,8 @@ private:
     void paintConnection(QPainter *painter, const QStyleOptionViewItem &option, const QModelIndex &index) const {
         const QRect rect = option.rect;
         const QRectF pill(rect.adjusted(2, 2, -8, -2));
-        const bool selected = option.state & QStyle::State_Selected;
-        const bool hovered = option.state & QStyle::State_MouseOver;
+        const bool selected = (option.state & QStyle::State_Selected) != 0U;
+        const bool hovered = (option.state & QStyle::State_MouseOver) != 0U;
 
         QColor rowBackground(m_palette.mantle);
         if (selected) {
@@ -202,7 +204,8 @@ private:
             connectionColor = QColor(proto == QStringLiteral("RDP") ? m_palette.mauve : m_palette.blue);
         }
 
-        const QRectF avatar(pill.left() + 8.0, rect.top() + (rect.height() - AvatarSize) / 2.0, AvatarSize, AvatarSize);
+        const QRectF avatar(pill.left() + 8.0, rect.top() + ((rect.height() - AvatarSize) / 2.0), AvatarSize,
+                            AvatarSize);
         QColor avatarBackground(connectionColor);
         avatarBackground.setAlphaF(m_light ? 0.22 : 0.15);
         painter->setPen(Qt::NoPen);
@@ -311,7 +314,7 @@ private:
         }
 
         const qreal contentHeight = nameMetrics.height() + 1.0 + metaMetrics.height();
-        const qreal top = rect.top() + (rect.height() - contentHeight) / 2.0;
+        const qreal top = rect.top() + ((rect.height() - contentHeight) / 2.0);
         const qreal nameBaseline = top + nameMetrics.ascent();
         const qreal metaBaseline = top + nameMetrics.height() + 1.0 + metaMetrics.ascent();
 
@@ -326,19 +329,19 @@ private:
         qreal cursorX = textX + nameMetrics.horizontalAdvance(elidedName);
         if (pinned) {
             const QPixmap star = themedPixmap(QStringLiteral("star"), m_palette.yellow, 11);
-            const qreal starY = nameBaseline - nameMetrics.ascent() / 2.0 - 5.0;
+            const qreal starY = nameBaseline - (nameMetrics.ascent() / 2.0) - 5.0;
             painter->drawPixmap(QPointF(cursorX + 5.0, starY), star);
             cursorX += 16.0;
         }
         if (review) {
             const QPixmap alert = themedPixmap(QStringLiteral("alert-triangle"), m_palette.peach, 11);
-            const qreal alertY = nameBaseline - nameMetrics.ascent() / 2.0 - 5.0;
+            const qreal alertY = nameBaseline - (nameMetrics.ascent() / 2.0) - 5.0;
             painter->drawPixmap(QPointF(cursorX + 5.0, alertY), alert);
             cursorX += 16.0;
         }
         if (active) {
             const qreal dotX = cursorX + 8.0;
-            const qreal dotY = nameBaseline - nameMetrics.ascent() / 2.0 + 1.0;
+            const qreal dotY = nameBaseline - (nameMetrics.ascent() / 2.0) + 1.0;
             QColor glow(m_palette.green);
             glow.setAlphaF(0.35);
             painter->setPen(Qt::NoPen);
@@ -361,14 +364,14 @@ private:
     void paintGroup(QPainter *painter, const QStyleOptionViewItem &option, const QModelIndex &index) const {
         const QRect rect = option.rect;
         const QRectF pill(rect.adjusted(2, 1, -8, -1));
-        const bool hovered = option.state & (QStyle::State_Selected | QStyle::State_MouseOver);
+        const bool hovered = (option.state & (QStyle::State_Selected | QStyle::State_MouseOver)) != 0U;
         if (hovered) {
             painter->setPen(Qt::NoPen);
             painter->setBrush(QColor(m_palette.hoverRow));
             painter->drawRoundedRect(pill, 6.0, 6.0);
         }
 
-        const qreal centerY = rect.top() + rect.height() / 2.0;
+        const qreal centerY = rect.top() + (rect.height() / 2.0);
         QColor chevron(m_palette.subtext0);
         chevron.setAlphaF(0.7);
         painter->setPen(Qt::NoPen);
@@ -378,11 +381,11 @@ private:
         const bool expanded = index.data(ExpandedRole).toBool();
         QPolygonF triangle;
         if (expanded) {
-            triangle << QPointF(cx - s, centerY - s / 1.5) << QPointF(cx + s, centerY - s / 1.5)
+            triangle << QPointF(cx - s, centerY - (s / 1.5)) << QPointF(cx + s, centerY - (s / 1.5))
                      << QPointF(cx, centerY + s);
         } else {
-            triangle << QPointF(cx - s / 1.5, centerY - s) << QPointF(cx + s, centerY)
-                     << QPointF(cx - s / 1.5, centerY + s);
+            triangle << QPointF(cx - (s / 1.5), centerY - s) << QPointF(cx + s, centerY)
+                     << QPointF(cx - (s / 1.5), centerY + s);
         }
         painter->drawPolygon(triangle);
 
@@ -398,7 +401,7 @@ private:
         }
         painter->setFont(nameFont);
         painter->setPen(groupColor);
-        painter->drawText(QPointF(cx + 10.0, centerY + nameMetrics.ascent() / 2.0 - 1.0), name);
+        painter->drawText(QPointF(cx + 10.0, centerY + (nameMetrics.ascent() / 2.0) - 1.0), name);
 
         const int count = index.data(CountRole).toInt();
         if (count > 0) {
@@ -410,7 +413,7 @@ private:
             const QString label = QStringLiteral("%1/%2").arg(online).arg(count);
             const qreal textWidth = chipMetrics.horizontalAdvance(label);
             const qreal chipHeight = chipMetrics.height() + 3.0;
-            const QRectF chip(pill.right() - textWidth - 18.0, centerY - chipHeight / 2.0, textWidth + 14.0,
+            const QRectF chip(pill.right() - textWidth - 18.0, centerY - (chipHeight / 2.0), textWidth + 14.0,
                               chipHeight);
             const QColor accent(online > 0 ? m_palette.green : m_palette.overlay0);
             QColor chipFill = accent;
@@ -784,11 +787,11 @@ QString ConnectionListWidget::groupColor(const GroupRecord &group, int index) co
     if (!group.color.isEmpty() && group.color != QStringLiteral("#89b4fa")) {
         return group.color;
     }
-    const QString colors[] = {
+    const std::array colors = {
         m_palette.lavender, m_palette.sky, m_palette.green,    m_palette.peach,
         m_palette.mauve,    m_palette.red, m_palette.sapphire, m_palette.yellow,
     };
-    return colors[index % 8];
+    return colors[static_cast<size_t>(index) % colors.size()];
 }
 
 void ConnectionListWidget::rebuild() {
@@ -887,7 +890,7 @@ void ConnectionListWidget::updateTooltip(QTreeWidgetItem *item) {
     item->setToolTip(0, status.isEmpty() ? base : QStringLiteral("%1\n%2").arg(base, status));
 }
 
-bool ConnectionListWidget::connectionMatches(const QTreeWidgetItem *item, const QString &query) const {
+bool ConnectionListWidget::connectionMatches(const QTreeWidgetItem *item, const QString &query) {
     if (query.isEmpty()) {
         return true;
     }
@@ -895,12 +898,8 @@ bool ConnectionListWidget::connectionMatches(const QTreeWidgetItem *item, const 
                                  .arg(item->text(0), item->data(0, HostRole).toString(),
                                       item->data(0, UserRole).toString(), item->data(0, GroupNameRole).toString())
                                  .toLower();
-    for (const QString &token : query.split(QLatin1Char(' '), Qt::SkipEmptyParts)) {
-        if (!haystack.contains(token)) {
-            return false;
-        }
-    }
-    return true;
+    return std::ranges::all_of(query.split(QLatin1Char(' '), Qt::SkipEmptyParts),
+                               [&haystack](const QString &token) { return haystack.contains(token); });
 }
 
 void ConnectionListWidget::applyFilters() {
@@ -934,19 +933,19 @@ void ConnectionListWidget::applyFilters() {
     }
 }
 
-void ConnectionListWidget::onItemClicked(QTreeWidgetItem *item, int) {
+void ConnectionListWidget::onItemClicked(QTreeWidgetItem *item, int /*unused*/) {
     if (item != nullptr && item->data(0, KindRole).toInt() == ConnectionKind) {
         emit connectionSelected(item->data(0, IdRole).toLongLong());
     }
 }
 
-void ConnectionListWidget::onItemDoubleClicked(QTreeWidgetItem *item, int) {
+void ConnectionListWidget::onItemDoubleClicked(QTreeWidgetItem *item, int /*unused*/) {
     if (item != nullptr && item->data(0, KindRole).toInt() == ConnectionKind) {
         const qint64 id = item->data(0, IdRole).toLongLong();
         // Opening a connection can run a modal prompt; rebuilds triggered from
         // nested event loops delete tree items. Defer so Qt finishes handling
         // the double click before the item can disappear.
-        QTimer::singleShot(0, this, [this, id]() { emit connectionActivated(id); });
+        QTimer::singleShot(0, this, [this, id] { emit connectionActivated(id); });
     }
 }
 
@@ -962,35 +961,35 @@ void ConnectionListWidget::showContextMenu(const QPoint &position) {
 
         QAction *connectAction =
             menu.addAction(themedIcon(QStringLiteral("play"), m_palette.green, 15), QStringLiteral("Connetti"));
-        connect(connectAction, &QAction::triggered, this, [this, id]() { emit connectionActivated(id); });
+        connect(connectAction, &QAction::triggered, this, [this, id] { emit connectionActivated(id); });
         QAction *sftpAction = menu.addAction(themedIcon(QStringLiteral("folder"), m_palette.subtext0, 15),
                                              QStringLiteral("Apri browser SFTP"));
-        connect(sftpAction, &QAction::triggered, this, [this, id]() { emit sftpRequested(id); });
+        connect(sftpAction, &QAction::triggered, this, [this, id] { emit sftpRequested(id); });
         QAction *editAction =
             menu.addAction(themedIcon(QStringLiteral("pencil"), m_palette.subtext0, 15), QStringLiteral("Modifica"));
-        connect(editAction, &QAction::triggered, this, [this, id]() { emit editRequested(id); });
+        connect(editAction, &QAction::triggered, this, [this, id] { emit editRequested(id); });
         QAction *duplicateAction =
             menu.addAction(themedIcon(QStringLiteral("copy"), m_palette.subtext0, 15), QStringLiteral("Duplica"));
-        connect(duplicateAction, &QAction::triggered, this, [this, id]() { emit duplicateRequested(id); });
+        connect(duplicateAction, &QAction::triggered, this, [this, id] { emit duplicateRequested(id); });
         QAction *pinAction =
             menu.addAction(themedIcon(QStringLiteral("star"), m_palette.yellow, 15),
                            pinned ? QStringLiteral("Rimuovi dai preferiti") : QStringLiteral("Aggiungi ai preferiti"));
-        connect(pinAction, &QAction::triggered, this, [this, id, pinned]() { emit pinToggled(id, !pinned); });
+        connect(pinAction, &QAction::triggered, this, [this, id, pinned] { emit pinToggled(id, !pinned); });
 
         QMenu *moveMenu = menu.addMenu(themedIcon(QStringLiteral("folder-plus"), m_palette.subtext0, 15),
                                        QStringLiteral("Sposta in gruppo"));
         for (const GroupRecord &group : m_snapshot.groups) {
             QAction *action = moveMenu->addAction(group.name);
             connect(action, &QAction::triggered, this,
-                    [this, id, groupId = group.id]() { emit moveToGroupRequested(id, groupId); });
+                    [this, id, groupId = group.id] { emit moveToGroupRequested(id, groupId); });
         }
         QAction *noneAction = moveMenu->addAction(QStringLiteral("(Nessun gruppo)"));
-        connect(noneAction, &QAction::triggered, this, [this, id]() { emit moveToGroupRequested(id, -1); });
+        connect(noneAction, &QAction::triggered, this, [this, id] { emit moveToGroupRequested(id, -1); });
 
         menu.addSeparator();
         QAction *deleteAction =
             menu.addAction(themedIcon(QStringLiteral("trash"), m_palette.red, 15), QStringLiteral("Elimina"));
-        connect(deleteAction, &QAction::triggered, this, [this, id]() { emit deleteRequested(id); });
+        connect(deleteAction, &QAction::triggered, this, [this, id] { emit deleteRequested(id); });
         break;
     }
     case GroupKind: {
@@ -1005,10 +1004,10 @@ void ConnectionListWidget::showContextMenu(const QPoint &position) {
             menu.addSeparator();
             QAction *rename = menu.addAction(themedIcon(QStringLiteral("pencil"), m_palette.subtext0, 15),
                                              QStringLiteral("Rinomina gruppo"));
-            connect(rename, &QAction::triggered, this, [this, groupId]() { emit renameGroupRequested(groupId); });
+            connect(rename, &QAction::triggered, this, [this, groupId] { emit renameGroupRequested(groupId); });
             QAction *remove = menu.addAction(themedIcon(QStringLiteral("trash"), m_palette.red, 15),
                                              QStringLiteral("Elimina gruppo"));
-            connect(remove, &QAction::triggered, this, [this, groupId]() { emit deleteGroupRequested(groupId); });
+            connect(remove, &QAction::triggered, this, [this, groupId] { emit deleteGroupRequested(groupId); });
         }
         break;
     }

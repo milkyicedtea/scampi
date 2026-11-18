@@ -15,13 +15,13 @@
 #include <QPushButton>
 #include <QUrl>
 #include <QVBoxLayout>
+#include <utility>
 
-CrashDialog::CrashDialog(const QString &reportPath, const QStringList &restartArgs, const Palette &palette,
-                         QWidget *parent)
+CrashDialog::CrashDialog(QString reportPath, QStringList restartArgs, Palette palette, QWidget *parent)
     : QDialog(parent)
-    , m_reportPath(reportPath)
-    , m_restartArgs(restartArgs)
-    , m_palette(palette) {
+    , m_reportPath(std::move(reportPath))
+    , m_restartArgs(std::move(restartArgs))
+    , m_palette(std::move(palette)) {
     QFile file(m_reportPath);
     if (file.open(QIODevice::ReadOnly)) {
         m_report = QString::fromUtf8(file.readAll());

@@ -52,7 +52,10 @@
 #include <QVBoxLayout>
 #include <QtConcurrent/QtConcurrentRun>
 
+#include <algorithm>
+#include <array>
 #include <exception>
+#include <utility>
 
 namespace {
 
@@ -73,7 +76,7 @@ public:
     }
 
 protected:
-    QSize tabSizeHint(int index) const override {
+    [[nodiscard]] QSize tabSizeHint(int index) const override {
         QSize size = QTabBar::tabSizeHint(index);
         const QFontMetrics metrics(font());
         const int text = metrics.horizontalAdvance(tabText(index)) + 28;
@@ -81,6 +84,8 @@ protected:
         return size;
     }
 
+    // The event is unused; naming it would trip -Wunused-parameter.
+    // NOLINTNEXTLINE(readability-named-parameter)
     void paintEvent(QPaintEvent *) override {
         QPainter painter(this);
         painter.setRenderHint(QPainter::Antialiasing);
@@ -185,9 +190,9 @@ protected:
     }
 
 private:
-    QRect closeRect(int index) const {
+    [[nodiscard]] QRect closeRect(int index) const {
         const QRect tab = tabRect(index);
-        return QRect(tab.right() - 19, tab.center().y() - 7, 14, 14);
+        return {tab.right() - 19, tab.center().y() - 7, 14, 14};
     }
 
     Palette m_palette;
@@ -225,9 +230,9 @@ TerminalOptions terminalOptions(const SettingsRecord &settings) {
 
 } // namespace
 
-MainWindow::MainWindow(const QString &databasePath, QWidget *parent)
+MainWindow::MainWindow(QString databasePath, QWidget *parent)
     : QMainWindow(parent)
-    , m_databasePath(databasePath)
+    , m_databasePath(std::move(databasePath))
     , m_palette(mochaPalette()) {
     m_settings = loadSettings();
     m_theme = themeFromId(m_settings.theme);
@@ -253,7 +258,7 @@ MainWindow::MainWindow(const QString &databasePath, QWidget *parent)
     m_networkDebounce->setInterval(250);
     connect(m_networkDebounce, &QTimer::timeout, this, &MainWindow::refreshNetwork);
     m_networkMonitor = new QProcess(this);
-    connect(m_networkMonitor, &QProcess::readyReadStandardOutput, this, [this]() { m_networkDebounce->start(); });
+    connect(m_networkMonitor, &QProcess::readyReadStandardOutput, this, [this] { m_networkDebounce->start(); });
     m_networkMonitor->start(
         QStringLiteral("ip"),
         {QStringLiteral("monitor"), QStringLiteral("link"), QStringLiteral("route"), QStringLiteral("address")});
@@ -328,7 +333,7 @@ void MainWindow::setupUi() {
     connect(m_dashboard, &DashboardWidget::dismissErrorRequested, this, &MainWindow::dismissError);
     connect(m_dashboard, &DashboardWidget::tailscaleToggleRequested, this, &MainWindow::toggleTailscale);
     connect(m_dashboard, &DashboardWidget::newConnectionRequested, this, &MainWindow::newConnection);
-    connect(m_dashboard, &DashboardWidget::shortcutsRequested, this, [this]() {
+    connect(m_dashboard, &DashboardWidget::shortcutsRequested, this, [this] {
         QMessageBox::information(this, QStringLiteral("Scorciatoie"),
                                  QStringLiteral("Ctrl+K — Cerca connessioni\n"
                                                 "Ctrl+Return — Connetti\n"
@@ -341,7 +346,7 @@ void MainWindow::setupUi() {
                                                 "Ctrl+Shift+T — Nuovo tunnel\n"
                                                 "Ctrl+Shift+B — Sincronizza Bitwarden"));
     });
-    connect(m_dashboard, &DashboardWidget::refreshRequested, this, [this]() {
+    connect(m_dashboard, &DashboardWidget::refreshRequested, this, [this] {
         refreshNetwork();
         loadSnapshot();
     });
@@ -362,7 +367,7 @@ void MainWindow::setupMenus() {
     connect(refresh, &QAction::triggered, this, &MainWindow::loadSnapshot);
     fileMenu->addSeparator();
     QAction *importJson = fileMenu->addAction(QStringLiteral("&Importa JSON…"));
-    connect(importJson, &QAction::triggered, this, [this]() {
+    connect(importJson, &QAction::triggered, this, [this] {
         const QString path = QFileDialog::getOpenFileName(this, QStringLiteral("Importa connessioni"), QDir::homePath(),
                                                           QStringLiteral("JSON (*.json);;Tutti i file (*)"));
         if (path.isEmpty()) {
@@ -390,7 +395,7 @@ void MainWindow::setupMenus() {
         }
     });
     QAction *importXpipe = fileMenu->addAction(QStringLiteral("Importa da &XPipe…"));
-    connect(importXpipe, &QAction::triggered, this, [this]() {
+    connect(importXpipe, &QAction::triggered, this, [this] {
         XpipeImportDialog dialog(this);
         if (dialog.exec() != QDialog::Accepted) {
             return;
@@ -419,7 +424,7 @@ void MainWindow::setupMenus() {
         showToast(message, failed > 0 ? ToastKind::Error : ToastKind::Success);
     });
     QAction *exportJson = fileMenu->addAction(QStringLiteral("&Esporta JSON…"));
-    connect(exportJson, &QAction::triggered, this, [this]() {
+    connect(exportJson, &QAction::triggered, this, [this] {
         const QString path = QFileDialog::getSaveFileName(this, QStringLiteral("Esporta connessioni"),
                                                           QDir::home().filePath(QStringLiteral("scampi-export.json")),
                                                           QStringLiteral("JSON (*.json)"));
@@ -461,7 +466,7 @@ void MainWindow::setupMenus() {
     connectionMenu->addSeparator();
     QAction *sftp = connectionMenu->addAction(QStringLiteral("Apri browser &SFTP"));
     sftp->setShortcut(QStringLiteral("Ctrl+F"));
-    connect(sftp, &QAction::triggered, this, [this]() {
+    connect(sftp, &QAction::triggered, this, [this] {
         const qint64 id = m_sidebar->selectedConnectionId();
         if (id < 0) {
             showToast(QStringLiteral("Seleziona una connessione per aprire SFTP."), ToastKind::Error);
@@ -486,14 +491,15 @@ void MainWindow::setupMenus() {
     QMenu *viewMenu = menuBar()->addMenu(QStringLiteral("&Vista"));
     QMenu *themeMenu = viewMenu->addMenu(QStringLiteral("&Tema"));
     m_themeActions = new QActionGroup(this);
-    const struct {
+    struct ThemeChoice {
         UiTheme theme;
         QString label;
-    } themeChoices[] = {
-        {UiTheme::Dark, QStringLiteral("Scuro")},
-        {UiTheme::Light, QStringLiteral("Chiaro")},
-        {UiTheme::CatppuccinMocha, QStringLiteral("Catppuccin Mocha")},
-        {UiTheme::CatppuccinLatte, QStringLiteral("Catppuccin Latte")},
+    };
+    const std::array themeChoices = {
+        ThemeChoice{.theme = UiTheme::Dark, .label = QStringLiteral("Scuro")},
+        ThemeChoice{.theme = UiTheme::Light, .label = QStringLiteral("Chiaro")},
+        ThemeChoice{.theme = UiTheme::CatppuccinMocha, .label = QStringLiteral("Catppuccin Mocha")},
+        ThemeChoice{.theme = UiTheme::CatppuccinLatte, .label = QStringLiteral("Catppuccin Latte")},
     };
     for (const auto &choice : themeChoices) {
         QAction *action = themeMenu->addAction(choice.label);
@@ -501,7 +507,7 @@ void MainWindow::setupMenus() {
         action->setActionGroup(m_themeActions);
         action->setData(themeId(choice.theme));
         action->setChecked(choice.theme == m_theme);
-        connect(action, &QAction::triggered, this, [this, theme = choice.theme]() { setThemeId(theme); });
+        connect(action, &QAction::triggered, this, [this, theme = choice.theme] { setThemeId(theme); });
     }
 
     QMenu *terminalMenu = viewMenu->addMenu(QStringLiteral("&Terminale"));
@@ -514,7 +520,7 @@ void MainWindow::setupMenus() {
         QAction *action = colorMenu->addAction(label);
         action->setCheckable(true);
         action->setActionGroup(colorGroup);
-        connect(action, &QAction::triggered, this, [this, source]() {
+        connect(action, &QAction::triggered, this, [this, source] {
             m_settings.terminalColors =
                 source == TerminalColorSource::Theme ? QStringLiteral("theme") : QStringLiteral("standard");
             saveSettings(QJsonObject{{QStringLiteral("terminal_colors"), m_settings.terminalColors}});
@@ -537,7 +543,7 @@ void MainWindow::setupMenus() {
     connect(toggleSidebarAction, &QAction::toggled, this, &MainWindow::toggleSidebar);
     viewMenu->addSeparator();
     QAction *keepalive = viewMenu->addAction(QStringLiteral("Keepalive SSH…"));
-    connect(keepalive, &QAction::triggered, this, [this]() {
+    connect(keepalive, &QAction::triggered, this, [this] {
         bool accepted = false;
         const int seconds = QInputDialog::getInt(this, QStringLiteral("Keepalive SSH"),
                                                  QStringLiteral("Intervallo keepalive in secondi (0 = disattivato):"),
@@ -565,7 +571,7 @@ void MainWindow::setupMenus() {
 
     QMenu *helpMenu = menuBar()->addMenu(QStringLiteral("&Aiuto"));
     QAction *about = helpMenu->addAction(QStringLiteral("&Informazioni su Scampi"));
-    connect(about, &QAction::triggered, this, [this]() {
+    connect(about, &QAction::triggered, this, [this] {
         QMessageBox::about(this, QStringLiteral("Informazioni su Scampi"),
                            QStringLiteral("<h2>Scampi</h2><p>Versione %1</p>"
                                           "<p>Qt Widgets + Rust core.</p>"
@@ -977,7 +983,7 @@ void MainWindow::openRdpConnection(qint64 id) {
         setConnectionLastError(failedId, message);
         loadSnapshot();
     });
-    connect(widget, &RDPWidget::sessionEnded, this, [this, widget, id]() {
+    connect(widget, &RDPWidget::sessionEnded, this, [this, widget, id] {
         const int tabIndex = m_tabs->indexOf(widget);
         if (tabIndex >= 0) {
             m_tabs->removeTab(tabIndex);
@@ -1031,7 +1037,7 @@ void MainWindow::editConnection(qint64 id) {
         return;
     }
     const QJsonObject updated = dialog.data();
-    if (!saveConnection(updated, id)) {
+    if (saveConnection(updated, id) == 0) {
         QMessageBox::critical(this, QStringLiteral("Errore"), QStringLiteral("Impossibile aggiornare la connessione."));
         return;
     }
@@ -1191,12 +1197,9 @@ bool MainWindow::hasConnectedSession(qint64 id) const {
             return true;
         }
     }
-    for (TerminalTab *terminal : m_sftpOnlySessions) {
-        if (terminal->connectionId() == id && terminal->isConnected()) {
-            return true;
-        }
-    }
-    return false;
+    return std::ranges::any_of(m_sftpOnlySessions, [id](const TerminalTab *terminal) {
+        return terminal->connectionId() == id && terminal->isConnected();
+    });
 }
 
 void MainWindow::closeSftpOnlySession(TerminalTab *terminal) {
@@ -1378,7 +1381,7 @@ void MainWindow::syncBitwardenInBackground() {
     }
     m_bitwardenSyncRunning = true;
     auto *watcher = new QFutureWatcher<QJsonObject>(this);
-    connect(watcher, &QFutureWatcher<QJsonObject>::finished, this, [this, watcher]() {
+    connect(watcher, &QFutureWatcher<QJsonObject>::finished, this, [this, watcher] {
         m_bitwardenSyncRunning = false;
         const QJsonObject result = watcher->result();
         watcher->deleteLater();
@@ -1408,7 +1411,7 @@ void MainWindow::syncBitwardenInBackground() {
             syncBitwardenInBackground();
         }
     });
-    watcher->setFuture(QtConcurrent::run([]() {
+    watcher->setFuture(QtConcurrent::run([] {
         QString error;
         QJsonObject result = bitwardenAutoSync(&error);
         result.insert(QStringLiteral("_error"), error);
@@ -1474,19 +1477,26 @@ void MainWindow::toggleTailscale() {
                               : QStringLiteral("Disattivazione Tailscale..."));
     updateTailscaleButton();
     auto *watcher = new QFutureWatcher<TailscaleCommandResult>(this);
-    connect(watcher, &QFutureWatcher<TailscaleCommandResult>::finished, this, [this, watcher, up]() {
+    connect(watcher, &QFutureWatcher<TailscaleCommandResult>::finished, this, [this, watcher, up] {
         const TailscaleCommandResult result = watcher->result();
         watcher->deleteLater();
         m_tailscaleBusy = false;
-        const QString message = result.ok
-            ? (up ? QStringLiteral("Tailscale attivato.") : QStringLiteral("Tailscale disattivato."))
-            : QStringLiteral("Comando Tailscale fallito: %1").arg(result.message);
+        QString message;
+        ToastKind kind = ToastKind::Inactive;
+        if (!result.ok) {
+            message = QStringLiteral("Comando Tailscale fallito: %1").arg(result.message);
+            kind = ToastKind::Error;
+        } else if (up) {
+            message = QStringLiteral("Tailscale attivato.");
+            kind = ToastKind::Success;
+        } else {
+            message = QStringLiteral("Tailscale disattivato.");
+        }
         m_statusLabel->setText(message);
-        const ToastKind kind = !result.ok ? ToastKind::Error : up ? ToastKind::Success : ToastKind::Inactive;
         showToast(message, kind);
         refreshNetwork();
     });
-    watcher->setFuture(QtConcurrent::run([up]() { return setTailscale(up); }));
+    watcher->setFuture(QtConcurrent::run([up] { return setTailscale(up); }));
 }
 
 void MainWindow::openTunnelDialog() {
@@ -1494,7 +1504,7 @@ void MainWindow::openTunnelDialog() {
     for (int i = 1; i < m_tabs->count(); ++i) {
         auto *terminal = qobject_cast<TerminalTab *>(m_tabs->widget(i));
         if (terminal != nullptr && terminal->isConnected() && terminal->sshHandle() != nullptr) {
-            targets.append(TunnelTarget{m_tabs->tabText(i), terminal->sshHandle()});
+            targets.append(TunnelTarget{.name = m_tabs->tabText(i), .session = terminal->sshHandle()});
         }
     }
     TunnelDialog dialog(targets, this);
@@ -1554,10 +1564,8 @@ int MainWindow::activeSessionCount() const {
             if (terminal->isConnected()) {
                 count++;
             }
-        } else if (auto *rdp = qobject_cast<RDPWidget *>(m_tabs->widget(i))) {
-            if (rdp->isRunning()) {
-                count++;
-            }
+        } else if (auto *rdp = qobject_cast<RDPWidget *>(m_tabs->widget(i)); rdp != nullptr && rdp->isRunning()) {
+            count++;
         }
     }
     for (TerminalTab *terminal : m_sftpOnlySessions) {
@@ -1582,7 +1590,7 @@ void MainWindow::saveLastSession() {
 void MainWindow::restoreLastSession() {
     const QJsonArray ids = ::lastSession();
     for (const auto &value : ids) {
-        const qint64 id = static_cast<qint64>(value.toDouble());
+        const auto id = static_cast<qint64>(value.toDouble());
         if (findConnection(id) != nullptr) {
             openConnection(id, true);
         }
@@ -1821,7 +1829,7 @@ void MainWindow::updateTailscaleButton() {
     m_tailscaleButton->ensurePolished();
     QFont font = m_tailscaleButton->font();
     font.setPixelSize(13);
-    const int width = QFontMetrics(font).horizontalAdvance(m_tailscaleButton->text()) + 2 * 12 /* padding */ +
+    const int width = QFontMetrics(font).horizontalAdvance(m_tailscaleButton->text()) + (2 * 12) /* padding */ +
         2 /* border */ + 8 /* slack */;
     m_tailscaleButton->setFixedSize(width, 22);
     const QMargins margins = corner->layout()->contentsMargins();
@@ -1834,12 +1842,15 @@ void MainWindow::refreshDashboardSessions() {
     for (int i = 1; i < m_tabs->count(); ++i) {
         if (auto *terminal = qobject_cast<TerminalTab *>(m_tabs->widget(i))) {
             if (terminal->isConnected()) {
-                sessions.append(SessionInfo{terminal->connectionId(), terminal->sessionStartedAt(), true});
+                sessions.append(SessionInfo{
+                    .connectionId = terminal->connectionId(),
+                    .startedAt = terminal->sessionStartedAt(),
+                    .tmux = true,
+                });
             }
-        } else if (auto *rdp = qobject_cast<RDPWidget *>(m_tabs->widget(i))) {
-            if (rdp->isRunning()) {
-                sessions.append(SessionInfo{rdp->connectionId(), rdp->sessionStartedAt(), false});
-            }
+        } else if (auto *rdp = qobject_cast<RDPWidget *>(m_tabs->widget(i)); rdp != nullptr && rdp->isRunning()) {
+            sessions.append(
+                SessionInfo{.connectionId = rdp->connectionId(), .startedAt = rdp->sessionStartedAt(), .tmux = false});
         }
     }
     m_dashboard->setSessions(sessions);
@@ -1854,10 +1865,9 @@ void MainWindow::updateSessionStatus() {
             if (terminal->isConnected()) {
                 ++ssh;
             }
-        } else if (auto *widget = qobject_cast<RDPWidget *>(m_tabs->widget(i))) {
-            if (widget->isRunning()) {
-                ++rdp;
-            }
+        } else if (auto *widget = qobject_cast<RDPWidget *>(m_tabs->widget(i));
+                   widget != nullptr && widget->isRunning()) {
+            ++rdp;
         }
     }
     QStringList parts;

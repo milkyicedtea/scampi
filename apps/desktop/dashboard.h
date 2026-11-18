@@ -53,11 +53,11 @@ private:
     void rebuild();
     void updateMetaLabel();
     void applyStaticStyles();
-    QString groupName(qint64 groupId) const;
-    QString groupColor(qint64 groupId, int index) const;
+    [[nodiscard]] QString groupName(qint64 groupId) const;
+    [[nodiscard]] QString groupColor(qint64 groupId, int index) const;
     void setSection(int index, const QString &title, int count, bool visible);
     // Card dot: green when verified or in session, orange when unverified.
-    QString onlineDot(qint64 id) const;
+    [[nodiscard]] QString onlineDot(qint64 id) const;
 
     Snapshot m_snapshot;
     Palette m_palette;

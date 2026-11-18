@@ -57,7 +57,7 @@ Toast::Toast(QWidget *parent, const QString &text, ToastKind kind, const Palette
     const QFontMetrics metrics(font());
     const int needed = metrics.horizontalAdvance(text) + 54;
     const int lines = needed <= MaxWidth ? 1 : 2;
-    setFixedSize(qMin(MaxWidth, needed), 20 + metrics.height() * lines);
+    setFixedSize(qMin(MaxWidth, needed), 20 + (metrics.height() * lines));
 
     m_effect = new QGraphicsOpacityEffect(this);
     m_effect->setOpacity(0.0);

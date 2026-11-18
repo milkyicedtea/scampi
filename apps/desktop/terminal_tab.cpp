@@ -24,12 +24,12 @@
 // `{ ...; } 2>/dev/null`.
 namespace {
 
-constexpr char StatsCommand[] =
+constexpr const char *StatsCommand =
     R"SH({ printf 'LOAD:%s\nCPU:%s\nMT:%s\nMA:%s\nDU:%s %s\nUP:%s\n' "$(awk '{print $1}' /proc/loadavg)" "$(nproc)" "$(awk '/MemTotal/{print $2}' /proc/meminfo)" "$(awk '/MemAvailable/{print $2}' /proc/meminfo)" "$(df / | awk 'NR==2{print $3}')" "$(df / | awk 'NR==2{print $4}')" "$(awk '{print int($1)}' /proc/uptime)" 2>/dev/null; awk 'NR>2 && !/lo:/{rx+=$2; tx+=$10} END{printf "NRX:%d\nNTX:%d\n", rx+0, tx+0}' /proc/net/dev 2>/dev/null; } 2>/dev/null)SH";
 
-constexpr char UsersCommand[] = R"SH({ who | awk '{print $1}' | sort -u | grep -v "^$(whoami)$"; } 2>/dev/null)SH";
+constexpr const char *UsersCommand = R"SH({ who | awk '{print $1}' | sort -u | grep -v "^$(whoami)$"; } 2>/dev/null)SH";
 
-constexpr char OsCommand[] =
+constexpr const char *OsCommand =
     R"SH({ grep PRETTY_NAME /etc/os-release 2>/dev/null | cut -d'"' -f2 || uname -s -r 2>/dev/null; } 2>/dev/null)SH";
 
 constexpr int StatsIntervalMs = 1000;
@@ -115,7 +115,11 @@ QVector<TerminalStatsSection> parseStats(const QString &raw, const Palette &p, q
         qint64 cpus = 0;
         if (loadOk && integer(QStringLiteral("CPU"), cpus) && cpus != 0) {
             const double pct = std::min(1.0, load / static_cast<double>(cpus));
-            sections.append(TerminalStatsSection{QStringLiteral("CPU %1%").arg(pyRound(pct * 100.0)), pct, color(pct)});
+            sections.append(TerminalStatsSection{
+                .label = QStringLiteral("CPU %1%").arg(pyRound(pct * 100.0)),
+                .pct = pct,
+                .color = color(pct),
+            });
         }
     }
 
@@ -128,7 +132,10 @@ QVector<TerminalStatsSection> parseStats(const QString &raw, const Palette &p, q
             const double usedGb = usedKb / 1024.0 / 1024.0;
             const double totalGb = totalKb / 1024.0 / 1024.0;
             sections.append(TerminalStatsSection{
-                QStringLiteral("RAM %1/%2 GB").arg(usedGb, 0, 'f', 1).arg(totalGb, 0, 'f', 1), pct, color(pct)});
+                .label = QStringLiteral("RAM %1/%2 GB").arg(usedGb, 0, 'f', 1).arg(totalGb, 0, 'f', 1),
+                .pct = pct,
+                .color = color(pct),
+            });
         }
     }
 
@@ -142,8 +149,11 @@ QVector<TerminalStatsSection> parseStats(const QString &raw, const Palette &p, q
             if (usedOk && availOk) {
                 const qint64 total = du + da;
                 const double pct = total != 0 ? static_cast<double>(du) / total : 0.0;
-                sections.append(
-                    TerminalStatsSection{QStringLiteral("DSK %1%").arg(pyRound(pct * 100.0)), pct, color(pct)});
+                sections.append(TerminalStatsSection{
+                    .label = QStringLiteral("DSK %1%").arg(pyRound(pct * 100.0)),
+                    .pct = pct,
+                    .color = color(pct),
+                });
             }
         }
     }
@@ -157,8 +167,11 @@ QVector<TerminalStatsSection> parseStats(const QString &raw, const Palette &p, q
                 const qint64 dtx = std::max<qint64>(0, tx - prevTx);
                 const qint64 total = drx + dtx;
                 const double pct = std::min(1.0, static_cast<double>(total) / (10.0 * 1024 * 1024));
-                sections.append(
-                    TerminalStatsSection{QStringLiteral("NET ↓%1 ↑%2").arg(fmtNet(drx), fmtNet(dtx)), pct, p.blue});
+                sections.append(TerminalStatsSection{
+                    .label = QStringLiteral("NET ↓%1 ↑%2").arg(fmtNet(drx), fmtNet(dtx)),
+                    .pct = pct,
+                    .color = p.blue,
+                });
             }
             prevRx = rx;
             prevTx = tx;
@@ -181,7 +194,7 @@ QVector<TerminalStatsSection> parseStats(const QString &raw, const Palette &p, q
             } else {
                 label = QStringLiteral("UP %1m").arg(mins);
             }
-            sections.append(TerminalStatsSection{label, -1.0, QString()});
+            sections.append(TerminalStatsSection{.label = label, .pct = -1.0, .color = QString()});
         }
     }
 
@@ -236,7 +249,7 @@ public:
     }
 
 protected:
-    void paintEvent(QPaintEvent *) override {
+    void paintEvent(QPaintEvent * /*event*/) override {
         QPainter painter(this);
         const int w = width();
         const int h = height();
@@ -338,7 +351,7 @@ public:
     }
 
 protected:
-    void paintEvent(QPaintEvent *) override {
+    void paintEvent(QPaintEvent * /*event*/) override {
         QPainter painter(this);
         const int w = width();
         const int h = height();
@@ -417,7 +430,7 @@ private:
         }
         QVector<double> values = *it;
         if (isAutoScaled(metric)) {
-            const double peak = *std::max_element(values.cbegin(), values.cend());
+            const double peak = *std::ranges::max_element(values);
             if (peak <= 0) {
                 return;
             }
@@ -428,17 +441,17 @@ private:
 
         const double step = w / (SparkSamples - 1);
         // Anchored right, grows towards the left.
-        const double x0 = x + w - step * (values.size() - 1);
+        const double x0 = x + w - (step * (values.size() - 1));
         QPolygonF points;
         points.reserve(values.size() + 2);
         for (int i = 0; i < values.size(); ++i) {
-            points.append(QPointF(x0 + i * step, yTop + h * (1.0 - std::min(1.0, values.at(i)))));
+            points.append(QPointF(x0 + (i * step), yTop + (h * (1.0 - std::min(1.0, values.at(i))))));
         }
 
         painter.save();
         painter.setRenderHint(QPainter::Antialiasing);
         QColor fill(color);
-        fill.setAlphaF(0.13f);
+        fill.setAlphaF(0.13F);
         QPolygonF area(points);
         area.append(QPointF(points.last().x(), yTop + h));
         area.append(QPointF(points.first().x(), yTop + h));
@@ -446,7 +459,7 @@ private:
         painter.setBrush(fill);
         painter.drawPolygon(area);
         QColor line(color);
-        line.setAlphaF(0.75f);
+        line.setAlphaF(0.75F);
         painter.setPen(QPen(line, 1.2));
         painter.setBrush(Qt::NoBrush);
         painter.drawPolyline(points);
@@ -488,7 +501,7 @@ TerminalTab::TerminalTab(const ConnectionRecord &connection, const QString &pass
 
     m_statsTimer = new QTimer(this);
     m_statsTimer->setInterval(StatsIntervalMs);
-    connect(m_statsTimer, &QTimer::timeout, this, [this]() {
+    connect(m_statsTimer, &QTimer::timeout, this, [this] {
         if (!m_statsFetching) {
             fetchStats();
         }
@@ -558,7 +571,8 @@ void TerminalTab::applyPalette(const Palette &palette) {
 void TerminalTab::startPolling() {
     // Remmona _start_stats_polling / _start_users_polling / _fetch_os.
     m_statsFetching = false;
-    m_statsBar->updateStats({TerminalStatsSection{QStringLiteral("raccolta dati…"), -1.0, QString()}});
+    m_statsBar->updateStats(
+        {TerminalStatsSection{.label = QStringLiteral("raccolta dati…"), .pct = -1.0, .color = QString()}});
     m_statsBar->setVisible(true);
     fetchStats();
     m_statsTimer->start();
@@ -629,13 +643,13 @@ bool TerminalTab::runRemote(const QString &command, std::function<void(const QSt
     }
     auto *watcher = new QFutureWatcher<RemoteResult>(this);
     m_watchers.append(watcher);
-    connect(watcher, &QFutureWatcher<RemoteResult>::finished, this, [this, watcher, done = std::move(done)]() {
+    connect(watcher, &QFutureWatcher<RemoteResult>::finished, this, [this, watcher, done = std::move(done)] {
         const RemoteResult result = watcher->result();
         m_watchers.removeOne(watcher);
         watcher->deleteLater();
         done(result.output, result.error.isEmpty());
     });
-    watcher->setFuture(QtConcurrent::run([session, command]() {
+    watcher->setFuture(QtConcurrent::run([session, command] {
         RemoteResult result;
         result.output = sshExec(session, command, &result.error);
         return result;

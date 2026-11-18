@@ -22,16 +22,16 @@
 
 int main(int argc, char *argv[]) {
     QApplication app(argc, argv);
-    app.setApplicationName(QStringLiteral("Scampi"));
-    app.setApplicationDisplayName(QStringLiteral("Scampi"));
-    app.setApplicationVersion(QStringLiteral(SCAMPI_VERSION));
-    app.setOrganizationName(QStringLiteral("Scampi"));
-    app.setWindowIcon(QIcon(QStringLiteral(":/resources/scampi.svg")));
+    QApplication::setApplicationName(QStringLiteral("Scampi"));
+    QApplication::setApplicationDisplayName(QStringLiteral("Scampi"));
+    QApplication::setApplicationVersion(QStringLiteral(SCAMPI_VERSION));
+    QApplication::setOrganizationName(QStringLiteral("Scampi"));
+    QApplication::setWindowIcon(QIcon(QStringLiteral(":/resources/scampi.svg")));
     QGuiApplication::setDesktopFileName(QStringLiteral("scampi"));
     QFontDatabase::addApplicationFont(QStringLiteral(":/resources/fonts/Inter-Variable.ttf"));
     QFontDatabase::addApplicationFont(QStringLiteral(":/resources/fonts/JetBrainsMono-Variable.ttf"));
     QFontDatabase::addApplicationFont(QStringLiteral(":/resources/fonts/JetBrainsMonoNerdFontMono-Regular.ttf"));
-    app.setStyle(QStringLiteral("Fusion"));
+    QApplication::setStyle(QStringLiteral("Fusion"));
 
     // A crashed process re-executes Scampi with `--crash-dialog <report> -- …`
     // and the fresh process shows the dialog instead of starting the app.
@@ -157,7 +157,7 @@ int main(int argc, char *argv[]) {
         setConnectionGroup(id, group);
         setConnectionPinned(id, true);
         const QJsonObject pinned = getConnection(id);
-        out << "pinned/group: " << pinned.value(QStringLiteral("pinned")).toBool() << "/"
+        out << "pinned/group: " << static_cast<int>(pinned.value(QStringLiteral("pinned")).toBool()) << "/"
             << pinned.value(QStringLiteral("group")).toInt() << "\n";
         QJsonArray sessionIds;
         sessionIds.append(static_cast<double>(id));
@@ -175,8 +175,10 @@ int main(int argc, char *argv[]) {
         const SettingsRecord before = loadSettings();
         out << "theme: " << before.theme << "\n";
         out << "width: " << before.windowWidth << "\n";
-        const bool saved = saveSettings(QJsonObject{{QStringLiteral("window_width"), 1234},
-                                                    {QStringLiteral("splitter_sizes"), QJsonArray{300, 800}}});
+        const bool saved = saveSettings(QJsonObject{
+            {QStringLiteral("window_width"), 1234},
+            {QStringLiteral("splitter_sizes"), QJsonArray{300, 800}},
+        });
         const SettingsRecord after = loadSettings();
         out << "saved: " << (saved ? "yes" : "no") << "\n";
         out << "width after: " << after.windowWidth << "\n";
@@ -213,5 +215,5 @@ int main(int argc, char *argv[]) {
     }
 
     window.show();
-    return app.exec();
+    return QApplication::exec();
 }

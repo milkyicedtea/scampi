@@ -15,9 +15,9 @@ public:
     RDPWidget(const ConnectionRecord &connection, ScampiRdp *rdp, QWidget *parent = nullptr);
     ~RDPWidget() override;
 
-    qint64 connectionId() const;
-    bool isRunning() const;
-    qint64 sessionStartedAt() const;
+    [[nodiscard]] qint64 connectionId() const;
+    [[nodiscard]] bool isRunning() const;
+    [[nodiscard]] qint64 sessionStartedAt() const;
     void disconnectSession();
 
 signals:

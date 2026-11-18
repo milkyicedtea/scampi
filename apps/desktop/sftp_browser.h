@@ -37,8 +37,8 @@ public:
     SftpBrowserWidget(ScampiSsh *session, const QString &title, QWidget *parent = nullptr);
     ~SftpBrowserWidget() override;
 
-    ScampiSsh *sshHandle() const;
-    QString currentRemotePath() const;
+    [[nodiscard]] ScampiSsh *sshHandle() const;
+    [[nodiscard]] QString currentRemotePath() const;
 
 signals:
     void statusMessage(const QString &message, bool error);
@@ -57,7 +57,7 @@ private:
     void uploadDirectoryRecursive(const QString &localDir, const QString &remoteDir, QSet<QString> &visited);
     void downloadDirectoryRecursive(const QString &remoteDir, const QString &localDir, QSet<QString> &visited);
     bool ensureRemoteDirectory(const QString &path);
-    bool followSymlinks() const;
+    [[nodiscard]] bool followSymlinks() const;
     void enqueueTransfer(bool upload, const QString &source, const QString &destination);
     void startNextTransfers();
     void pollTransfers();
@@ -66,8 +66,8 @@ private:
     void cancelAllTransfers();
     void updateTransferUi();
     void updateQueueLabel();
-    int nextFreeSlot() const;
-    SftpTransferJob *jobForRow(int row) const;
+    [[nodiscard]] int nextFreeSlot() const;
+    [[nodiscard]] SftpTransferJob *jobForRow(int row) const;
     void createRemoteDirectory();
     void deleteRemoteSelection();
     void renameRemoteSelection();

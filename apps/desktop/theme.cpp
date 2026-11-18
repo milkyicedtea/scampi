@@ -490,4 +490,4 @@ QPixmap themedPixmap(const QString &name, const QString &color, int size) {
     return pixmap;
 }
 
-QIcon themedIcon(const QString &name, const QString &color, int size) { return QIcon(themedPixmap(name, color, size)); }
+QIcon themedIcon(const QString &name, const QString &color, int size) { return {themedPixmap(name, color, size)}; }

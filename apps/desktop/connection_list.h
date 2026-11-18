@@ -50,16 +50,16 @@ public:
     void setSnapshot(const Snapshot &snapshot);
     void applyPalette(const Palette &palette);
     void selectConnection(qint64 id);
-    qint64 selectedConnectionId() const;
+    [[nodiscard]] qint64 selectedConnectionId() const;
     void focusSearch();
     void setReachability(qint64 id, Reachability status);
     void setConnectionStatus(qint64 id, bool active);
     void setCollapsedGroups(const QSet<qint64> &collapsed);
     // Reachable (verified or not) plus open sessions.
-    QSet<qint64> onlineConnectionIds() const;
+    [[nodiscard]] QSet<qint64> onlineConnectionIds() const;
     // Reachable SSH hosts without a saved host key, no open session.
-    QSet<qint64> unverifiedConnectionIds() const;
-    QSet<qint64> mismatchConnectionIds() const;
+    [[nodiscard]] QSet<qint64> unverifiedConnectionIds() const;
+    [[nodiscard]] QSet<qint64> mismatchConnectionIds() const;
 
 signals:
     void connectionSelected(qint64 id);
@@ -80,13 +80,13 @@ signals:
 private:
     void rebuild();
     void updateGroupBadges();
-    void updateTooltip(QTreeWidgetItem *item);
+    static void updateTooltip(QTreeWidgetItem *item);
     void applyFilters();
     void onItemClicked(QTreeWidgetItem *item, int column);
     void onItemDoubleClicked(QTreeWidgetItem *item, int column);
     void showContextMenu(const QPoint &position);
-    bool connectionMatches(const QTreeWidgetItem *item, const QString &query) const;
-    QString groupColor(const GroupRecord &group, int index) const;
+    static bool connectionMatches(const QTreeWidgetItem *item, const QString &query);
+    [[nodiscard]] QString groupColor(const GroupRecord &group, int index) const;
     void applyChromeStyles();
 
     QWidget *m_header = nullptr;

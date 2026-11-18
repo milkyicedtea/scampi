@@ -33,17 +33,17 @@ class TerminalWidget : public QWidget {
     Q_OBJECT
 
 public:
-    TerminalWidget(const ConnectionRecord &connection, const QString &password, const QString &passphrase,
-                   const JumpHostRecord &jump, const Palette &palette, QWidget *parent = nullptr);
+    TerminalWidget(ConnectionRecord connection, QString password, QString passphrase, JumpHostRecord jump,
+                   Palette palette, QWidget *parent = nullptr);
     ~TerminalWidget() override;
 
     void start();
     void retryWithPassphrase(const QString &passphrase, bool jumpHost);
     void cancelPassphrasePrompt();
-    qint64 connectionId() const;
-    bool isConnected() const;
-    qint64 sessionStartedAt() const;
-    ScampiSsh *sshHandle() const;
+    [[nodiscard]] qint64 connectionId() const;
+    [[nodiscard]] bool isConnected() const;
+    [[nodiscard]] qint64 sessionStartedAt() const;
+    [[nodiscard]] ScampiSsh *sshHandle() const;
     void setTerminalOptions(const TerminalOptions &options);
     void setTerminalFont(const QFont &font);
     void setColorSource(TerminalColorSource source, const QString &scheme = {});
@@ -79,7 +79,7 @@ protected:
     void focusOutEvent(QFocusEvent *event) override;
     void showEvent(QShowEvent *event) override;
     void inputMethodEvent(QInputMethodEvent *event) override;
-    QVariant inputMethodQuery(Qt::InputMethodQuery query) const override;
+    [[nodiscard]] QVariant inputMethodQuery(Qt::InputMethodQuery query) const override;
 
 private:
     void poll();
@@ -87,20 +87,20 @@ private:
     void resizeTerminal();
     bool maybeTrustHostKey(const QString &error);
     QString failedPassphraseKeyPath(const QString &error, bool *jumpHost) const;
-    QSize terminalSize() const;
+    [[nodiscard]] QSize terminalSize() const;
     QByteArray encodeKey(QKeyEvent *event) const;
-    QPoint cellAt(const QPointF &position) const;
-    size_t absoluteRow(int visibleRow) const;
-    bool cellSelected(int column, int row) const;
-    bool hasSelection() const;
-    QString selectionText() const;
+    [[nodiscard]] QPoint cellAt(const QPointF &position) const;
+    [[nodiscard]] size_t absoluteRow(int visibleRow) const;
+    [[nodiscard]] bool cellSelected(int column, int row) const;
+    [[nodiscard]] bool hasSelection() const;
+    [[nodiscard]] QString selectionText() const;
     void copySelection();
     void pasteClipboard();
     void pasteText(const QString &text);
     void startPasteUpload(const QVector<PasteUploadItem> &items, const QString &label);
     void clearSelection();
-    bool remoteMouseMode() const;
-    bool bracketedPasteMode() const;
+    [[nodiscard]] bool remoteMouseMode() const;
+    [[nodiscard]] bool bracketedPasteMode() const;
     void sendMouseEvent(QMouseEvent *event, int button, bool release);
     void sendWheelEvent(int delta, const QPointF &position);
     void scrollDisplay(int lines);

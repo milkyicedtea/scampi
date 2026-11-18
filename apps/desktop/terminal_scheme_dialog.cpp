@@ -9,23 +9,24 @@
 #include <QListWidget>
 #include <QPainter>
 #include <QVBoxLayout>
+#include <utility>
 
 #include "terminal_schemes.h"
 
 namespace {
 
 QColor colorOf(uint32_t value) {
-    return QColor(static_cast<int>((value >> 16) & 0xff), static_cast<int>((value >> 8) & 0xff),
-                  static_cast<int>(value & 0xff));
+    return {static_cast<int>((value >> 16) & 0xff), static_cast<int>((value >> 8) & 0xff),
+            static_cast<int>(value & 0xff)};
 }
 
 } // namespace
 
 class SchemePreview : public QWidget {
 public:
-    explicit SchemePreview(const Palette &palette, QWidget *parent = nullptr)
+    explicit SchemePreview(Palette palette, QWidget *parent = nullptr)
         : QWidget(parent)
-        , m_palette(palette) {
+        , m_palette(std::move(palette)) {
         setMinimumHeight(96);
         setAutoFillBackground(false);
     }
@@ -36,7 +37,7 @@ public:
     }
 
 protected:
-    void paintEvent(QPaintEvent *) override {
+    void paintEvent(QPaintEvent * /*event*/) override {
         QPainter painter(this);
         painter.setRenderHint(QPainter::Antialiasing);
         const QRect area = rect().adjusted(0, 0, -1, -1);

@@ -24,8 +24,8 @@ private:
     void exportPublicKey();
     void deleteKey();
     void copyFingerprint();
-    QString selectedPath() const;
-    QString defaultKeyDirectory() const;
+    [[nodiscard]] QString selectedPath() const;
+    [[nodiscard]] static QString defaultKeyDirectory();
 
     QTableWidget *m_table = nullptr;
     QPushButton *m_generate = nullptr;

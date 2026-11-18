@@ -16,8 +16,8 @@ public:
     PassphraseDialog(const QString &keyPath, const QString &title, const QString &prompt, bool saveByDefault,
                      QWidget *parent = nullptr);
 
-    QString passphrase() const;
-    bool saveToKeyring() const;
+    [[nodiscard]] QString passphrase() const;
+    [[nodiscard]] bool saveToKeyring() const;
 
 private:
     QLineEdit *m_passphrase = nullptr;

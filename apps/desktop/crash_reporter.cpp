@@ -18,6 +18,7 @@
 #include <QtGlobal>
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <cstdint>
 #include <cstdio>
@@ -27,16 +28,16 @@
 #include <string>
 #include <vector>
 
-#if defined(Q_OS_UNIX)
+#ifdef Q_OS_UNIX
 #include <execinfo.h>
 #include <fcntl.h>
-#include <signal.h>
+#include <csignal>
 #include <sys/stat.h>
 #include <sys/types.h>
 #include <unistd.h>
 #endif
 
-#if defined(Q_OS_WIN)
+#ifdef Q_OS_WIN
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #include <stdlib.h>
@@ -64,7 +65,7 @@ const char *g_exePathC = nullptr;
 const char *g_reportPathC = nullptr;
 const char *g_preambleC = nullptr;
 
-char g_lastMessage[kMessageLimit] = {};
+std::array<char, kMessageLimit> g_lastMessage{};
 std::atomic<int> g_lastMessageLength{0};
 std::atomic<bool> g_lastMessageFatal{false};
 
@@ -78,7 +79,7 @@ void assignBuffer(QByteArray &storage, const char *&cached, const QByteArray &va
 }
 
 bool runningUnderDebugger() {
-#if defined(Q_OS_LINUX)
+#ifdef Q_OS_LINUX
     QFile status(QStringLiteral("/proc/self/status"));
     if (status.open(QIODevice::ReadOnly)) {
         const QList<QByteArray> lines = status.readAll().split('\n');
@@ -174,7 +175,7 @@ void launchCrashDialog() {
     if (!g_showDialog || g_crashArgv.empty()) {
         return;
     }
-#if defined(Q_OS_UNIX)
+#ifdef Q_OS_UNIX
     // Only async-signal-safe calls between fork() and exec(): the crashing
     // process can hold any mutex at this point. The fork also inherits the
     // handler's full mask from sa_mask; exec keeps the mask, so reset it here.
@@ -200,7 +201,7 @@ void launchCrashDialog() {
 #endif
 }
 
-#if defined(Q_OS_UNIX)
+#ifdef Q_OS_UNIX
 const char *signalName(int number) {
     switch (number) {
 #ifdef SIGSEGV
@@ -254,18 +255,18 @@ void writeCrashReport(const char *kind, unsigned long code, const void *faultAdd
     writeLine(fd, "Kind: ", kind);
 
     if (code > 0) {
-        char line[128];
+        std::array<char, 128> line{};
         const int length =
-            std::snprintf(line, sizeof line, "Signal: %s (%lu)\n", signalName(static_cast<int>(code)), code);
+            std::snprintf(line.data(), line.size(), "Signal: %s (%lu)\n", signalName(static_cast<int>(code)), code);
         if (length > 0) {
-            writeAll(fd, line, std::min<size_t>(static_cast<size_t>(length), sizeof line - 1));
+            writeAll(fd, line.data(), std::min<size_t>(static_cast<size_t>(length), line.size() - 1));
         }
     }
     if (faultAddress != nullptr) {
-        char line[64];
-        const int length = std::snprintf(line, sizeof line, "Fault address: %p\n", faultAddress);
+        std::array<char, 64> line{};
+        const int length = std::snprintf(line.data(), line.size(), "Fault address: %p\n", faultAddress);
         if (length > 0) {
-            writeAll(fd, line, std::min<size_t>(static_cast<size_t>(length), sizeof line - 1));
+            writeAll(fd, line.data(), std::min<size_t>(static_cast<size_t>(length), line.size() - 1));
         }
     }
     if (error != nullptr && *error != '\0') {
@@ -274,18 +275,20 @@ void writeCrashReport(const char *kind, unsigned long code, const void *faultAdd
     const int messageLength = g_lastMessageLength.load();
     if (messageLength > 0 && !g_lastMessageFatal.load()) {
         writeAll(fd, "Last Qt message: ", sizeof("Last Qt message: ") - 1);
-        writeAll(fd, g_lastMessage, static_cast<size_t>(messageLength));
+        writeAll(fd, g_lastMessage.data(), static_cast<size_t>(messageLength));
         writeAll(fd, "\n", 1);
     }
 
     writeAll(fd, "\nBacktrace:\n", 12);
-    void *frames[kMaxFrames];
-    const int count = backtrace(frames, kMaxFrames);
-    backtrace_symbols_fd(frames, count, fd);
+    std::array<void *, kMaxFrames> frames{};
+    const int count = backtrace(frames.data(), static_cast<int>(frames.size()));
+    backtrace_symbols_fd(frames.data(), count, fd);
     ::close(fd);
 }
 
-extern "C" void crashSignalHandler(int number, siginfo_t *info, void *) {
+// The signature is fixed by the C API; the context argument is unused.
+// NOLINTNEXTLINE(readability-named-parameter)
+extern "C" void crashSignalHandler(int number, siginfo_t *info, void * /*unused*/) {
     if (!g_handling.exchange(true)) {
         const void *address = nullptr;
         if (info != nullptr) {
@@ -309,7 +312,7 @@ extern "C" void crashSignalHandler(int number, siginfo_t *info, void *) {
             }
         }
         const bool fatalMessage = g_lastMessageFatal.load();
-        const char *error = fatalMessage && g_lastMessageLength.load() > 0 ? g_lastMessage : nullptr;
+        const char *error = fatalMessage && g_lastMessageLength.load() > 0 ? g_lastMessage.data() : nullptr;
         writeCrashReport("Fatal signal", static_cast<unsigned long>(number), address, error);
         launchCrashDialog();
     }
@@ -350,13 +353,13 @@ void writeCrashReport(const char *kind, unsigned long code, const void *faultAdd
     const int messageLength = g_lastMessageLength.load();
     if (messageLength > 0 && !g_lastMessageFatal.load()) {
         out += "Last Qt message: ";
-        out.append(g_lastMessage, messageLength);
+        out.append(g_lastMessage.data(), messageLength);
         out += '\n';
     }
 
     out += "\nBacktrace:\n";
-    void *frames[kMaxFrames];
-    const USHORT count = CaptureStackBackTrace(0, kMaxFrames, frames, nullptr);
+    std::array<void *, kMaxFrames> frames{};
+    const USHORT count = CaptureStackBackTrace(0, static_cast<DWORD>(frames.size()), frames.data(), nullptr);
     for (USHORT i = 0; i < count; ++i) {
         const int length = std::snprintf(section, sizeof section, "#%02u %p\n", unsigned(i), frames[i]);
         if (length > 0) {
@@ -407,17 +410,18 @@ void crashTerminateHandler() {
     if (g_handling.exchange(true)) {
         std::_Exit(EXIT_FAILURE);
     }
-    char error[kMessageLimit] = "Uncaught exception";
+    std::array<char, kMessageLimit> error{};
+    std::strncpy(error.data(), "Uncaught exception", error.size() - 1);
     if (const std::exception_ptr current = std::current_exception()) {
         try {
             std::rethrow_exception(current);
         } catch (const std::exception &exception) {
-            std::snprintf(error, sizeof error, "%s", exception.what());
+            std::snprintf(error.data(), error.size(), "%s", exception.what());
         } catch (...) {
-            std::snprintf(error, sizeof error, "Uncaught exception of unknown type");
+            std::snprintf(error.data(), error.size(), "Uncaught exception of unknown type");
         }
     }
-    writeCrashReport("Uncaught exception", 0, nullptr, error);
+    writeCrashReport("Uncaught exception", 0, nullptr, error.data());
     launchCrashDialog();
     std::_Exit(EXIT_FAILURE);
 }
@@ -435,7 +439,7 @@ void crashMessageHandler(QtMsgType type, const QMessageLogContext &context, cons
 
     const QByteArray utf8 = message.toUtf8();
     const int length = std::min<int>(utf8.size(), kMessageLimit - 1);
-    std::memcpy(g_lastMessage, utf8.constData(), static_cast<size_t>(length));
+    std::memcpy(g_lastMessage.data(), utf8.constData(), static_cast<size_t>(length));
     g_lastMessage[length] = '\0';
     g_lastMessageFatal.store(type == QtFatalMsg);
     g_lastMessageLength.store(length);
@@ -487,13 +491,13 @@ void installCrashReporter() {
     g_previousHandler = qInstallMessageHandler(crashMessageHandler);
     std::set_terminate(crashTerminateHandler);
 
-#if defined(Q_OS_UNIX)
+#ifdef Q_OS_UNIX
     struct sigaction action{};
     action.sa_sigaction = &crashSignalHandler;
     sigemptyset(&action.sa_mask);
     sigfillset(&action.sa_mask);
     action.sa_flags = SA_SIGINFO | SA_RESETHAND;
-    const int fatalSignals[] = {
+    const std::array fatalSignals = {
 #ifdef SIGSEGV
         SIGSEGV,
 #endif
@@ -528,7 +532,7 @@ void installCrashReporter() {
 #endif
 }
 
-CrashDialogInvocation parseCrashDialogInvocation(int argc, char *argv[]) {
+CrashDialogInvocation parseCrashDialogInvocation(int argc, char **argv) {
     CrashDialogInvocation invocation;
     for (int i = 1; i < argc; ++i) {
         if (std::strcmp(argv[i], "--crash-dialog") != 0) {

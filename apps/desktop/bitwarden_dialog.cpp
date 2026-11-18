@@ -121,7 +121,7 @@ void BitwardenDialog::runSync() {
 
     setBusy(true, QStringLiteral("Sincronizzazione…"));
     auto *watcher = new QFutureWatcher<BitwardenResult>(this);
-    connect(watcher, &QFutureWatcher<BitwardenResult>::finished, this, [this, watcher]() {
+    connect(watcher, &QFutureWatcher<BitwardenResult>::finished, this, [this, watcher] {
         const BitwardenResult result = watcher->result();
         watcher->deleteLater();
         setBusy(false, QStringLiteral("Pronto"));
@@ -150,7 +150,7 @@ void BitwardenDialog::runSync() {
         emit syncFinished(true,
                           QStringLiteral("Bitwarden sincronizzato: %1 inviati, %2 ricevuti.").arg(pushed).arg(pulled));
     });
-    watcher->setFuture(QtConcurrent::run([cloud, url, email, password, method, code]() {
+    watcher->setFuture(QtConcurrent::run([cloud, url, email, password, method, code] {
         BitwardenResult result;
         try {
             result.data = bitwardenSync(url, email, password, cloud, method, code, &result.error);

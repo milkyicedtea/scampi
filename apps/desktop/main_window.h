@@ -25,13 +25,13 @@ class MainWindow : public QMainWindow {
     Q_OBJECT
 
 public:
-    explicit MainWindow(const QString &databasePath = {}, QWidget *parent = nullptr);
+    explicit MainWindow(QString databasePath = {}, QWidget *parent = nullptr);
     ~MainWindow() override;
 
     void loadSnapshot();
-    int connectionCount() const;
-    QString databasePath() const;
-    bool isLightTheme() const;
+    [[nodiscard]] int connectionCount() const;
+    [[nodiscard]] QString databasePath() const;
+    [[nodiscard]] bool isLightTheme() const;
 
 private:
     void setupUi();
@@ -56,7 +56,7 @@ private:
     void updateSessionStatus();
     void updateTailscaleButton();
     void applyMenuIcons();
-    const ConnectionRecord *findConnection(qint64 id) const;
+    [[nodiscard]] const ConnectionRecord *findConnection(qint64 id) const;
     void newConnection();
     void editConnection(qint64 id);
     void openSftp(qint64 id);
@@ -70,7 +70,7 @@ private:
     bool demoteTerminalToSftp(TerminalTab *terminal);
     void showSftpTab(ScampiSsh *session, const QString &name);
     void closeSftpOnlySession(TerminalTab *terminal);
-    bool hasConnectedSession(qint64 id) const;
+    [[nodiscard]] bool hasConnectedSession(qint64 id) const;
     void openTunnelDialog();
     void openBitwardenDialog();
     void syncBitwardenInBackground();
@@ -91,7 +91,7 @@ private:
     void closeTabsForConnection(qint64 id);
     void restoreLastSession();
     void saveLastSession();
-    int activeSessionCount() const;
+    [[nodiscard]] int activeSessionCount() const;
     void pollReachability();
     void refreshReachability();
     void syncDashboardReachability();

@@ -15,7 +15,7 @@ struct CrashDialogInvocation {
 
 // Parses the crash-dialog invocation from the raw process arguments. Returns
 // an invalid invocation for a normal start.
-CrashDialogInvocation parseCrashDialogInvocation(int argc, char *argv[]);
+CrashDialogInvocation parseCrashDialogInvocation(int argc, char **argv);
 
 // Applies the crash dialog theme and runs it. `main` returns this value.
 int runCrashDialog(const CrashDialogInvocation &invocation);

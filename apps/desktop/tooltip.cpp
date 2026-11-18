@@ -77,7 +77,7 @@ QPoint tooltipPosition(const QSize &size, const QPoint &globalPosition) {
     }
     x = qMax(area.left(), qMin(x, area.right() - size.width() + 1));
     y = qMax(area.top(), qMin(y, area.bottom() - size.height() + 1));
-    return QPoint(x, y);
+    return {x, y};
 }
 
 // Tracks the widget that owns the tooltip under the cursor and resets the
@@ -89,7 +89,7 @@ public:
         : QObject(parent) {
         m_delay.setSingleShot(true);
         m_delay.setInterval(kShowDelayMs);
-        connect(&m_delay, &QTimer::timeout, this, [this]() {
+        connect(&m_delay, &QTimer::timeout, this, [this] {
             if (m_hoverOwner.isNull()) {
                 return;
             }
@@ -163,7 +163,7 @@ private:
         }
         m_hoverOwner = tip.owner;
         m_hoverIndex = tip.index;
-        m_destroyed = connect(tip.owner, &QObject::destroyed, this, [this]() { reset(); });
+        m_destroyed = connect(tip.owner, &QObject::destroyed, this, [this] { reset(); });
         m_delay.start();
     }
 
@@ -176,7 +176,7 @@ private:
         m_delay.stop();
         m_hoverOwner = nullptr;
         m_hoverIndex = QModelIndex();
-        if (m_destroyed) {
+        if (m_destroyed != nullptr) {
             disconnect(m_destroyed);
             m_destroyed = {};
         }

@@ -19,9 +19,9 @@ class BitwardenDialog : public QDialog {
 public:
     explicit BitwardenDialog(const SettingsRecord &settings, QWidget *parent = nullptr);
 
-    bool cloud() const;
-    QString serverUrl() const;
-    QString email() const;
+    [[nodiscard]] bool cloud() const;
+    [[nodiscard]] QString serverUrl() const;
+    [[nodiscard]] QString email() const;
 
 signals:
     void syncCompleted();

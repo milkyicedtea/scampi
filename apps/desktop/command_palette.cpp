@@ -3,10 +3,11 @@
 #include <QLineEdit>
 #include <QListWidget>
 #include <QVBoxLayout>
+#include <utility>
 
-CommandPaletteDialog::CommandPaletteDialog(const Snapshot &snapshot, QWidget *parent)
+CommandPaletteDialog::CommandPaletteDialog(Snapshot snapshot, QWidget *parent)
     : QDialog(parent)
-    , m_snapshot(snapshot) {
+    , m_snapshot(std::move(snapshot)) {
     setWindowTitle(QStringLiteral("Comando rapido"));
     setMinimumSize(520, 380);
     setModal(true);
@@ -40,7 +41,7 @@ CommandPaletteDialog::CommandPaletteDialog(const Snapshot &snapshot, QWidget *pa
     }
 
     connect(m_search, &QLineEdit::textChanged, this, &CommandPaletteDialog::applyFilter);
-    connect(m_search, &QLineEdit::returnPressed, this, [this]() {
+    connect(m_search, &QLineEdit::returnPressed, this, [this] {
         if (m_list->currentItem() != nullptr) {
             accept();
         }

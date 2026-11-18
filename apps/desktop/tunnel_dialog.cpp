@@ -90,9 +90,14 @@ void TunnelDialog::setupUi() {
 
     m_table = new QTableWidget(this);
     m_table->setColumnCount(6);
-    m_table->setHorizontalHeaderLabels({QStringLiteral("Locale"), QStringLiteral("Remoto"), QStringLiteral("RX"),
-                                        QStringLiteral("TX"), QStringLiteral("Descrizione"),
-                                        QStringLiteral("Connessione")});
+    m_table->setHorizontalHeaderLabels({
+        QStringLiteral("Locale"),
+        QStringLiteral("Remoto"),
+        QStringLiteral("RX"),
+        QStringLiteral("TX"),
+        QStringLiteral("Descrizione"),
+        QStringLiteral("Connessione"),
+    });
     m_table->setSelectionBehavior(QAbstractItemView::SelectRows);
     m_table->setSelectionMode(QAbstractItemView::SingleSelection);
     m_table->setEditTriggers(QAbstractItemView::NoEditTriggers);
@@ -142,8 +147,14 @@ void TunnelDialog::addTunnel() {
         QMessageBox::critical(this, QStringLiteral("Errore tunnel"), error);
         return;
     }
-    m_entries.append(TunnelEntry{m_targets[index].session, m_targets[index].name, localPort, host,
-                                 m_remotePort->value(), m_description->text().trimmed()});
+    m_entries.append(TunnelEntry{
+        .session = m_targets[index].session,
+        .targetName = m_targets[index].name,
+        .localPort = localPort,
+        .remoteHost = host,
+        .remotePort = m_remotePort->value(),
+        .description = m_description->text().trimmed(),
+    });
     refreshTable();
     persistTunnels();
     m_status->setText(
@@ -199,8 +210,14 @@ void TunnelDialog::restoreTunnels() {
             lastError = error;
             continue;
         }
-        m_entries.append(TunnelEntry{m_targets.at(targetIndex).session, m_targets.at(targetIndex).name, localPort,
-                                     saved.remoteHost, saved.remotePort, saved.description});
+        m_entries.append(TunnelEntry{
+            .session = m_targets.at(targetIndex).session,
+            .targetName = m_targets.at(targetIndex).name,
+            .localPort = localPort,
+            .remoteHost = saved.remoteHost,
+            .remotePort = saved.remotePort,
+            .description = saved.description,
+        });
         restored++;
     }
     if (restored > 0) {

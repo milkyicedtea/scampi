@@ -147,7 +147,7 @@ ConnectionRecord parseConnection(const QJsonObject &object) {
     connection.jumpHostId = jump.isDouble() ? static_cast<qint64>(jump.toDouble()) : -1;
     for (const auto &value : object.value(QStringLiteral("review_marks")).toArray()) {
         const QJsonObject mark = value.toObject();
-        connection.reviewMarks.append({text(mark, "field"), text(mark, "reason")});
+        connection.reviewMarks.append({.field = text(mark, "field"), .reason = text(mark, "reason")});
     }
     return connection;
 }
@@ -830,8 +830,10 @@ void updateReachability(ScampiReachability *handle, const QVector<ConnectionReco
             {QStringLiteral("host"), connection.host},
             {QStringLiteral("port"), connection.port},
             {QStringLiteral("connection_type"), connection.connectionType},
-            {QStringLiteral("fingerprint"),
-             connection.fingerprint.isEmpty() ? QJsonValue(QJsonValue::Null) : QJsonValue(connection.fingerprint)},
+            {
+                QStringLiteral("fingerprint"),
+                connection.fingerprint.isEmpty() ? QJsonValue(QJsonValue::Null) : QJsonValue(connection.fingerprint),
+            },
         });
     }
     const QByteArray json = QJsonDocument(targets).toJson(QJsonDocument::Compact);
@@ -847,8 +849,8 @@ QVector<ReachabilityEvent> pollReachability(ScampiReachability *handle) {
     for (const auto &value : response.value(QStringLiteral("data")).toArray()) {
         const QJsonObject object = value.toObject();
         events.append(ReachabilityEvent{
-            static_cast<qint64>(object.value(QStringLiteral("id")).toDouble()),
-            parseReachability(object.value(QStringLiteral("status")).toString()),
+            .id = static_cast<qint64>(object.value(QStringLiteral("id")).toDouble()),
+            .status = parseReachability(object.value(QStringLiteral("status")).toString()),
         });
     }
     return events;

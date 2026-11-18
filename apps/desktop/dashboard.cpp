@@ -22,6 +22,7 @@
 #include <QVBoxLayout>
 
 #include <algorithm>
+#include <array>
 #include <functional>
 
 namespace {
@@ -160,7 +161,7 @@ public:
         }
     }
 
-    QString text() const { return m_label != nullptr ? m_label->text() : QString(); }
+    [[nodiscard]] QString text() const { return m_label != nullptr ? m_label->text() : QString(); }
 
 protected:
     void mouseReleaseEvent(QMouseEvent *event) override {
@@ -173,7 +174,7 @@ protected:
         // Same as ConnectionCard: never run app actions inside the widget's
         // own event dispatch, because they may rebuild this chip away.
         auto callback = m_onClick;
-        QTimer::singleShot(0, [callback = std::move(callback)]() { callback(); });
+        QTimer::singleShot(0, [callback = std::move(callback)] { callback(); });
     }
 
 private:
@@ -223,9 +224,12 @@ public:
         auto *avatar = new QLabel(this);
         avatar->setFixedSize(38, 38);
         avatar->setAlignment(Qt::AlignCenter);
-        const QString iconName = danger
-            ? QStringLiteral("alert-triangle")
-            : (proto == QStringLiteral("RDP") ? QStringLiteral("monitor") : QStringLiteral("terminal"));
+        QString iconName = QStringLiteral("terminal");
+        if (danger) {
+            iconName = QStringLiteral("alert-triangle");
+        } else if (proto == QStringLiteral("RDP")) {
+            iconName = QStringLiteral("monitor");
+        }
         avatar->setPixmap(cardAvatarPixmap(iconName, accent, dotColor, palette));
         avatar->setStyleSheet(QStringLiteral("background: transparent;"));
         top->addWidget(avatar, 0, Qt::AlignTop);
@@ -287,7 +291,7 @@ public:
             dismiss->setStyleSheet(QStringLiteral("QToolButton { border: none; background: transparent; "
                                                   "color: %1; } QToolButton:hover { color: %2; }")
                                        .arg(palette.overlay0, palette.text));
-            connect(dismiss, &QToolButton::clicked, this, [callback = onDismiss]() { callback(); });
+            connect(dismiss, &QToolButton::clicked, this, [callback = onDismiss] { callback(); });
             rightTop->addWidget(dismiss);
         }
         right->addLayout(rightTop);
@@ -319,7 +323,7 @@ public:
         }
     }
 
-    QLabel *subtitleLabel() const { return m_subtitle; }
+    [[nodiscard]] QLabel *subtitleLabel() const { return m_subtitle; }
 
 protected:
     void mouseReleaseEvent(QMouseEvent *event) override {
@@ -334,7 +338,7 @@ protected:
         // event first; capturing it by value keeps it alive if the card dies.
         auto callback = m_onClick;
         const qint64 id = m_id;
-        QTimer::singleShot(0, [callback = std::move(callback), id]() { callback(id); });
+        QTimer::singleShot(0, [callback = std::move(callback), id] { callback(id); });
     }
 
 private:
@@ -411,7 +415,7 @@ DashboardWidget::DashboardWidget(QWidget *parent)
 
     m_spinTimer = new QTimer(this);
     m_spinTimer->setInterval(30);
-    connect(m_spinTimer, &QTimer::timeout, this, [this]() {
+    connect(m_spinTimer, &QTimer::timeout, this, [this] {
         if (m_refreshIcon.isNull() || m_refreshButton == nullptr) {
             return;
         }
@@ -436,7 +440,7 @@ DashboardWidget::DashboardWidget(QWidget *parent)
     body->setContentsMargins(0, 4, 6, 4);
     body->setSpacing(8);
 
-    const QString titles[] = {
+    const std::array titles = {
         QStringLiteral("SESSIONI APERTE"),
         QStringLiteral("PREFERITI"),
         QStringLiteral("RAGGIUNGIBILI"),
@@ -651,7 +655,7 @@ void DashboardWidget::setNetworkInfo(const NetworkInfoRecord &network) {
     }
     m_chipLayout->addWidget(new NetworkChip(
         QStringLiteral("shield"), label, color, tailscaleTooltip(network.tailscaleState),
-        [this]() { emit tailscaleToggleRequested(); }, this));
+        [this] { emit tailscaleToggleRequested(); }, this));
 }
 
 void DashboardWidget::updateMetaLabel() {
@@ -691,11 +695,11 @@ QString DashboardWidget::groupColor(qint64 groupId, int index) const {
             break;
         }
     }
-    const QString colors[] = {
+    const std::array colors = {
         m_palette.lavender, m_palette.sky, m_palette.green,    m_palette.peach,
         m_palette.mauve,    m_palette.red, m_palette.sapphire, m_palette.yellow,
     };
-    return colors[index % 8];
+    return colors[static_cast<size_t>(index) % colors.size()];
 }
 
 void DashboardWidget::setSection(int index, const QString &title, int count, bool visible) {
@@ -755,8 +759,8 @@ void DashboardWidget::rebuild() {
             pinned.append(&connection);
         }
     }
-    std::sort(pinned.begin(), pinned.end(),
-              [](const auto *left, const auto *right) { return left->name.toLower() < right->name.toLower(); });
+    std::ranges::sort(pinned,
+                      [](const auto *left, const auto *right) { return left->name.toLower() < right->name.toLower(); });
     index = 0;
     for (const ConnectionRecord *connection : pinned) {
         auto *card = new ConnectionCard(
@@ -774,8 +778,8 @@ void DashboardWidget::rebuild() {
             online.append(&connection);
         }
     }
-    std::sort(online.begin(), online.end(),
-              [](const auto *left, const auto *right) { return left->name.toLower() < right->name.toLower(); });
+    std::ranges::sort(online,
+                      [](const auto *left, const auto *right) { return left->name.toLower() < right->name.toLower(); });
     index = 0;
     for (const ConnectionRecord *connection : online) {
         auto *card = new ConnectionCard(
@@ -806,7 +810,7 @@ void DashboardWidget::rebuild() {
         }
         std::function<void()> onDismiss;
         if (!mismatch) {
-            onDismiss = [this, id = connection.id]() { emit dismissErrorRequested(id); };
+            onDismiss = [this, id = connection.id] { emit dismissErrorRequested(id); };
         }
         auto *card = new ConnectionCard(
             connection, groupName(connection.group), groupColor(connection.group, index), m_palette, message,

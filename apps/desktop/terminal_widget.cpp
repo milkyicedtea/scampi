@@ -58,12 +58,12 @@ constexpr uint16_t FlagDottedUnderline = 0x2000;
 constexpr uint16_t FlagDashedUnderline = 0x4000;
 constexpr uint16_t FlagAllUnderlines =
     FlagUnderline | FlagDoubleUnderline | FlagUndercurl | FlagDottedUnderline | FlagDashedUnderline;
-constexpr uint32_t ModeAppCursor = 1u << 1;
-constexpr uint32_t ModeMouseClick = 1u << 3;
-constexpr uint32_t ModeBracketedPaste = 1u << 4;
-constexpr uint32_t ModeSgrMouse = 1u << 5;
-constexpr uint32_t ModeMouseMotion = 1u << 6;
-constexpr uint32_t ModeMouseDrag = 1u << 13;
+constexpr uint32_t ModeAppCursor = 1U << 1;
+constexpr uint32_t ModeMouseClick = 1U << 3;
+constexpr uint32_t ModeBracketedPaste = 1U << 4;
+constexpr uint32_t ModeSgrMouse = 1U << 5;
+constexpr uint32_t ModeMouseMotion = 1U << 6;
+constexpr uint32_t ModeMouseDrag = 1U << 13;
 constexpr qint64 MaxPasteBytes = 32LL * 1024 * 1024;
 constexpr int MaxPasteFiles = 10;
 
@@ -115,17 +115,31 @@ struct TerminalPaletteSpec {
 TerminalPaletteSpec terminalPaletteSpec(TerminalColorSource source, const QString &schemeName, const Palette &palette) {
     switch (source) {
     case TerminalColorSource::Theme:
-        return TerminalPaletteSpec{palette.ansi, palette.terminalForeground, palette.terminalBackground,
-                                   palette.terminalCursor};
+        return TerminalPaletteSpec{
+            .ansi = palette.ansi,
+            .foreground = palette.terminalForeground,
+            .background = palette.terminalBackground,
+            .cursor = palette.terminalCursor,
+        };
     case TerminalColorSource::Scheme:
         if (const TerminalScheme *scheme = findTerminalScheme(schemeName)) {
-            return TerminalPaletteSpec{scheme->ansi, scheme->foreground, scheme->background, scheme->cursor};
+            return TerminalPaletteSpec{
+                .ansi = scheme->ansi,
+                .foreground = scheme->foreground,
+                .background = scheme->background,
+                .cursor = scheme->cursor,
+            };
         }
         break;
     case TerminalColorSource::Standard:
         break;
     }
-    return TerminalPaletteSpec{StandardAnsiColors, 0xe5e5e5, 0x000000, 0xffffff};
+    return TerminalPaletteSpec{
+        .ansi = StandardAnsiColors,
+        .foreground = 0xe5e5e5,
+        .background = 0x000000,
+        .cursor = 0xffffff,
+    };
 }
 
 QString sanitizePasteName(const QString &name) {
@@ -186,9 +200,9 @@ QByteArray clipboardImagePng(const QMimeData *mime) {
     if (!mime->hasImage()) {
         return {};
     }
-    QImage image = qvariant_cast<QImage>(mime->imageData());
+    auto image = qvariant_cast<QImage>(mime->imageData());
     if (image.isNull()) {
-        const QPixmap pixmap = qvariant_cast<QPixmap>(mime->imageData());
+        const auto pixmap = qvariant_cast<QPixmap>(mime->imageData());
         image = pixmap.toImage();
     }
     if (image.isNull()) {
@@ -208,12 +222,8 @@ bool clipboardHasImageOrFiles(const QMimeData *mime) {
     if (mime->hasImage() || mime->hasFormat(QStringLiteral("image/png"))) {
         return true;
     }
-    for (const QUrl &url : mime->urls()) {
-        if (url.isLocalFile() && QFileInfo(url.toLocalFile()).isFile()) {
-            return true;
-        }
-    }
-    return false;
+    return std::ranges::any_of(
+        mime->urls(), [](const QUrl &url) { return url.isLocalFile() && QFileInfo(url.toLocalFile()).isFile(); });
 }
 
 QString shellQuote(const QString &value) {
@@ -295,8 +305,8 @@ QVector<PasteUploadItem> pasteItemsFromMime(const QMimeData *mime, QString *labe
 }
 
 QColor colorFromRgb(uint32_t value) {
-    return QColor(static_cast<int>((value >> 16) & 0xff), static_cast<int>((value >> 8) & 0xff),
-                  static_cast<int>(value & 0xff));
+    return {static_cast<int>((value >> 16) & 0xff), static_cast<int>((value >> 8) & 0xff),
+            static_cast<int>(value & 0xff)};
 }
 
 QString cellText(uint32_t codepoint) {
@@ -304,25 +314,25 @@ QString cellText(uint32_t codepoint) {
         return {};
     }
     if (codepoint <= 0xffff) {
-        return QString(static_cast<QChar>(codepoint));
+        return {static_cast<QChar>(codepoint)};
     }
     return QString::fromUcs4(reinterpret_cast<const char32_t *>(&codepoint), 1);
 }
 
 QByteArray keySequence(const char *normal, const char *application, bool appCursor) {
-    return QByteArray(appCursor ? application : normal);
+    return {appCursor ? application : normal};
 }
 
 } // namespace
 
-TerminalWidget::TerminalWidget(const ConnectionRecord &connection, const QString &password, const QString &passphrase,
-                               const JumpHostRecord &jump, const Palette &palette, QWidget *parent)
+TerminalWidget::TerminalWidget(ConnectionRecord connection, QString password, QString passphrase, JumpHostRecord jump,
+                               Palette palette, QWidget *parent)
     : QWidget(parent)
-    , m_connection(connection)
-    , m_password(password)
-    , m_passphrase(passphrase)
-    , m_jump(jump)
-    , m_palette(palette) {
+    , m_connection(std::move(connection))
+    , m_password(std::move(password))
+    , m_passphrase(std::move(passphrase))
+    , m_jump(std::move(jump))
+    , m_palette(std::move(palette)) {
     setAttribute(Qt::WA_OpaquePaintEvent);
     setAttribute(Qt::WA_InputMethodEnabled);
     setFocusPolicy(Qt::StrongFocus);
@@ -348,7 +358,7 @@ TerminalWidget::TerminalWidget(const ConnectionRecord &connection, const QString
 
     m_cursorBlinkTimer = new QTimer(this);
     m_cursorBlinkTimer->setInterval(530);
-    connect(m_cursorBlinkTimer, &QTimer::timeout, this, [this]() {
+    connect(m_cursorBlinkTimer, &QTimer::timeout, this, [this] {
         m_cursorBlinkVisible = !m_cursorBlinkVisible;
         if (m_frame != nullptr && m_frame->cursor_row >= 0) {
             const QFontMetrics metrics(m_font);
@@ -477,13 +487,13 @@ void TerminalWidget::poll() {
             m_sessionStartedAt = QDateTime::currentMSecsSinceEpoch();
             emit connectionStateChanged(true);
         }
-        uint8_t buffer[8192];
+        std::array<uint8_t, 8192> buffer{};
         while (true) {
-            const intptr_t count = scampi_ssh_read(m_ssh, buffer, sizeof(buffer));
+            const intptr_t count = scampi_ssh_read(m_ssh, buffer.data(), buffer.size());
             if (count <= 0) {
                 break;
             }
-            scampi_terminal_feed(m_terminal, buffer, static_cast<size_t>(count));
+            scampi_terminal_feed(m_terminal, buffer.data(), static_cast<size_t>(count));
         }
         m_status.clear();
         break;
@@ -512,7 +522,7 @@ void TerminalWidget::poll() {
                 m_status = QStringLiteral("Passphrase richiesta per %1…").arg(QFileInfo(keyPath).fileName());
                 update();
                 // Leave the polling callback before opening a modal prompt.
-                QTimer::singleShot(0, this, [this, id = m_connection.id, keyPath, jumpHost]() {
+                QTimer::singleShot(0, this, [this, id = m_connection.id, keyPath, jumpHost] {
                     emit passphraseRequired(id, keyPath, jumpHost);
                 });
                 return;
@@ -619,7 +629,7 @@ QRect TerminalWidget::frameDamage(const ScampiFrame *previous, const ScampiFrame
     int maxColumn = -1;
     for (size_t row = 0; row < current->rows; ++row) {
         for (size_t column = 0; column < current->cols; ++column) {
-            const size_t index = row * current->cols + column;
+            const size_t index = (row * current->cols) + column;
             if (index >= current->cell_count || index >= previous->cell_count) {
                 continue;
             }
@@ -638,7 +648,7 @@ QRect TerminalWidget::frameDamage(const ScampiFrame *previous, const ScampiFrame
         previous->cursor_col != current->cursor_col || previous->cursor_visible != current->cursor_visible ||
         previous->cursor_shape != current->cursor_shape;
     const auto includeCursor = [&](const ScampiFrame *frame) {
-        if (frame->cursor_visible && frame->cursor_row >= 0 && static_cast<size_t>(frame->cursor_row) < frame->rows &&
+        if (frame->cursor_visible && frame->cursor_row >= 0 && std::cmp_less(frame->cursor_row, frame->rows) &&
             frame->cursor_col < frame->cols) {
             minRow = std::min(minRow, frame->cursor_row);
             maxRow = std::max(maxRow, frame->cursor_row);
@@ -653,8 +663,8 @@ QRect TerminalWidget::frameDamage(const ScampiFrame *previous, const ScampiFrame
     if (maxRow < 0) {
         return {};
     }
-    return QRect(minColumn * cellWidth, minRow * cellHeight, (maxColumn - minColumn + 1) * cellWidth,
-                 (maxRow - minRow + 1) * cellHeight);
+    return {minColumn * cellWidth, minRow * cellHeight, (maxColumn - minColumn + 1) * cellWidth,
+            (maxRow - minRow + 1) * cellHeight};
 }
 
 void TerminalWidget::retryWithPassphrase(const QString &passphrase, bool jumpHost) {
@@ -756,7 +766,7 @@ QSize TerminalWidget::terminalSize() const {
     const QFontMetrics metrics(m_font);
     const int cellWidth = std::max(1, metrics.horizontalAdvance(QChar('M')));
     const int cellHeight = std::max(1, metrics.height());
-    return QSize(std::max(2, width() / cellWidth), std::max(1, height() / cellHeight));
+    return {std::max(2, width() / cellWidth), std::max(1, height() / cellHeight)};
 }
 
 void TerminalWidget::resizeTerminal() {
@@ -857,7 +867,7 @@ void TerminalWidget::paintEvent(QPaintEvent *event) {
 
     for (int row = firstRow; row <= lastRow; ++row) {
         for (int column = firstColumn; column <= lastColumn; ++column) {
-            const size_t index = static_cast<size_t>(row) * m_frame->cols + static_cast<size_t>(column);
+            const size_t index = (static_cast<size_t>(row) * m_frame->cols) + static_cast<size_t>(column);
             if (index >= m_frame->cell_count) {
                 break;
             }
@@ -888,13 +898,13 @@ void TerminalWidget::paintEvent(QPaintEvent *event) {
         }
     }
 
-    const bool cursorVisible = m_frame->cursor_visible && (!hasFocus() || m_cursorBlinkVisible);
-    if (cursorVisible && m_frame->cursor_row >= 0 && static_cast<size_t>(m_frame->cursor_row) < m_frame->rows &&
+    const bool cursorVisible = (m_frame->cursor_visible != 0U) && (!hasFocus() || m_cursorBlinkVisible);
+    if (cursorVisible && m_frame->cursor_row >= 0 && std::cmp_less(m_frame->cursor_row, m_frame->rows) &&
         m_frame->cursor_col < m_frame->cols) {
         const QRectF cursorRect(m_frame->cursor_col * cellWidth, m_frame->cursor_row * cellHeight, cellWidth,
                                 cellHeight);
         const QColor cursorColor = colorFromRgb(m_terminalCursor);
-        const size_t index = static_cast<size_t>(m_frame->cursor_row) * m_frame->cols + m_frame->cursor_col;
+        const size_t index = (static_cast<size_t>(m_frame->cursor_row) * m_frame->cols) + m_frame->cursor_col;
         const bool hasCell = index < m_frame->cell_count && m_frame->cells[index].ch > 32;
         switch (m_frame->cursor_shape) {
         case 1: // underline
@@ -941,9 +951,9 @@ void TerminalWidget::paintEvent(QPaintEvent *event) {
 }
 
 QPixmap TerminalWidget::glyphPixmap(uint32_t codepoint, const QColor &foreground, quint16 flags) {
-    quint64 key = static_cast<quint64>(codepoint);
-    key = key * 0x9e3779b97f4a7c15ULL ^ static_cast<quint64>(foreground.rgba());
-    key = key * 0x100000001b3ULL ^ static_cast<quint64>(flags);
+    auto key = static_cast<quint64>(codepoint);
+    key = (key * 0x9e3779b97f4a7c15ULL) ^ static_cast<quint64>(foreground.rgba());
+    key = (key * 0x100000001b3ULL) ^ static_cast<quint64>(flags);
     const auto found = m_glyphCache.constFind(key);
     if (found != m_glyphCache.constEnd()) {
         return found.value();
@@ -989,12 +999,12 @@ QByteArray TerminalWidget::encodeKey(QKeyEvent *event) const {
     const Qt::KeyboardModifiers modifiers = event->modifiers();
     const int key = event->key();
 
-    if ((modifiers & Qt::ControlModifier) && !(modifiers & Qt::AltModifier)) {
+    if (((modifiers & Qt::ControlModifier) != 0U) && !(modifiers & Qt::AltModifier)) {
         if (key >= Qt::Key_A && key <= Qt::Key_Z) {
-            return QByteArray(1, static_cast<char>(key - Qt::Key_A + 1));
+            return {1, static_cast<char>(key - Qt::Key_A + 1)};
         }
         if (key == Qt::Key_Space) {
-            return QByteArray(1, '\0');
+            return {1, '\0'};
         }
     }
 
@@ -1011,11 +1021,11 @@ QByteArray TerminalWidget::encodeKey(QKeyEvent *event) const {
     case Qt::Key_Backspace:
         return prefix + QByteArray("\x7f");
     case Qt::Key_Tab:
-        return (modifiers & Qt::ShiftModifier) ? QByteArray("\x1b[Z") : QByteArray("\t");
+        return ((modifiers & Qt::ShiftModifier) != 0U) ? QByteArray("\x1b[Z") : QByteArray("\t");
     case Qt::Key_Backtab:
-        return QByteArray("\x1b[Z");
+        return {"\x1b[Z"};
     case Qt::Key_Escape:
-        return QByteArray("\x1b");
+        return {"\x1b"};
     case Qt::Key_Up:
         return prefix + keySequence("\x1b[A", "\x1bOA", appCursor);
     case Qt::Key_Down:
@@ -1075,7 +1085,7 @@ bool TerminalWidget::focusNextPrevChild(bool /*next*/) { return false; }
 void TerminalWidget::keyPressEvent(QKeyEvent *event) {
     resetCursorBlink();
     const Qt::KeyboardModifiers modifiers = event->modifiers();
-    if ((modifiers & Qt::ControlModifier) && (modifiers & Qt::ShiftModifier)) {
+    if (((modifiers & Qt::ControlModifier) != 0U) && ((modifiers & Qt::ShiftModifier) != 0U)) {
         switch (event->key()) {
         case Qt::Key_C:
             copySelection();
@@ -1089,7 +1099,7 @@ void TerminalWidget::keyPressEvent(QKeyEvent *event) {
             break;
         }
     }
-    if ((modifiers & Qt::ControlModifier) && !(modifiers & Qt::ShiftModifier) && event->key() == Qt::Key_V &&
+    if (((modifiers & Qt::ControlModifier) != 0U) && !(modifiers & Qt::ShiftModifier) && event->key() == Qt::Key_V &&
         clipboardHasImageOrFiles(QGuiApplication::clipboard()->mimeData())) {
         // Ctrl+V keeps sending ^V for plain text, but images and local files
         // are uploaded and replaced by their remote path.
@@ -1159,11 +1169,11 @@ void TerminalWidget::mouseMoveEvent(QMouseEvent *event) {
     if (remoteMouseMode()) {
         const Qt::MouseButtons buttons = event->buttons();
         int button = -1;
-        if (buttons & Qt::LeftButton) {
+        if ((buttons & Qt::LeftButton) != 0U) {
             button = 0;
-        } else if (buttons & Qt::MiddleButton) {
+        } else if ((buttons & Qt::MiddleButton) != 0U) {
             button = 1;
-        } else if (buttons & Qt::RightButton) {
+        } else if ((buttons & Qt::RightButton) != 0U) {
             button = 2;
         }
         if (button >= 0) {
@@ -1389,7 +1399,7 @@ void TerminalWidget::startPasteUpload(const QVector<PasteUploadItem> &items, con
     ScampiSsh *session = m_ssh;
     auto *watcher = new QFutureWatcher<PasteResult>(this);
     m_pasteWatchers.append(watcher);
-    connect(watcher, &QFutureWatcher<PasteResult>::finished, this, [this, watcher]() {
+    connect(watcher, &QFutureWatcher<PasteResult>::finished, this, [this, watcher] {
         const PasteResult result = watcher->result();
         m_pasteWatchers.removeAll(watcher);
         watcher->deleteLater();
@@ -1410,7 +1420,7 @@ void TerminalWidget::startPasteUpload(const QVector<PasteUploadItem> &items, con
                               : QStringLiteral("Caricati %1 file").arg(result.paths.size()),
                           false);
     });
-    watcher->setFuture(QtConcurrent::run([session, items]() {
+    watcher->setFuture(QtConcurrent::run([session, items] {
         PasteResult result;
         result.paths = pasteUpload(session, items, &result.error);
         return result;
@@ -1450,13 +1460,13 @@ void TerminalWidget::sendMouseEvent(QMouseEvent *event, int button, bool release
     const int column = cell.x() + 1;
     const int row = cell.y() + 1;
     int modifiers = 0;
-    if (event->modifiers() & Qt::ShiftModifier) {
+    if ((event->modifiers() & Qt::ShiftModifier) != 0U) {
         modifiers |= 4;
     }
-    if (event->modifiers() & Qt::AltModifier) {
+    if ((event->modifiers() & Qt::AltModifier) != 0U) {
         modifiers |= 8;
     }
-    if (event->modifiers() & Qt::ControlModifier) {
+    if ((event->modifiers() & Qt::ControlModifier) != 0U) {
         modifiers |= 16;
     }
     const bool sgr = (m_frame->modes & ModeSgrMouse) != 0;
