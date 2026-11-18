@@ -46,7 +46,7 @@ QString formatSize(qint64 size) {
     if (size < 1024) {
         return QStringLiteral("%1 B").arg(size);
     }
-    if (size < 1024 * 1024) {
+    if (size < 1024LL * 1024) {
         return QStringLiteral("%1 KB").arg(size / 1024.0, 0, 'f', 1);
     }
     if (size < 1024LL * 1024 * 1024) {
@@ -765,7 +765,7 @@ void SftpBrowserWidget::startNextTransfers() {
             if (!startSftpTransfer(session, slot, upload, source, destination, transfer, &error)) {
                 TransferStatus status;
                 status.done = true;
-                status.error = error;
+                status.error = std::move(error);
                 return status;
             }
             try {

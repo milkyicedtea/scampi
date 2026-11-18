@@ -89,7 +89,7 @@ QVector<TerminalStatsSection> parseStats(const QString &raw, const Palette &p, q
         return p.red;
     };
     const auto fmtNet = [](qint64 bps) {
-        if (bps >= 1024 * 1024) {
+        if (bps >= 1024LL * 1024) {
             return QStringLiteral("%1M").arg(bps / 1024.0 / 1024.0, 0, 'f', 1);
         }
         if (bps >= 1024) {

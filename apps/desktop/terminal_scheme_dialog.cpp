@@ -122,6 +122,8 @@ TerminalSchemeDialog::TerminalSchemeDialog(const Palette &palette, const QString
     auto *buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, this);
     layout->addWidget(buttons);
 
+    // QListWidget owns the items created below; the analyzer cannot see that.
+    // NOLINTNEXTLINE(clang-analyzer-cplusplus.NewDeleteLeaks)
     for (const TerminalScheme &scheme : terminalSchemes()) {
         auto *item = new QListWidgetItem(scheme.name, m_list);
         if (!scheme.author.isEmpty()) {

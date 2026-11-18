@@ -186,7 +186,7 @@ public:
     ConnectionCard(const ConnectionRecord &connection, const QString &groupName, const QString &groupColor,
                    const Palette &palette, const QString &subtitle, const QString &subtitleColor, const QString &badge,
                    const QString &badgeColor, const QString &dotColor, bool danger, std::function<void(qint64)> onClick,
-                   std::function<void()> onDismiss = {}, QWidget *parent = nullptr)
+                   const std::function<void()> &onDismiss = {}, QWidget *parent = nullptr)
         : QFrame(parent)
         , m_id(connection.id)
         , m_onClick(std::move(onClick)) {

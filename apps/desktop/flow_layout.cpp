@@ -19,7 +19,7 @@ FlowLayout::FlowLayout(QWidget *parent, int margin, int horizontalSpacing, int v
 }
 
 FlowLayout::~FlowLayout() {
-    while (QLayoutItem *item = takeAt(0)) {
+    while (QLayoutItem *item = FlowLayout::takeAt(0)) {
         delete item;
     }
 }

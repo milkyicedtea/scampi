@@ -302,7 +302,7 @@ void ConnectionDialog::populate(const QJsonObject &data) {
 
 void ConnectionDialog::showReviewMarks(const QJsonArray &marks) {
     QVector<ReviewMarkRecord> records;
-    for (const QJsonValue &value : marks) {
+    for (const auto &value : marks) {
         const QJsonObject mark = value.toObject();
         records.append(
             {mark.value(QStringLiteral("field")).toString(), mark.value(QStringLiteral("reason")).toString()});

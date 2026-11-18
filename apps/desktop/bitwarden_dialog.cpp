@@ -141,7 +141,7 @@ void BitwardenDialog::runSync() {
         const int pushed = result.data.value(QStringLiteral("pushed")).toInt();
         const int pulled = result.data.value(QStringLiteral("pulled")).toInt();
         m_log->append(QStringLiteral("Invio: %1  Ricezione: %2").arg(pushed).arg(pulled));
-        for (const QJsonValue &error : result.data.value(QStringLiteral("errors")).toArray()) {
+        for (const auto &error : result.data.value(QStringLiteral("errors")).toArray()) {
             m_log->append(QStringLiteral("Attenzione: %1").arg(error.toString()));
         }
         m_password->clear();

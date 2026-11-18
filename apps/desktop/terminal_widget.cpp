@@ -64,7 +64,7 @@ constexpr uint32_t ModeBracketedPaste = 1u << 4;
 constexpr uint32_t ModeSgrMouse = 1u << 5;
 constexpr uint32_t ModeMouseMotion = 1u << 6;
 constexpr uint32_t ModeMouseDrag = 1u << 13;
-constexpr qint64 MaxPasteBytes = 32 * 1024 * 1024;
+constexpr qint64 MaxPasteBytes = 32LL * 1024 * 1024;
 constexpr int MaxPasteFiles = 10;
 
 struct PasteResult {
@@ -92,7 +92,7 @@ QFont glyphFont(const QFont &terminalFont, uint32_t codepoint, quint16 flags) {
         nerd.setPointSizeF(pointSize);
         nerd.setStyleHint(QFont::Monospace);
         if (QRawFont::fromFont(nerd).supportsCharacter(codepoint)) {
-            font = nerd;
+            font = std::move(nerd);
         }
     }
     font.setBold((flags & FlagBold) != 0);
@@ -679,7 +679,7 @@ void TerminalWidget::cancelPassphrasePrompt() {
 }
 
 QString TerminalWidget::failedPassphraseKeyPath(const QString &error, bool *jumpHost) const {
-    const QString jumpPath = m_jump.present ? m_jump.connection.keyPath : QString();
+    QString jumpPath = m_jump.present ? m_jump.connection.keyPath : QString();
     if (!jumpPath.isEmpty() && error.contains(jumpPath)) {
         *jumpHost = true;
         return jumpPath;

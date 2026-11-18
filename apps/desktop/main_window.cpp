@@ -1414,6 +1414,9 @@ void MainWindow::syncBitwardenInBackground() {
         result.insert(QStringLiteral("_error"), error);
         return result;
     }));
+    // The watcher is owned by this (QObject parent) and deleteLater()d when the
+    // future finishes; the analyzer cannot see either.
+    // NOLINTNEXTLINE(clang-analyzer-cplusplus.NewDeleteLeaks)
 }
 
 void MainWindow::openKeyManager() {
@@ -1578,7 +1581,7 @@ void MainWindow::saveLastSession() {
 
 void MainWindow::restoreLastSession() {
     const QJsonArray ids = ::lastSession();
-    for (const QJsonValue &value : ids) {
+    for (const auto &value : ids) {
         const qint64 id = static_cast<qint64>(value.toDouble());
         if (findConnection(id) != nullptr) {
             openConnection(id, true);
