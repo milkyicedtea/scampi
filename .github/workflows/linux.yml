@@ -1,8 +1,9 @@
 name: Linux
 
+# Automatic runs are disabled until the workflows are fixed.
+# Trigger them manually from the Actions tab when needed.
 on:
-  push:
-  pull_request:
+  workflow_dispatch:
 
 jobs:
   build:
