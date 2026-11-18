@@ -48,9 +48,7 @@ QPixmap dotPixmap(const QString &color) {
     return pixmap;
 }
 
-Reachability reachabilityOf(const QVariant &value) {
-    return static_cast<Reachability>(value.toInt());
-}
+Reachability reachabilityOf(const QVariant &value) { return static_cast<Reachability>(value.toInt()); }
 
 // Unverified SSH hosts answer but have no saved host key yet: they are online.
 bool isOnlineStatus(Reachability status) {
@@ -88,7 +86,8 @@ QString statusText(Reachability status) {
 
 class ConnectionTree : public QTreeWidget {
 public:
-    explicit ConnectionTree(QWidget *parent = nullptr) : QTreeWidget(parent) {}
+    explicit ConnectionTree(QWidget *parent = nullptr)
+        : QTreeWidget(parent) { }
 
     std::function<void(qint64, qint64)> connectionDropped;
 
@@ -141,7 +140,7 @@ protected:
 class ConnectionItemDelegate : public QStyledItemDelegate {
 public:
     explicit ConnectionItemDelegate(QObject *parent = nullptr)
-        : QStyledItemDelegate(parent) {}
+        : QStyledItemDelegate(parent) { }
 
     void setPalette(const Palette &palette) {
         m_palette = palette;
@@ -149,16 +148,14 @@ public:
         m_light = base.lightnessF() > 0.5;
     }
 
-    QSize sizeHint(const QStyleOptionViewItem &option,
-                   const QModelIndex &index) const override {
+    QSize sizeHint(const QStyleOptionViewItem &option, const QModelIndex &index) const override {
         QSize hint = QStyledItemDelegate::sizeHint(option, index);
         const int kind = index.data(KindRole).toInt();
         hint.setHeight(kind == GroupKind ? GroupRowHeight : ConnectionRowHeight);
         return hint;
     }
 
-    void paint(QPainter *painter, const QStyleOptionViewItem &option,
-               const QModelIndex &index) const override {
+    void paint(QPainter *painter, const QStyleOptionViewItem &option, const QModelIndex &index) const override {
         painter->save();
         painter->setRenderHint(QPainter::Antialiasing);
         switch (index.data(KindRole).toInt()) {
@@ -176,8 +173,7 @@ public:
     }
 
 private:
-    void paintConnection(QPainter *painter, const QStyleOptionViewItem &option,
-                         const QModelIndex &index) const {
+    void paintConnection(QPainter *painter, const QStyleOptionViewItem &option, const QModelIndex &index) const {
         const QRect rect = option.rect;
         const QRectF pill(rect.adjusted(2, 2, -8, -2));
         const bool selected = option.state & QStyle::State_Selected;
@@ -189,8 +185,7 @@ private:
             painter->setPen(Qt::NoPen);
             painter->setBrush(rowBackground);
             painter->drawRoundedRect(pill, 8.0, 8.0);
-            const QRectF accent(pill.left() + 1.0, pill.top() + 7.0, 3.0,
-                                pill.height() - 14.0);
+            const QRectF accent(pill.left() + 1.0, pill.top() + 7.0, 3.0, pill.height() - 14.0);
             painter->setBrush(QColor(m_palette.blue));
             painter->drawRoundedRect(accent, 1.5, 1.5);
         } else if (hovered) {
@@ -204,14 +199,10 @@ private:
         QString colorName = index.data(ColorRole).toString();
         QColor connectionColor(colorName);
         if (!connectionColor.isValid()) {
-            connectionColor = QColor(proto == QStringLiteral("RDP")
-                                         ? m_palette.mauve
-                                         : m_palette.blue);
+            connectionColor = QColor(proto == QStringLiteral("RDP") ? m_palette.mauve : m_palette.blue);
         }
 
-        const QRectF avatar(pill.left() + 8.0,
-                            rect.top() + (rect.height() - AvatarSize) / 2.0,
-                            AvatarSize, AvatarSize);
+        const QRectF avatar(pill.left() + 8.0, rect.top() + (rect.height() - AvatarSize) / 2.0, AvatarSize, AvatarSize);
         QColor avatarBackground(connectionColor);
         avatarBackground.setAlphaF(m_light ? 0.22 : 0.15);
         painter->setPen(Qt::NoPen);
@@ -223,14 +214,12 @@ private:
             pen.setCapStyle(Qt::RoundCap);
             painter->setPen(pen);
             painter->setBrush(Qt::NoBrush);
-            const QRectF monitor(avatar.left() + 8.0, avatar.top() + 8.5,
-                                 avatar.width() - 16.0, avatar.height() - 20.0);
+            const QRectF monitor(avatar.left() + 8.0, avatar.top() + 8.5, avatar.width() - 16.0,
+                                 avatar.height() - 20.0);
             painter->drawRoundedRect(monitor, 1.5, 1.5);
             const qreal baseY = monitor.bottom() + 3.5;
-            painter->drawLine(QPointF(monitor.center().x(), monitor.bottom()),
-                              QPointF(monitor.center().x(), baseY));
-            painter->drawLine(QPointF(monitor.center().x() - 3.5, baseY),
-                              QPointF(monitor.center().x() + 3.5, baseY));
+            painter->drawLine(QPointF(monitor.center().x(), monitor.bottom()), QPointF(monitor.center().x(), baseY));
+            painter->drawLine(QPointF(monitor.center().x() - 3.5, baseY), QPointF(monitor.center().x() + 3.5, baseY));
         } else {
             QFont glyphFont(QStringLiteral("JetBrains Mono"));
             glyphFont.setStyleHint(QFont::Monospace);
@@ -295,12 +284,9 @@ private:
 
         const qreal rightLimit = pill.right() - 8.0;
         const QString chipText = proto.isEmpty() ? QStringLiteral("SSH") : proto;
-        const QRectF chip(rightLimit - chipMetrics.horizontalAdvance(chipText) - 12.0,
-                          rect.top() + 8.0,
-                          chipMetrics.horizontalAdvance(chipText) + 12.0,
-                          chipMetrics.height() + 3.0);
-        QColor chipBackground(proto == QStringLiteral("RDP") ? m_palette.mauve
-                                                             : m_palette.blue);
+        const QRectF chip(rightLimit - chipMetrics.horizontalAdvance(chipText) - 12.0, rect.top() + 8.0,
+                          chipMetrics.horizontalAdvance(chipText) + 12.0, chipMetrics.height() + 3.0);
+        QColor chipBackground(proto == QStringLiteral("RDP") ? m_palette.mauve : m_palette.blue);
         painter->setPen(Qt::NoPen);
         QColor chipFill = chipBackground;
         chipFill.setAlphaF(0.12);
@@ -324,37 +310,29 @@ private:
             nameLimit -= 14.0;
         }
 
-        const qreal contentHeight =
-            nameMetrics.height() + 1.0 + metaMetrics.height();
+        const qreal contentHeight = nameMetrics.height() + 1.0 + metaMetrics.height();
         const qreal top = rect.top() + (rect.height() - contentHeight) / 2.0;
         const qreal nameBaseline = top + nameMetrics.ascent();
-        const qreal metaBaseline =
-            top + nameMetrics.height() + 1.0 + metaMetrics.ascent();
+        const qreal metaBaseline = top + nameMetrics.height() + 1.0 + metaMetrics.ascent();
 
         const QString name = index.data(Qt::DisplayRole).toString();
-        const QString elidedName = nameMetrics.elidedText(
-            name, Qt::ElideRight, qMax(20, static_cast<int>(nameLimit - textX)));
-        const bool offline =
-            (reach == Reachability::Unreachable || reach == Reachability::Mismatch) &&
-            !active;
+        const QString elidedName =
+            nameMetrics.elidedText(name, Qt::ElideRight, qMax(20, static_cast<int>(nameLimit - textX)));
+        const bool offline = (reach == Reachability::Unreachable || reach == Reachability::Mismatch) && !active;
         painter->setFont(nameFont);
         painter->setPen(QColor(offline ? m_palette.subtext0 : m_palette.text));
         painter->drawText(QPointF(textX, nameBaseline), elidedName);
 
         qreal cursorX = textX + nameMetrics.horizontalAdvance(elidedName);
         if (pinned) {
-            const QPixmap star =
-                themedPixmap(QStringLiteral("star"), m_palette.yellow, 11);
-            const qreal starY =
-                nameBaseline - nameMetrics.ascent() / 2.0 - 5.0;
+            const QPixmap star = themedPixmap(QStringLiteral("star"), m_palette.yellow, 11);
+            const qreal starY = nameBaseline - nameMetrics.ascent() / 2.0 - 5.0;
             painter->drawPixmap(QPointF(cursorX + 5.0, starY), star);
             cursorX += 16.0;
         }
         if (review) {
-            const QPixmap alert =
-                themedPixmap(QStringLiteral("alert-triangle"), m_palette.peach, 11);
-            const qreal alertY =
-                nameBaseline - nameMetrics.ascent() / 2.0 - 5.0;
+            const QPixmap alert = themedPixmap(QStringLiteral("alert-triangle"), m_palette.peach, 11);
+            const qreal alertY = nameBaseline - nameMetrics.ascent() / 2.0 - 5.0;
             painter->drawPixmap(QPointF(cursorX + 5.0, alertY), alert);
             cursorX += 16.0;
         }
@@ -372,23 +350,18 @@ private:
 
         const QString host = index.data(HostRole).toString();
         const QString user = index.data(UserRole).toString();
-        const QString meta = user.isEmpty()
-                                 ? host
-                                 : QStringLiteral("%1 · %2").arg(host, user);
-        const QString elidedMeta = metaMetrics.elidedText(
-            meta, Qt::ElideRight,
-            qMax(20, static_cast<int>(rightLimit - textX)));
+        const QString meta = user.isEmpty() ? host : QStringLiteral("%1 · %2").arg(host, user);
+        const QString elidedMeta =
+            metaMetrics.elidedText(meta, Qt::ElideRight, qMax(20, static_cast<int>(rightLimit - textX)));
         painter->setFont(metaFont);
         painter->setPen(QColor(m_palette.overlay0));
         painter->drawText(QPointF(textX, metaBaseline), elidedMeta);
     }
 
-    void paintGroup(QPainter *painter, const QStyleOptionViewItem &option,
-                    const QModelIndex &index) const {
+    void paintGroup(QPainter *painter, const QStyleOptionViewItem &option, const QModelIndex &index) const {
         const QRect rect = option.rect;
         const QRectF pill(rect.adjusted(2, 1, -8, -1));
-        const bool hovered = option.state &
-                             (QStyle::State_Selected | QStyle::State_MouseOver);
+        const bool hovered = option.state & (QStyle::State_Selected | QStyle::State_MouseOver);
         if (hovered) {
             painter->setPen(Qt::NoPen);
             painter->setBrush(QColor(m_palette.hoverRow));
@@ -405,12 +378,10 @@ private:
         const bool expanded = index.data(ExpandedRole).toBool();
         QPolygonF triangle;
         if (expanded) {
-            triangle << QPointF(cx - s, centerY - s / 1.5)
-                     << QPointF(cx + s, centerY - s / 1.5)
+            triangle << QPointF(cx - s, centerY - s / 1.5) << QPointF(cx + s, centerY - s / 1.5)
                      << QPointF(cx, centerY + s);
         } else {
-            triangle << QPointF(cx - s / 1.5, centerY - s)
-                     << QPointF(cx + s, centerY)
+            triangle << QPointF(cx - s / 1.5, centerY - s) << QPointF(cx + s, centerY)
                      << QPointF(cx - s / 1.5, centerY + s);
         }
         painter->drawPolygon(triangle);
@@ -427,9 +398,7 @@ private:
         }
         painter->setFont(nameFont);
         painter->setPen(groupColor);
-        painter->drawText(QPointF(cx + 10.0,
-                                  centerY + nameMetrics.ascent() / 2.0 - 1.0),
-                          name);
+        painter->drawText(QPointF(cx + 10.0, centerY + nameMetrics.ascent() / 2.0 - 1.0), name);
 
         const int count = index.data(CountRole).toInt();
         if (count > 0) {
@@ -438,15 +407,12 @@ private:
             chipFont.setPointSizeF(7.0);
             const QFontMetrics chipMetrics(chipFont);
             const int online = index.data(OnlineCountRole).toInt();
-            const QString label =
-                QStringLiteral("%1/%2").arg(online).arg(count);
+            const QString label = QStringLiteral("%1/%2").arg(online).arg(count);
             const qreal textWidth = chipMetrics.horizontalAdvance(label);
             const qreal chipHeight = chipMetrics.height() + 3.0;
-            const QRectF chip(pill.right() - textWidth - 18.0,
-                              centerY - chipHeight / 2.0, textWidth + 14.0,
+            const QRectF chip(pill.right() - textWidth - 18.0, centerY - chipHeight / 2.0, textWidth + 14.0,
                               chipHeight);
-            const QColor accent(online > 0 ? m_palette.green
-                                           : m_palette.overlay0);
+            const QColor accent(online > 0 ? m_palette.green : m_palette.overlay0);
             QColor chipFill = accent;
             chipFill.setAlphaF(0.13);
             painter->setPen(Qt::NoPen);
@@ -463,7 +429,8 @@ private:
 };
 
 ConnectionListWidget::ConnectionListWidget(QWidget *parent)
-    : QWidget(parent), m_palette(mochaPalette()) {
+    : QWidget(parent)
+    , m_palette(mochaPalette()) {
     auto *layout = new QVBoxLayout(this);
     layout->setContentsMargins(0, 0, 0, 0);
     layout->setSpacing(0);
@@ -528,10 +495,8 @@ ConnectionListWidget::ConnectionListWidget(QWidget *parent)
     m_openAllButton->setObjectName(QStringLiteral("openAllButton"));
     m_openAllButton->setFixedHeight(24);
     m_openAllButton->setCursor(Qt::PointingHandCursor);
-    m_openAllButton->setToolTip(
-        QStringLiteral("Apri shell per tutte le connessioni SSH raggiungibili"));
-    m_openAllButton->setIcon(
-        themedIcon(QStringLiteral("play"), m_palette.green, 11));
+    m_openAllButton->setToolTip(QStringLiteral("Apri shell per tutte le connessioni SSH raggiungibili"));
+    m_openAllButton->setIcon(themedIcon(QStringLiteral("play"), m_palette.green, 11));
     m_openAllButton->setIconSize(QSize(11, 11));
     m_onlineFilter->setIcon(QIcon(dotPixmap(m_palette.green)));
     m_onlineFilter->setIconSize(QSize(10, 10));
@@ -552,9 +517,8 @@ ConnectionListWidget::ConnectionListWidget(QWidget *parent)
     m_search->setObjectName(QStringLiteral("searchInput"));
     m_search->setPlaceholderText(QStringLiteral("Cerca connessioni…"));
     m_search->setClearButtonEnabled(true);
-    m_searchIconAction = m_search->addAction(
-        themedIcon(QStringLiteral("search"), m_palette.overlay0, 13),
-        QLineEdit::LeadingPosition);
+    m_searchIconAction =
+        m_search->addAction(themedIcon(QStringLiteral("search"), m_palette.overlay0, 13), QLineEdit::LeadingPosition);
     searchLayout->addWidget(m_search);
     layout->addWidget(searchWrap);
 
@@ -590,23 +554,15 @@ ConnectionListWidget::ConnectionListWidget(QWidget *parent)
     m_tree->setPalette(treePalette);
     layout->addWidget(m_tree, 1);
 
-    connect(m_search, &QLineEdit::textChanged, this,
-            [this](const QString &) { applyFilters(); });
-    connect(m_sshFilter, &QPushButton::toggled, this,
-            [this](bool) { applyFilters(); });
-    connect(m_rdpFilter, &QPushButton::toggled, this,
-            [this](bool) { applyFilters(); });
-    connect(m_onlineFilter, &QPushButton::toggled, this,
-            [this](bool) { applyFilters(); });
-    connect(m_tree, &QTreeWidget::itemClicked, this,
-            &ConnectionListWidget::onItemClicked);
-    connect(m_tree, &QTreeWidget::itemDoubleClicked, this,
-            &ConnectionListWidget::onItemDoubleClicked);
-    connect(m_tree, &QTreeWidget::customContextMenuRequested, this,
-            &ConnectionListWidget::showContextMenu);
+    connect(m_search, &QLineEdit::textChanged, this, [this](const QString &) { applyFilters(); });
+    connect(m_sshFilter, &QPushButton::toggled, this, [this](bool) { applyFilters(); });
+    connect(m_rdpFilter, &QPushButton::toggled, this, [this](bool) { applyFilters(); });
+    connect(m_onlineFilter, &QPushButton::toggled, this, [this](bool) { applyFilters(); });
+    connect(m_tree, &QTreeWidget::itemClicked, this, &ConnectionListWidget::onItemClicked);
+    connect(m_tree, &QTreeWidget::itemDoubleClicked, this, &ConnectionListWidget::onItemDoubleClicked);
+    connect(m_tree, &QTreeWidget::customContextMenuRequested, this, &ConnectionListWidget::showContextMenu);
     connect(m_tree, &QTreeWidget::itemExpanded, this, [this](QTreeWidgetItem *item) {
-        if (m_rebuilding || item == nullptr ||
-            item->data(0, KindRole).toInt() != GroupKind) {
+        if (m_rebuilding || item == nullptr || item->data(0, KindRole).toInt() != GroupKind) {
             return;
         }
         const qint64 id = item->data(0, IdRole).toLongLong();
@@ -615,8 +571,7 @@ ConnectionListWidget::ConnectionListWidget(QWidget *parent)
         emit groupCollapsedChanged(id, false);
     });
     connect(m_tree, &QTreeWidget::itemCollapsed, this, [this](QTreeWidgetItem *item) {
-        if (m_rebuilding || item == nullptr ||
-            item->data(0, KindRole).toInt() != GroupKind) {
+        if (m_rebuilding || item == nullptr || item->data(0, KindRole).toInt() != GroupKind) {
             return;
         }
         const qint64 id = item->data(0, IdRole).toLongLong();
@@ -624,10 +579,8 @@ ConnectionListWidget::ConnectionListWidget(QWidget *parent)
         item->setData(0, ExpandedRole, false);
         emit groupCollapsedChanged(id, true);
     });
-    connect(m_addButton, &QPushButton::clicked, this,
-            &ConnectionListWidget::newConnectionRequested);
-    connect(m_openAllButton, &QPushButton::clicked, this,
-            &ConnectionListWidget::openAllRequested);
+    connect(m_addButton, &QPushButton::clicked, this, &ConnectionListWidget::newConnectionRequested);
+    connect(m_openAllButton, &QPushButton::clicked, this, &ConnectionListWidget::openAllRequested);
     applyChromeStyles();
 }
 
@@ -645,12 +598,10 @@ void ConnectionListWidget::applyPalette(const Palette &palette) {
         m_addButton->setIcon(themedIcon(QStringLiteral("plus"), palette.blue, 14));
     }
     if (m_searchIconAction != nullptr) {
-        m_searchIconAction->setIcon(
-            themedIcon(QStringLiteral("search"), palette.overlay0, 13));
+        m_searchIconAction->setIcon(themedIcon(QStringLiteral("search"), palette.overlay0, 13));
     }
     if (m_openAllButton != nullptr) {
-        m_openAllButton->setIcon(
-            themedIcon(QStringLiteral("play"), palette.green, 11));
+        m_openAllButton->setIcon(themedIcon(QStringLiteral("play"), palette.green, 11));
     }
     if (m_onlineFilter != nullptr) {
         m_onlineFilter->setIcon(QIcon(dotPixmap(palette.green)));
@@ -663,35 +614,27 @@ void ConnectionListWidget::applyChromeStyles() {
     const Palette &p = m_palette;
     const auto rgba = [](const QString &hex, double alpha) {
         const QColor c(hex);
-        return QStringLiteral("rgba(%1, %2, %3, %4)")
-            .arg(c.red())
-            .arg(c.green())
-            .arg(c.blue())
-            .arg(alpha);
+        return QStringLiteral("rgba(%1, %2, %3, %4)").arg(c.red()).arg(c.green()).arg(c.blue()).arg(alpha);
     };
     const QString mantleBg = QStringLiteral("background-color: %1;").arg(p.mantle);
     m_header->setStyleSheet(mantleBg);
     m_toolbar->setStyleSheet(mantleBg);
     m_searchWrap->setStyleSheet(mantleBg);
-    m_title->setStyleSheet(
-        QStringLiteral("color: %1; background: transparent;").arg(p.text));
-    m_addButton->setStyleSheet(
-        QStringLiteral("QPushButton { background-color: %1; color: %2; border: none;"
-                       " border-radius: 7px; font-size: 16px; font-weight: 600;"
-                       " padding: 0px; margin: 0px; }"
-                       " QPushButton:hover { background-color: %3; }")
-            .arg(rgba(p.blue, 0.14), p.blue, rgba(p.blue, 0.28)));
-    m_segProto->setStyleSheet(
-        QStringLiteral("QWidget#segProto { background-color: %1; border: 1px solid %2;"
-                       " border-radius: 12px; }")
-            .arg(p.base, p.surface0));
+    m_title->setStyleSheet(QStringLiteral("color: %1; background: transparent;").arg(p.text));
+    m_addButton->setStyleSheet(QStringLiteral("QPushButton { background-color: %1; color: %2; border: none;"
+                                              " border-radius: 7px; font-size: 16px; font-weight: 600;"
+                                              " padding: 0px; margin: 0px; }"
+                                              " QPushButton:hover { background-color: %3; }")
+                                   .arg(rgba(p.blue, 0.14), p.blue, rgba(p.blue, 0.28)));
+    m_segProto->setStyleSheet(QStringLiteral("QWidget#segProto { background-color: %1; border: 1px solid %2;"
+                                             " border-radius: 12px; }")
+                                  .arg(p.base, p.surface0));
     const auto segCss = [&](const QString &color) {
-        return QStringLiteral(
-                   "QPushButton { background-color: transparent; color: %1; border: none;"
-                   " border-radius: 10px; padding: 0px 10px; min-width: 26px;"
-                   " font-size: 11px; font-weight: 600; letter-spacing: 0.5px; }"
-                   " QPushButton:hover { color: %2; }"
-                   " QPushButton:checked { background-color: %3; color: %4; }")
+        return QStringLiteral("QPushButton { background-color: transparent; color: %1; border: none;"
+                              " border-radius: 10px; padding: 0px 10px; min-width: 26px;"
+                              " font-size: 11px; font-weight: 600; letter-spacing: 0.5px; }"
+                              " QPushButton:hover { color: %2; }"
+                              " QPushButton:checked { background-color: %3; color: %4; }")
             .arg(p.overlay0, p.subtext0, rgba(color, 0.20), color);
     };
     m_sshFilter->setStyleSheet(segCss(p.blue));
@@ -703,20 +646,17 @@ void ConnectionListWidget::applyChromeStyles() {
                        " QPushButton:hover { border-color: %3; }"
                        " QPushButton:checked { background-color: %4;"
                        " border: 1px solid %5; color: %6; }")
-            .arg(p.subtext0, p.surface1, p.surface2, rgba(p.green, 0.12),
-                 rgba(p.green, 0.40), p.green));
-    m_openAllButton->setStyleSheet(
-        QStringLiteral("QPushButton { background-color: transparent; color: %1;"
-                       " border: 1px solid %2; border-radius: 12px; padding: 0px 10px;"
-                       " min-width: 14px; font-size: 11px; font-weight: 600; }"
-                       " QPushButton:hover { background-color: %3; border-color: %4; }")
-            .arg(p.green, p.surface1, rgba(p.green, 0.12), rgba(p.green, 0.40)));
-    m_search->setStyleSheet(
-        QStringLiteral("QLineEdit { background-color: %1; border: 1px solid %2;"
-                       " border-radius: 8px; padding: 6px 8px; color: %3; }"
-                       " QLineEdit:hover { border-color: %4; }"
-                       " QLineEdit:focus { border-color: %5; }")
-            .arg(p.base, p.surface0, p.text, p.surface1, p.blue));
+            .arg(p.subtext0, p.surface1, p.surface2, rgba(p.green, 0.12), rgba(p.green, 0.40), p.green));
+    m_openAllButton->setStyleSheet(QStringLiteral("QPushButton { background-color: transparent; color: %1;"
+                                                  " border: 1px solid %2; border-radius: 12px; padding: 0px 10px;"
+                                                  " min-width: 14px; font-size: 11px; font-weight: 600; }"
+                                                  " QPushButton:hover { background-color: %3; border-color: %4; }")
+                                       .arg(p.green, p.surface1, rgba(p.green, 0.12), rgba(p.green, 0.40)));
+    m_search->setStyleSheet(QStringLiteral("QLineEdit { background-color: %1; border: 1px solid %2;"
+                                           " border-radius: 8px; padding: 6px 8px; color: %3; }"
+                                           " QLineEdit:hover { border-color: %4; }"
+                                           " QLineEdit:focus { border-color: %5; }")
+                                .arg(p.base, p.surface0, p.text, p.surface1, p.blue));
 
     // Remmona: setMinimumWidth(180) (main_window.py:183). Also never below what
     // the header/toolbar rows need, so the buttons cannot overlap. Polish first:
@@ -728,8 +668,7 @@ void ConnectionListWidget::applyChromeStyles() {
         }
         row->layout()->invalidate();
     }
-    const int needed = qMax(m_header->layout()->minimumSize().width(),
-                            m_toolbar->layout()->minimumSize().width());
+    const int needed = qMax(m_header->layout()->minimumSize().width(), m_toolbar->layout()->minimumSize().width());
     setMinimumWidth(qMax(180, needed));
 }
 
@@ -792,9 +731,7 @@ void ConnectionListWidget::setReachability(qint64 id, Reachability status) {
     }
 }
 
-void ConnectionListWidget::setCollapsedGroups(const QSet<qint64> &collapsed) {
-    m_collapsed = collapsed;
-}
+void ConnectionListWidget::setCollapsedGroups(const QSet<qint64> &collapsed) { m_collapsed = collapsed; }
 
 void ConnectionListWidget::setConnectionStatus(qint64 id, bool active) {
     if (active) {
@@ -848,8 +785,8 @@ QString ConnectionListWidget::groupColor(const GroupRecord &group, int index) co
         return group.color;
     }
     const QString colors[] = {
-        m_palette.lavender, m_palette.sky,     m_palette.green,    m_palette.peach,
-        m_palette.mauve,    m_palette.red,     m_palette.sapphire, m_palette.yellow,
+        m_palette.lavender, m_palette.sky, m_palette.green,    m_palette.peach,
+        m_palette.mauve,    m_palette.red, m_palette.sapphire, m_palette.yellow,
     };
     return colors[index % 8];
 }
@@ -913,33 +850,29 @@ void ConnectionListWidget::rebuild() {
         item->setData(0, PinnedRole, connection.pinned);
         item->setData(0, GroupNameRole, groups.value(groupId).name);
         // Unknown until the first check: no badge.
-        item->setData(0, ReachabilityRole,
-                      static_cast<int>(m_reachability.value(connection.id)));
+        item->setData(0, ReachabilityRole, static_cast<int>(m_reachability.value(connection.id)));
         item->setData(0, ActiveRole, m_active.contains(connection.id));
         item->setData(0, ReviewRole, static_cast<int>(connection.reviewMarks.size()));
         QString tooltip = QStringLiteral("%1  %2@%3:%4")
-                              .arg(connection.connectionType.toUpper(),
-                                   connection.username, connection.host)
+                              .arg(connection.connectionType.toUpper(), connection.username, connection.host)
                               .arg(connection.port);
         if (!connection.reviewMarks.isEmpty()) {
-            tooltip += QStringLiteral("\n\nDa verificare (apri Modifica):\n%1")
-                           .arg(reviewSummary(connection.reviewMarks));
+            tooltip +=
+                QStringLiteral("\n\nDa verificare (apri Modifica):\n%1").arg(reviewSummary(connection.reviewMarks));
         }
         item->setData(0, BaseTooltipRole, tooltip);
         updateTooltip(item);
         item->setFlags(Qt::ItemIsEnabled | Qt::ItemIsSelectable);
         m_items.insert(connection.id, item);
         groupCounts[groupId] += 1;
-        if (m_active.contains(connection.id) ||
-            isOnlineStatus(m_reachability.value(connection.id))) {
+        if (m_active.contains(connection.id) || isOnlineStatus(m_reachability.value(connection.id))) {
             groupOnlineCounts[groupId] += 1;
         }
     }
 
     for (auto it = groupItems.constBegin(); it != groupItems.constEnd(); ++it) {
         it.value()->setData(0, CountRole, groupCounts.value(it.key(), 0));
-        it.value()->setData(0, OnlineCountRole,
-                            groupOnlineCounts.value(it.key(), 0));
+        it.value()->setData(0, OnlineCountRole, groupOnlineCounts.value(it.key(), 0));
         const bool expanded = !m_collapsed.contains(it.key());
         it.value()->setData(0, ExpandedRole, expanded);
         it.value()->setExpanded(expanded);
@@ -954,17 +887,14 @@ void ConnectionListWidget::updateTooltip(QTreeWidgetItem *item) {
     item->setToolTip(0, status.isEmpty() ? base : QStringLiteral("%1\n%2").arg(base, status));
 }
 
-bool ConnectionListWidget::connectionMatches(const QTreeWidgetItem *item,
-                                             const QString &query) const {
+bool ConnectionListWidget::connectionMatches(const QTreeWidgetItem *item, const QString &query) const {
     if (query.isEmpty()) {
         return true;
     }
-    const QString haystack =
-        QStringLiteral("%1 %2 %3 %4")
-            .arg(item->text(0), item->data(0, HostRole).toString(),
-                 item->data(0, UserRole).toString(),
-                 item->data(0, GroupNameRole).toString())
-            .toLower();
+    const QString haystack = QStringLiteral("%1 %2 %3 %4")
+                                 .arg(item->text(0), item->data(0, HostRole).toString(),
+                                      item->data(0, UserRole).toString(), item->data(0, GroupNameRole).toString())
+                                 .toLower();
     for (const QString &token : query.split(QLatin1Char(' '), Qt::SkipEmptyParts)) {
         if (!haystack.contains(token)) {
             return false;
@@ -988,21 +918,17 @@ void ConnectionListWidget::applyFilters() {
             const QString proto = connection->data(0, ProtoRole).toString();
             const Reachability reach = reachabilityOf(connection->data(0, ReachabilityRole));
             const bool active = connection->data(0, ActiveRole).toBool();
-            const bool protoMatches =
-                !filteringProtocol || (ssh && proto == QStringLiteral("SSH")) ||
+            const bool protoMatches = !filteringProtocol || (ssh && proto == QStringLiteral("SSH")) ||
                 (rdp && proto == QStringLiteral("RDP"));
-            const bool onlineMatches =
-                !onlineOnly || active || isOnlineStatus(reach);
-            const bool match = protoMatches && onlineMatches &&
-                               connectionMatches(connection, query);
+            const bool onlineMatches = !onlineOnly || active || isOnlineStatus(reach);
+            const bool match = protoMatches && onlineMatches && connectionMatches(connection, query);
             connection->setHidden(!match);
             if (match) {
                 visible++;
             }
         }
         group->setHidden(visible == 0);
-        if (visible > 0 &&
-            !m_collapsed.contains(group->data(0, IdRole).toLongLong())) {
+        if (visible > 0 && !m_collapsed.contains(group->data(0, IdRole).toLongLong())) {
             group->setExpanded(true);
         }
     }
@@ -1020,8 +946,7 @@ void ConnectionListWidget::onItemDoubleClicked(QTreeWidgetItem *item, int) {
         // Opening a connection can run a modal prompt; rebuilds triggered from
         // nested event loops delete tree items. Defer so Qt finishes handling
         // the double click before the item can disappear.
-        QTimer::singleShot(0, this,
-                           [this, id]() { emit connectionActivated(id); });
+        QTimer::singleShot(0, this, [this, id]() { emit connectionActivated(id); });
     }
 }
 
@@ -1035,93 +960,65 @@ void ConnectionListWidget::showContextMenu(const QPoint &position) {
         const qint64 id = item->data(0, IdRole).toLongLong();
         const bool pinned = item->data(0, PinnedRole).toBool();
 
-        QAction *connectAction = menu.addAction(
-            themedIcon(QStringLiteral("play"), m_palette.green, 15),
-            QStringLiteral("Connetti"));
-        connect(connectAction, &QAction::triggered, this,
-                [this, id]() { emit connectionActivated(id); });
-        QAction *sftpAction = menu.addAction(
-            themedIcon(QStringLiteral("folder"), m_palette.subtext0, 15),
-            QStringLiteral("Apri browser SFTP"));
-        connect(sftpAction, &QAction::triggered, this,
-                [this, id]() { emit sftpRequested(id); });
-        QAction *editAction = menu.addAction(
-            themedIcon(QStringLiteral("pencil"), m_palette.subtext0, 15),
-            QStringLiteral("Modifica"));
-        connect(editAction, &QAction::triggered, this,
-                [this, id]() { emit editRequested(id); });
-        QAction *duplicateAction = menu.addAction(
-            themedIcon(QStringLiteral("copy"), m_palette.subtext0, 15),
-            QStringLiteral("Duplica"));
-        connect(duplicateAction, &QAction::triggered, this,
-                [this, id]() { emit duplicateRequested(id); });
-        QAction *pinAction = menu.addAction(
-            themedIcon(QStringLiteral("star"), m_palette.yellow, 15),
-            pinned ? QStringLiteral("Rimuovi dai preferiti")
-                   : QStringLiteral("Aggiungi ai preferiti"));
-        connect(pinAction, &QAction::triggered, this,
-                [this, id, pinned]() { emit pinToggled(id, !pinned); });
+        QAction *connectAction =
+            menu.addAction(themedIcon(QStringLiteral("play"), m_palette.green, 15), QStringLiteral("Connetti"));
+        connect(connectAction, &QAction::triggered, this, [this, id]() { emit connectionActivated(id); });
+        QAction *sftpAction = menu.addAction(themedIcon(QStringLiteral("folder"), m_palette.subtext0, 15),
+                                             QStringLiteral("Apri browser SFTP"));
+        connect(sftpAction, &QAction::triggered, this, [this, id]() { emit sftpRequested(id); });
+        QAction *editAction =
+            menu.addAction(themedIcon(QStringLiteral("pencil"), m_palette.subtext0, 15), QStringLiteral("Modifica"));
+        connect(editAction, &QAction::triggered, this, [this, id]() { emit editRequested(id); });
+        QAction *duplicateAction =
+            menu.addAction(themedIcon(QStringLiteral("copy"), m_palette.subtext0, 15), QStringLiteral("Duplica"));
+        connect(duplicateAction, &QAction::triggered, this, [this, id]() { emit duplicateRequested(id); });
+        QAction *pinAction =
+            menu.addAction(themedIcon(QStringLiteral("star"), m_palette.yellow, 15),
+                           pinned ? QStringLiteral("Rimuovi dai preferiti") : QStringLiteral("Aggiungi ai preferiti"));
+        connect(pinAction, &QAction::triggered, this, [this, id, pinned]() { emit pinToggled(id, !pinned); });
 
-        QMenu *moveMenu = menu.addMenu(
-            themedIcon(QStringLiteral("folder-plus"), m_palette.subtext0, 15),
-            QStringLiteral("Sposta in gruppo"));
+        QMenu *moveMenu = menu.addMenu(themedIcon(QStringLiteral("folder-plus"), m_palette.subtext0, 15),
+                                       QStringLiteral("Sposta in gruppo"));
         for (const GroupRecord &group : m_snapshot.groups) {
             QAction *action = moveMenu->addAction(group.name);
             connect(action, &QAction::triggered, this,
-                    [this, id, groupId = group.id]() {
-                        emit moveToGroupRequested(id, groupId);
-                    });
+                    [this, id, groupId = group.id]() { emit moveToGroupRequested(id, groupId); });
         }
         QAction *noneAction = moveMenu->addAction(QStringLiteral("(Nessun gruppo)"));
-        connect(noneAction, &QAction::triggered, this,
-                [this, id]() { emit moveToGroupRequested(id, -1); });
+        connect(noneAction, &QAction::triggered, this, [this, id]() { emit moveToGroupRequested(id, -1); });
 
         menu.addSeparator();
-        QAction *deleteAction = menu.addAction(
-            themedIcon(QStringLiteral("trash"), m_palette.red, 15),
-            QStringLiteral("Elimina"));
-        connect(deleteAction, &QAction::triggered, this,
-                [this, id]() { emit deleteRequested(id); });
+        QAction *deleteAction =
+            menu.addAction(themedIcon(QStringLiteral("trash"), m_palette.red, 15), QStringLiteral("Elimina"));
+        connect(deleteAction, &QAction::triggered, this, [this, id]() { emit deleteRequested(id); });
         break;
     }
     case GroupKind: {
         const qint64 groupId = item->data(0, IdRole).toLongLong();
-        QAction *newConnection = menu.addAction(
-            themedIcon(QStringLiteral("plus"), m_palette.blue, 15),
-            QStringLiteral("Nuova connessione"));
-        connect(newConnection, &QAction::triggered, this,
-                &ConnectionListWidget::newConnectionRequested);
-        QAction *newGroup = menu.addAction(
-            themedIcon(QStringLiteral("folder-plus"), m_palette.subtext0, 15),
-            QStringLiteral("Nuovo gruppo"));
-        connect(newGroup, &QAction::triggered, this,
-                &ConnectionListWidget::newGroupRequested);
+        QAction *newConnection =
+            menu.addAction(themedIcon(QStringLiteral("plus"), m_palette.blue, 15), QStringLiteral("Nuova connessione"));
+        connect(newConnection, &QAction::triggered, this, &ConnectionListWidget::newConnectionRequested);
+        QAction *newGroup = menu.addAction(themedIcon(QStringLiteral("folder-plus"), m_palette.subtext0, 15),
+                                           QStringLiteral("Nuovo gruppo"));
+        connect(newGroup, &QAction::triggered, this, &ConnectionListWidget::newGroupRequested);
         if (groupId >= 0) {
             menu.addSeparator();
-            QAction *rename = menu.addAction(
-                themedIcon(QStringLiteral("pencil"), m_palette.subtext0, 15),
-                QStringLiteral("Rinomina gruppo"));
-            connect(rename, &QAction::triggered, this,
-                    [this, groupId]() { emit renameGroupRequested(groupId); });
-            QAction *remove = menu.addAction(
-                themedIcon(QStringLiteral("trash"), m_palette.red, 15),
-                QStringLiteral("Elimina gruppo"));
-            connect(remove, &QAction::triggered, this,
-                    [this, groupId]() { emit deleteGroupRequested(groupId); });
+            QAction *rename = menu.addAction(themedIcon(QStringLiteral("pencil"), m_palette.subtext0, 15),
+                                             QStringLiteral("Rinomina gruppo"));
+            connect(rename, &QAction::triggered, this, [this, groupId]() { emit renameGroupRequested(groupId); });
+            QAction *remove = menu.addAction(themedIcon(QStringLiteral("trash"), m_palette.red, 15),
+                                             QStringLiteral("Elimina gruppo"));
+            connect(remove, &QAction::triggered, this, [this, groupId]() { emit deleteGroupRequested(groupId); });
         }
         break;
     }
     default: {
-        QAction *newConnection = menu.addAction(
-            themedIcon(QStringLiteral("plus"), m_palette.blue, 15),
-            QStringLiteral("Nuova connessione"));
-        connect(newConnection, &QAction::triggered, this,
-                &ConnectionListWidget::newConnectionRequested);
-        QAction *newGroup = menu.addAction(
-            themedIcon(QStringLiteral("folder-plus"), m_palette.subtext0, 15),
-            QStringLiteral("Nuovo gruppo"));
-        connect(newGroup, &QAction::triggered, this,
-                &ConnectionListWidget::newGroupRequested);
+        QAction *newConnection =
+            menu.addAction(themedIcon(QStringLiteral("plus"), m_palette.blue, 15), QStringLiteral("Nuova connessione"));
+        connect(newConnection, &QAction::triggered, this, &ConnectionListWidget::newConnectionRequested);
+        QAction *newGroup = menu.addAction(themedIcon(QStringLiteral("folder-plus"), m_palette.subtext0, 15),
+                                           QStringLiteral("Nuovo gruppo"));
+        connect(newGroup, &QAction::triggered, this, &ConnectionListWidget::newGroupRequested);
         break;
     }
     }

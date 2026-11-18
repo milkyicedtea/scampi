@@ -18,9 +18,8 @@ class TerminalTab : public QWidget {
     Q_OBJECT
 
 public:
-    TerminalTab(const ConnectionRecord &connection, const QString &password,
-                const QString &passphrase, const JumpHostRecord &jump,
-                const Palette &palette, QWidget *parent = nullptr);
+    TerminalTab(const ConnectionRecord &connection, const QString &password, const QString &passphrase,
+                const JumpHostRecord &jump, const Palette &palette, QWidget *parent = nullptr);
     ~TerminalTab() override;
 
     void start();
@@ -52,8 +51,7 @@ private:
     void fetchOs();
     // Runs `command` through sshExec off the UI thread; `done` gets the
     // output and whether the call succeeded. False when there is no session.
-    bool runRemote(const QString &command,
-                   std::function<void(const QString &, bool)> done);
+    bool runRemote(const QString &command, std::function<void(const QString &, bool)> done);
 
     TerminalWidget *m_terminal = nullptr;
     TerminalInfoBar *m_infoBar = nullptr;

@@ -5,7 +5,8 @@
 #include <QVBoxLayout>
 
 CommandPaletteDialog::CommandPaletteDialog(const Snapshot &snapshot, QWidget *parent)
-    : QDialog(parent), m_snapshot(snapshot) {
+    : QDialog(parent)
+    , m_snapshot(snapshot) {
     setWindowTitle(QStringLiteral("Comando rapido"));
     setMinimumSize(520, 380);
     setModal(true);
@@ -29,12 +30,10 @@ CommandPaletteDialog::CommandPaletteDialog(const Snapshot &snapshot, QWidget *pa
                           .arg(connection.name, connection.username, connection.host)
                           .arg(connection.port));
         item->setData(Qt::UserRole, connection.id);
-        item->setToolTip(QStringLiteral("%1 (%2)")
-                             .arg(connection.connectionType.toUpper(),
-                                  connection.group >= 0
-                                      ? QStringLiteral("gruppo %1")
-                                            .arg(connection.group)
-                                      : QStringLiteral("senza gruppo")));
+        item->setToolTip(QStringLiteral("%1 (%2)").arg(connection.connectionType.toUpper(),
+                                                       connection.group >= 0
+                                                           ? QStringLiteral("gruppo %1").arg(connection.group)
+                                                           : QStringLiteral("senza gruppo")));
     }
     if (m_list->count() > 0) {
         m_list->setCurrentRow(0);
@@ -46,9 +45,7 @@ CommandPaletteDialog::CommandPaletteDialog(const Snapshot &snapshot, QWidget *pa
             accept();
         }
     });
-    connect(m_list, &QListWidget::itemActivated, this, [this](QListWidgetItem *) {
-        accept();
-    });
+    connect(m_list, &QListWidget::itemActivated, this, [this](QListWidgetItem *) { accept(); });
 
     m_search->setFocus();
 }
@@ -59,8 +56,7 @@ qint64 CommandPaletteDialog::selectedConnectionId() const {
 }
 
 void CommandPaletteDialog::applyFilter(const QString &query) {
-    const QStringList tokens =
-        query.toLower().split(QLatin1Char(' '), Qt::SkipEmptyParts);
+    const QStringList tokens = query.toLower().split(QLatin1Char(' '), Qt::SkipEmptyParts);
     QListWidgetItem *firstVisible = nullptr;
     for (int i = 0; i < m_list->count(); ++i) {
         QListWidgetItem *item = m_list->item(i);

@@ -34,8 +34,7 @@ class SftpBrowserWidget : public QWidget {
     Q_OBJECT
 
 public:
-    SftpBrowserWidget(ScampiSsh *session, const QString &title,
-                      QWidget *parent = nullptr);
+    SftpBrowserWidget(ScampiSsh *session, const QString &title, QWidget *parent = nullptr);
     ~SftpBrowserWidget() override;
 
     ScampiSsh *sshHandle() const;
@@ -53,20 +52,13 @@ private:
     void populateRemote(const SftpListResult &result);
     void uploadSelection();
     void downloadSelection();
-    void uploadEntries(const QVector<SftpDropEntry> &entries,
-                       const QString &remoteDirectory);
-    void downloadEntries(const QVector<SftpDropEntry> &entries,
-                         const QString &localDirectory);
-    void uploadDirectoryRecursive(const QString &localDir,
-                                  const QString &remoteDir,
-                                  QSet<QString> &visited);
-    void downloadDirectoryRecursive(const QString &remoteDir,
-                                    const QString &localDir,
-                                    QSet<QString> &visited);
+    void uploadEntries(const QVector<SftpDropEntry> &entries, const QString &remoteDirectory);
+    void downloadEntries(const QVector<SftpDropEntry> &entries, const QString &localDirectory);
+    void uploadDirectoryRecursive(const QString &localDir, const QString &remoteDir, QSet<QString> &visited);
+    void downloadDirectoryRecursive(const QString &remoteDir, const QString &localDir, QSet<QString> &visited);
     bool ensureRemoteDirectory(const QString &path);
     bool followSymlinks() const;
-    void enqueueTransfer(bool upload, const QString &source,
-                         const QString &destination);
+    void enqueueTransfer(bool upload, const QString &source, const QString &destination);
     void startNextTransfers();
     void pollTransfers();
     void finishTransfer(SftpTransferJob *job, const TransferStatus &status);

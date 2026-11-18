@@ -20,8 +20,7 @@ constexpr int kMaxTextWidth = 480;
 // The view whose viewport is `widget` or one of its ancestors. Headers and
 // other view children are intentionally excluded.
 QAbstractItemView *itemViewFor(QWidget *widget) {
-    for (QWidget *candidate = widget; candidate != nullptr;
-         candidate = candidate->parentWidget()) {
+    for (QWidget *candidate = widget; candidate != nullptr; candidate = candidate->parentWidget()) {
         auto *view = qobject_cast<QAbstractItemView *>(candidate->parentWidget());
         if (view != nullptr && view->viewport() == candidate) {
             return view;
@@ -39,8 +38,7 @@ struct HoverTip {
 
 HoverTip hoverTipFor(QWidget *widget) {
     HoverTip tip;
-    for (QWidget *candidate = widget; candidate != nullptr;
-         candidate = candidate->parentWidget()) {
+    for (QWidget *candidate = widget; candidate != nullptr; candidate = candidate->parentWidget()) {
         if (!candidate->toolTip().isEmpty()) {
             tip.owner = candidate;
             return tip;
@@ -51,10 +49,8 @@ HoverTip hoverTipFor(QWidget *widget) {
         return tip;
     }
     view->viewport()->setMouseTracking(true);
-    tip.index = QPersistentModelIndex(
-        view->indexAt(view->viewport()->mapFromGlobal(QCursor::pos())));
-    if (tip.index.isValid() &&
-        !tip.index.data(Qt::ToolTipRole).toString().isEmpty()) {
+    tip.index = QPersistentModelIndex(view->indexAt(view->viewport()->mapFromGlobal(QCursor::pos())));
+    if (tip.index.isValid() && !tip.index.data(Qt::ToolTipRole).toString().isEmpty()) {
         tip.owner = view;
     } else {
         tip.index = QModelIndex();
@@ -89,7 +85,8 @@ QPoint tooltipPosition(const QSize &size, const QPoint &globalPosition) {
 // same card must not hide and restart the tooltip.
 class TooltipFilter : public QObject {
 public:
-    explicit TooltipFilter(QObject *parent) : QObject(parent) {
+    explicit TooltipFilter(QObject *parent)
+        : QObject(parent) {
         m_delay.setSingleShot(true);
         m_delay.setInterval(kShowDelayMs);
         connect(&m_delay, &QTimer::timeout, this, [this]() {
@@ -97,15 +94,12 @@ public:
                 return;
             }
             const QString text =
-                m_hoverIndex.isValid()
-                    ? m_hoverIndex.data(Qt::ToolTipRole).toString()
-                    : m_hoverOwner->toolTip();
+                m_hoverIndex.isValid() ? m_hoverIndex.data(Qt::ToolTipRole).toString() : m_hoverOwner->toolTip();
             if (text.isEmpty()) {
                 return;
             }
             QWidget *anchor = m_hoverOwner->window();
-            m_tooltip =
-                new Tooltip(anchor != nullptr ? anchor : m_hoverOwner.data());
+            m_tooltip = new Tooltip(anchor != nullptr ? anchor : m_hoverOwner.data());
             m_tooltip->showText(text, QCursor::pos());
         });
     }
@@ -131,8 +125,7 @@ public:
         case QEvent::Leave:
             // Leaving a child is normal while hovering a card; only leaving
             // the owner's window (or the app) dismisses the tooltip.
-            if (widget != nullptr && widget->isWindow() &&
-                relatesToOwner(widget)) {
+            if (widget != nullptr && widget->isWindow() && relatesToOwner(widget)) {
                 reset();
             }
             break;
@@ -170,15 +163,13 @@ private:
         }
         m_hoverOwner = tip.owner;
         m_hoverIndex = tip.index;
-        m_destroyed = connect(tip.owner, &QObject::destroyed, this,
-                              [this]() { reset(); });
+        m_destroyed = connect(tip.owner, &QObject::destroyed, this, [this]() { reset(); });
         m_delay.start();
     }
 
     bool relatesToOwner(QWidget *widget) const {
         QWidget *owner = m_hoverOwner;
-        return owner != nullptr &&
-               (widget == owner || widget->isAncestorOf(owner));
+        return owner != nullptr && (widget == owner || widget->isAncestorOf(owner));
     }
 
     void reset() {
@@ -206,8 +197,7 @@ private:
 } // namespace
 
 Tooltip::Tooltip(QWidget *anchor)
-    : QWidget(anchor, Qt::ToolTip | Qt::FramelessWindowHint |
-                           Qt::WindowTransparentForInput) {
+    : QWidget(anchor, Qt::ToolTip | Qt::FramelessWindowHint | Qt::WindowTransparentForInput) {
     setObjectName(QStringLiteral("scampiTooltip"));
     setAttribute(Qt::WA_ShowWithoutActivating);
     setAttribute(Qt::WA_TransparentForMouseEvents);

@@ -34,8 +34,7 @@ public:
 
     void setSnapshot(const Snapshot &snapshot);
     // `online` includes `unverified` (reachable, host key not saved yet).
-    void setReachability(const QSet<qint64> &online, const QSet<qint64> &unverified,
-                         const QSet<qint64> &mismatch);
+    void setReachability(const QSet<qint64> &online, const QSet<qint64> &unverified, const QSet<qint64> &mismatch);
     void setSessions(const QVector<SessionInfo> &sessions);
     void setNetworkInfo(const NetworkInfoRecord &network);
     void setChecking(bool checking);

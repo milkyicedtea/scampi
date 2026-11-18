@@ -52,7 +52,14 @@ fn review_marks_round_trip_through_duplicate_export_and_clear() {
     let dir = tempfile::tempdir().unwrap();
     let mut storage = Storage::open(&dir.path().join("scampi.db")).unwrap();
     let id = storage.create_connection(&input("Imported")).unwrap();
-    assert!(storage.get_connection(id).unwrap().unwrap().review_marks.is_empty());
+    assert!(
+        storage
+            .get_connection(id)
+            .unwrap()
+            .unwrap()
+            .review_marks
+            .is_empty()
+    );
 
     let marks = vec![
         ReviewMark {
@@ -65,16 +72,35 @@ fn review_marks_round_trip_through_duplicate_export_and_clear() {
         },
     ];
     assert!(storage.set_review_marks(id, &marks).unwrap());
-    assert_eq!(storage.get_connection(id).unwrap().unwrap().review_marks, marks);
+    assert_eq!(
+        storage.get_connection(id).unwrap().unwrap().review_marks,
+        marks
+    );
 
     let copy = storage.duplicate_connection(id).unwrap().unwrap();
-    assert_eq!(storage.get_connection(copy).unwrap().unwrap().review_marks, marks);
+    assert_eq!(
+        storage.get_connection(copy).unwrap().unwrap().review_marks,
+        marks
+    );
 
     let exported = storage.export_all().unwrap();
     storage.import_all(&exported).unwrap();
-    assert_eq!(storage.get_connection(id).unwrap().unwrap().review_marks, marks);
+    assert_eq!(
+        storage.get_connection(id).unwrap().unwrap().review_marks,
+        marks
+    );
 
     assert!(storage.set_review_marks(id, &[]).unwrap());
-    assert!(storage.get_connection(id).unwrap().unwrap().review_marks.is_empty());
-    assert_eq!(storage.get_connection(copy).unwrap().unwrap().review_marks, marks);
+    assert!(
+        storage
+            .get_connection(id)
+            .unwrap()
+            .unwrap()
+            .review_marks
+            .is_empty()
+    );
+    assert_eq!(
+        storage.get_connection(copy).unwrap().unwrap().review_marks,
+        marks
+    );
 }

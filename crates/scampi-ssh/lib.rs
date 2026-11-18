@@ -547,7 +547,11 @@ impl SshSession {
     }
 
     pub fn error(&self) -> Option<String> {
-        self.error.message.lock().ok().and_then(|value| value.clone())
+        self.error
+            .message
+            .lock()
+            .ok()
+            .and_then(|value| value.clone())
     }
 
     pub fn error_kind(&self) -> u8 {
@@ -914,14 +918,7 @@ fn run(
         }
     };
 
-    let result = runtime.block_on(run_async(
-        config,
-        commands,
-        output,
-        sftp,
-        &status,
-        slots,
-    ));
+    let result = runtime.block_on(run_async(config, commands, output, sftp, &status, slots));
     match result {
         Ok(()) => {
             if status.load(Ordering::SeqCst) != STATUS_ERROR {

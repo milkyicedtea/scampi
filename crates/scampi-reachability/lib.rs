@@ -241,7 +241,9 @@ mod tests {
         // blob that appears base64-encoded in an OpenSSH public key line.
         let blob = "AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl";
         let key = PublicKey::from_openssh(&format!("ssh-ed25519 {blob}")).unwrap();
-        let raw = base64::engine::general_purpose::STANDARD.decode(blob).unwrap();
+        let raw = base64::engine::general_purpose::STANDARD
+            .decode(blob)
+            .unwrap();
         let expected = base64::engine::general_purpose::STANDARD.encode(Sha256::digest(raw));
         assert_eq!(host_key_fingerprint(&key), Some(expected));
     }

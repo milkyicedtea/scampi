@@ -533,7 +533,10 @@ mod tests {
     fn set_palette_recolors_without_losing_osc_overrides() {
         let mut session = TerminalSession::new(10, 2);
         session.feed(b"\x1b[31mR");
-        assert_eq!(session.frame().cells[0].fg, TerminalPalette::mocha().ansi[1]);
+        assert_eq!(
+            session.frame().cells[0].fg,
+            TerminalPalette::mocha().ansi[1]
+        );
         session.set_palette(TerminalPalette::standard());
         assert_eq!(
             session.frame().cells[0].fg,

@@ -4,9 +4,9 @@
 #include <QWidget>
 
 FlowLayout::FlowLayout(QWidget *parent, int margin, int horizontalSpacing, int verticalSpacing)
-    : QLayout(parent),
-      m_horizontalSpacing(horizontalSpacing),
-      m_verticalSpacing(verticalSpacing) {
+    : QLayout(parent)
+    , m_horizontalSpacing(horizontalSpacing)
+    , m_verticalSpacing(verticalSpacing) {
     setContentsMargins(margin, margin, margin, margin);
     if (m_horizontalSpacing < 0) {
         m_horizontalSpacing = smartSpacing(QStyle::PM_LayoutHorizontalSpacing);
@@ -24,17 +24,11 @@ FlowLayout::~FlowLayout() {
     }
 }
 
-void FlowLayout::addItem(QLayoutItem *item) {
-    m_items.append(item);
-}
+void FlowLayout::addItem(QLayoutItem *item) { m_items.append(item); }
 
-int FlowLayout::count() const {
-    return m_items.size();
-}
+int FlowLayout::count() const { return m_items.size(); }
 
-QLayoutItem *FlowLayout::itemAt(int index) const {
-    return m_items.value(index);
-}
+QLayoutItem *FlowLayout::itemAt(int index) const { return m_items.value(index); }
 
 QLayoutItem *FlowLayout::takeAt(int index) {
     if (index >= 0 && index < m_items.size()) {
@@ -43,21 +37,13 @@ QLayoutItem *FlowLayout::takeAt(int index) {
     return nullptr;
 }
 
-Qt::Orientations FlowLayout::expandingDirections() const {
-    return {};
-}
+Qt::Orientations FlowLayout::expandingDirections() const { return {}; }
 
-bool FlowLayout::hasHeightForWidth() const {
-    return true;
-}
+bool FlowLayout::hasHeightForWidth() const { return true; }
 
-int FlowLayout::heightForWidth(int width) const {
-    return doLayout(QRect(0, 0, width, 0), true);
-}
+int FlowLayout::heightForWidth(int width) const { return doLayout(QRect(0, 0, width, 0), true); }
 
-QSize FlowLayout::sizeHint() const {
-    return minimumSize();
-}
+QSize FlowLayout::sizeHint() const { return minimumSize(); }
 
 QSize FlowLayout::minimumSize() const {
     QSize size;

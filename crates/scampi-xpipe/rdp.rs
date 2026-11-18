@@ -11,8 +11,7 @@ use std::path::Path;
 use serde_json::Value;
 
 use crate::{
-    Identity, LOCAL_MACHINE, RdpClient, Reader, XpipeConnection, append_description, host_of,
-    mark,
+    Identity, LOCAL_MACHINE, RdpClient, Reader, XpipeConnection, append_description, host_of, mark,
 };
 
 const RDP_PORT: i64 = 3389;
@@ -125,7 +124,11 @@ impl Reader {
         }
         connection.password = identity.password;
         if let Some(issue) = identity.password_issue {
-            mark(connection, "password", &format!("password non importata: {issue}"));
+            mark(
+                connection,
+                "password",
+                &format!("password non importata: {issue}"),
+            );
         }
     }
 
@@ -171,7 +174,11 @@ fn apply_options(connection: &mut XpipeConnection, options: &str) -> bool {
     let input = &mut connection.input;
     let mut unmapped = Vec::new();
     let (mut credssp_off, mut negotiate_off) = (false, false);
-    for line in options.lines().map(str::trim).filter(|line| !line.is_empty()) {
+    for line in options
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+    {
         let mut parts = line.splitn(3, ':');
         let (Some(name), Some(_), Some(value)) = (parts.next(), parts.next(), parts.next()) else {
             unmapped.push(line);
@@ -240,7 +247,10 @@ fn apply_options(connection: &mut XpipeConnection, options: &str) -> bool {
         input.rdp_security = "tls".to_owned();
     }
     if !unmapped.is_empty() {
-        let text = format!("Opzioni RDP di XPipe non applicate:\n{}", unmapped.join("\n"));
+        let text = format!(
+            "Opzioni RDP di XPipe non applicate:\n{}",
+            unmapped.join("\n")
+        );
         append_description(connection, &text);
         mark(
             connection,

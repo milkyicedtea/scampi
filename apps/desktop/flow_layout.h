@@ -5,8 +5,8 @@
 
 class FlowLayout : public QLayout {
 public:
-    explicit FlowLayout(QWidget *parent = nullptr, int margin = 0,
-                        int horizontalSpacing = -1, int verticalSpacing = -1);
+    explicit FlowLayout(QWidget *parent = nullptr, int margin = 0, int horizontalSpacing = -1,
+                        int verticalSpacing = -1);
     ~FlowLayout() override;
 
     void addItem(QLayoutItem *item) override;

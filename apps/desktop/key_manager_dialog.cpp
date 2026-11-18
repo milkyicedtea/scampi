@@ -18,7 +18,8 @@
 
 #include <exception>
 
-KeyManagerDialog::KeyManagerDialog(QWidget *parent) : QDialog(parent) {
+KeyManagerDialog::KeyManagerDialog(QWidget *parent)
+    : QDialog(parent) {
     setWindowTitle(QStringLiteral("Chiavi SSH"));
     setMinimumSize(760, 420);
     setModal(true);
@@ -33,19 +34,14 @@ void KeyManagerDialog::setupUi() {
 
     m_table = new QTableWidget(this);
     m_table->setColumnCount(5);
-    m_table->setHorizontalHeaderLabels(
-        {QStringLiteral("Nome"), QStringLiteral("Algoritmo"),
-         QStringLiteral("Fingerprint SHA256"), QStringLiteral("Fingerprint MD5"),
-         QStringLiteral("Percorso")});
+    m_table->setHorizontalHeaderLabels({QStringLiteral("Nome"), QStringLiteral("Algoritmo"),
+                                        QStringLiteral("Fingerprint SHA256"), QStringLiteral("Fingerprint MD5"),
+                                        QStringLiteral("Percorso")});
     m_table->horizontalHeader()->setStretchLastSection(true);
-    m_table->horizontalHeader()->setSectionResizeMode(
-        0, QHeaderView::ResizeToContents);
-    m_table->horizontalHeader()->setSectionResizeMode(
-        1, QHeaderView::ResizeToContents);
-    m_table->horizontalHeader()->setSectionResizeMode(
-        2, QHeaderView::ResizeToContents);
-    m_table->horizontalHeader()->setSectionResizeMode(
-        3, QHeaderView::ResizeToContents);
+    m_table->horizontalHeader()->setSectionResizeMode(0, QHeaderView::ResizeToContents);
+    m_table->horizontalHeader()->setSectionResizeMode(1, QHeaderView::ResizeToContents);
+    m_table->horizontalHeader()->setSectionResizeMode(2, QHeaderView::ResizeToContents);
+    m_table->horizontalHeader()->setSectionResizeMode(3, QHeaderView::ResizeToContents);
     m_table->setSelectionBehavior(QAbstractItemView::SelectRows);
     m_table->setSelectionMode(QAbstractItemView::SingleSelection);
     m_table->setEditTriggers(QAbstractItemView::NoEditTriggers);
@@ -110,9 +106,7 @@ void KeyManagerDialog::refresh() {
     }
 }
 
-QString KeyManagerDialog::defaultKeyDirectory() const {
-    return QDir::home().filePath(QStringLiteral(".ssh"));
-}
+QString KeyManagerDialog::defaultKeyDirectory() const { return QDir::home().filePath(QStringLiteral(".ssh")); }
 
 QString KeyManagerDialog::selectedPath() const {
     const int row = m_table->currentRow();
@@ -127,15 +121,13 @@ void KeyManagerDialog::generateKey() {
     bool accepted = false;
     const QString algorithm = QInputDialog::getItem(
         this, QStringLiteral("Genera chiave SSH"), QStringLiteral("Algoritmo:"),
-        {QStringLiteral("ed25519"), QStringLiteral("rsa"), QStringLiteral("ecdsa")},
-        0, false, &accepted);
+        {QStringLiteral("ed25519"), QStringLiteral("rsa"), QStringLiteral("ecdsa")}, 0, false, &accepted);
     if (!accepted) {
         return;
     }
-    QString name = QInputDialog::getText(
-        this, QStringLiteral("Genera chiave SSH"),
-        QStringLiteral("Nome file (in ~/.ssh):"), QLineEdit::Normal,
-        QStringLiteral("scampi_%1").arg(algorithm), &accepted);
+    QString name =
+        QInputDialog::getText(this, QStringLiteral("Genera chiave SSH"), QStringLiteral("Nome file (in ~/.ssh):"),
+                              QLineEdit::Normal, QStringLiteral("scampi_%1").arg(algorithm), &accepted);
     if (!accepted || name.trimmed().isEmpty()) {
         return;
     }
@@ -143,10 +135,9 @@ void KeyManagerDialog::generateKey() {
     if (!name.startsWith(QLatin1Char('/'))) {
         name = QDir(defaultKeyDirectory()).filePath(name);
     }
-    const QString passphrase = QInputDialog::getText(
-        this, QStringLiteral("Genera chiave SSH"),
-        QStringLiteral("Passphrase (vuota = nessuna cifratura):"),
-        QLineEdit::Password, QString(), &accepted);
+    const QString passphrase = QInputDialog::getText(this, QStringLiteral("Genera chiave SSH"),
+                                                     QStringLiteral("Passphrase (vuota = nessuna cifratura):"),
+                                                     QLineEdit::Password, QString(), &accepted);
     if (!accepted) {
         return;
     }
@@ -163,16 +154,15 @@ void KeyManagerDialog::generateKey() {
 }
 
 void KeyManagerDialog::importKey() {
-    const QString source = QFileDialog::getOpenFileName(
-        this, QStringLiteral("Importa chiave privata"), QDir::homePath(),
-        QStringLiteral("Tutti i file (*)"));
+    const QString source = QFileDialog::getOpenFileName(this, QStringLiteral("Importa chiave privata"),
+                                                        QDir::homePath(), QStringLiteral("Tutti i file (*)"));
     if (source.isEmpty()) {
         return;
     }
     bool accepted = false;
-    QString name = QInputDialog::getText(
-        this, QStringLiteral("Importa chiave SSH"), QStringLiteral("Nome file (in ~/.ssh):"),
-        QLineEdit::Normal, QFileInfo(source).fileName(), &accepted);
+    QString name =
+        QInputDialog::getText(this, QStringLiteral("Importa chiave SSH"), QStringLiteral("Nome file (in ~/.ssh):"),
+                              QLineEdit::Normal, QFileInfo(source).fileName(), &accepted);
     if (!accepted || name.trimmed().isEmpty()) {
         return;
     }
@@ -180,10 +170,9 @@ void KeyManagerDialog::importKey() {
     if (!name.startsWith(QLatin1Char('/'))) {
         name = QDir(defaultKeyDirectory()).filePath(name);
     }
-    const QString passphrase = QInputDialog::getText(
-        this, QStringLiteral("Importa chiave SSH"),
-        QStringLiteral("Passphrase (se la chiave è cifrata):"),
-        QLineEdit::Password, QString(), &accepted);
+    const QString passphrase = QInputDialog::getText(this, QStringLiteral("Importa chiave SSH"),
+                                                     QStringLiteral("Passphrase (se la chiave è cifrata):"),
+                                                     QLineEdit::Password, QString(), &accepted);
     if (!accepted) {
         return;
     }
@@ -210,10 +199,10 @@ void KeyManagerDialog::exportPublicKey() {
         QMessageBox::warning(this, QStringLiteral("Chiavi SSH"), error);
         return;
     }
-    const QString destination = QFileDialog::getSaveFileName(
-        this, QStringLiteral("Esporta chiave pubblica"),
-        QDir::home().filePath(QFileInfo(path).fileName() + QStringLiteral(".pub")),
-        QStringLiteral("Chiavi pubbliche (*.pub);;Tutti i file (*)"));
+    const QString destination =
+        QFileDialog::getSaveFileName(this, QStringLiteral("Esporta chiave pubblica"),
+                                     QDir::home().filePath(QFileInfo(path).fileName() + QStringLiteral(".pub")),
+                                     QStringLiteral("Chiavi pubbliche (*.pub);;Tutti i file (*)"));
     if (destination.isEmpty()) {
         return;
     }
@@ -234,8 +223,7 @@ void KeyManagerDialog::deleteKey() {
     }
     if (QMessageBox::question(
             this, QStringLiteral("Elimina chiave"),
-            QStringLiteral("Eliminare la chiave gestita '%1' e il relativo file .pub?")
-                .arg(QFileInfo(path).fileName()),
+            QStringLiteral("Eliminare la chiave gestita '%1' e il relativo file .pub?").arg(QFileInfo(path).fileName()),
             QMessageBox::Yes | QMessageBox::No, QMessageBox::No) != QMessageBox::Yes) {
         return;
     }

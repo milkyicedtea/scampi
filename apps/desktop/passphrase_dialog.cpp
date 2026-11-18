@@ -6,9 +6,8 @@
 #include <QLineEdit>
 #include <QVBoxLayout>
 
-PassphraseDialog::PassphraseDialog(const QString &keyPath, const QString &title,
-                                   const QString &prompt, bool saveByDefault,
-                                   QWidget *parent)
+PassphraseDialog::PassphraseDialog(const QString &keyPath, const QString &title, const QString &prompt,
+                                   bool saveByDefault, QWidget *parent)
     : QDialog(parent) {
     setWindowTitle(title);
     setModal(true);
@@ -36,14 +35,12 @@ PassphraseDialog::PassphraseDialog(const QString &keyPath, const QString &title,
     m_save = new QCheckBox(QStringLiteral("Salva nel keyring"), this);
     m_save->setObjectName(QStringLiteral("passphraseSaveCheck"));
     m_save->setChecked(saveByDefault);
-    m_save->setToolTip(
-        QStringLiteral("Se disattivato la passphrase non viene salvata. Una "
-                       "passphrase vuota salvata indica che la chiave non è "
-                       "cifrata."));
+    m_save->setToolTip(QStringLiteral("Se disattivato la passphrase non viene salvata. Una "
+                                      "passphrase vuota salvata indica che la chiave non è "
+                                      "cifrata."));
     layout->addWidget(m_save);
 
-    auto *buttons =
-        new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, this);
+    auto *buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, this);
     connect(buttons, &QDialogButtonBox::accepted, this, &QDialog::accept);
     connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
     layout->addWidget(buttons);
@@ -51,10 +48,6 @@ PassphraseDialog::PassphraseDialog(const QString &keyPath, const QString &title,
     m_passphrase->setFocus();
 }
 
-QString PassphraseDialog::passphrase() const {
-    return m_passphrase->text();
-}
+QString PassphraseDialog::passphrase() const { return m_passphrase->text(); }
 
-bool PassphraseDialog::saveToKeyring() const {
-    return m_save->isChecked();
-}
+bool PassphraseDialog::saveToKeyring() const { return m_save->isChecked(); }

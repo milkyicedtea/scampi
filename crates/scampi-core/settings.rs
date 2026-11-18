@@ -256,7 +256,9 @@ fn unescape(value: &str) -> Cow<'_, str> {
                     digits.push(next);
                     chars.next();
                 }
-                u32::from_str_radix(&digits, 8).ok().and_then(char::from_u32)
+                u32::from_str_radix(&digits, 8)
+                    .ok()
+                    .and_then(char::from_u32)
             }
             other => Some(other),
         };
@@ -276,7 +278,9 @@ fn code_point(chars: &mut std::iter::Peekable<std::str::Chars<'_>>, radix: u32) 
         digits.push(next);
         chars.next();
     }
-    u32::from_str_radix(&digits, radix).ok().and_then(char::from_u32)
+    u32::from_str_radix(&digits, radix)
+        .ok()
+        .and_then(char::from_u32)
 }
 
 fn set_u32(target: &mut u32, key: &str, value: &str) {

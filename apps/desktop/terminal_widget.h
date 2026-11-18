@@ -33,9 +33,8 @@ class TerminalWidget : public QWidget {
     Q_OBJECT
 
 public:
-    TerminalWidget(const ConnectionRecord &connection, const QString &password,
-                   const QString &passphrase, const JumpHostRecord &jump,
-                   const Palette &palette, QWidget *parent = nullptr);
+    TerminalWidget(const ConnectionRecord &connection, const QString &password, const QString &passphrase,
+                   const JumpHostRecord &jump, const Palette &palette, QWidget *parent = nullptr);
     ~TerminalWidget() override;
 
     void start();
@@ -98,8 +97,7 @@ private:
     void copySelection();
     void pasteClipboard();
     void pasteText(const QString &text);
-    void startPasteUpload(const QVector<PasteUploadItem> &items,
-                          const QString &label);
+    void startPasteUpload(const QVector<PasteUploadItem> &items, const QString &label);
     void clearSelection();
     bool remoteMouseMode() const;
     bool bracketedPasteMode() const;

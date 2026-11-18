@@ -18,8 +18,8 @@ class CrashDialog : public QDialog {
     Q_OBJECT
 
 public:
-    CrashDialog(const QString &reportPath, const QStringList &restartArgs,
-                const Palette &palette, QWidget *parent = nullptr);
+    CrashDialog(const QString &reportPath, const QStringList &restartArgs, const Palette &palette,
+                QWidget *parent = nullptr);
 
     QString reportText() const { return m_report; }
     bool restartRequested() const { return m_restartRequested; }

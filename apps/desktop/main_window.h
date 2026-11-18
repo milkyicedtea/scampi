@@ -45,8 +45,7 @@ private:
     void applyTerminalColors();
     void syncColorActions();
     void openConnection(qint64 id, bool restoring = false);
-    void promptForPassphrase(TerminalTab *terminal, const QString &keyPath,
-                             bool jumpHost);
+    void promptForPassphrase(TerminalTab *terminal, const QString &keyPath, bool jumpHost);
     void connectSelected();
     void disconnectCurrent();
     void closeTab(int index);
@@ -61,16 +60,12 @@ private:
     void newConnection();
     void editConnection(qint64 id);
     void openSftp(qint64 id);
-    bool connectionCredentials(const ConnectionRecord &connection,
-                               QString *password, JumpHostRecord *jump,
+    bool connectionCredentials(const ConnectionRecord &connection, QString *password, JumpHostRecord *jump,
                                QString *passphrase);
     bool promoteSftpOnlySession(qint64 id);
-    void addTerminalTab(TerminalTab *terminal,
-                        const ConnectionRecord &connection);
+    void addTerminalTab(TerminalTab *terminal, const ConnectionRecord &connection);
     void attachTerminalHandlers(TerminalTab *terminal, qint64 id);
-    void attachSftpSessionHandlers(TerminalTab *terminal, qint64 id,
-                                   const QString &name,
-                                   bool openBrowserOnConnect);
+    void attachSftpSessionHandlers(TerminalTab *terminal, qint64 id, const QString &name, bool openBrowserOnConnect);
     bool hasSftpBrowser(ScampiSsh *session) const;
     bool demoteTerminalToSftp(TerminalTab *terminal);
     void showSftpTab(ScampiSsh *session, const QString &name);

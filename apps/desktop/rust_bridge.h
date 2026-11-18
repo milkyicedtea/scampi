@@ -85,7 +85,7 @@ struct Snapshot {
 };
 
 struct XpipeInspection {
-    QString client;    // "mstsc" or "remmina"
+    QString client; // "mstsc" or "remmina"
     QString xpipeType; // XPipe rdpClientType; empty when inferred from the OS
     int ssh = 0;
     int rdp = 0;
@@ -219,52 +219,41 @@ bool saveLastSession(const QJsonArray &ids);
 QString exportConnectionsJson();
 QJsonObject importConnectionsJson(const QString &json, QString *error = nullptr);
 XpipeInspection inspectXpipeVault(const QString &storageDir, QString *error);
-QJsonObject importXpipeVault(const QString &storageDir, const QString &rdpClient,
-                             QString *error);
+QJsonObject importXpipeVault(const QString &storageDir, const QString &rdpClient, QString *error);
 QVector<ManagedKeyRecord> listManagedKeys();
-bool generateManagedKey(const QString &path, const QString &algorithm,
-                        const QString &passphrase, QString *error = nullptr);
-bool importManagedKey(const QString &source, const QString &destination,
-                      const QString &passphrase, QString *error = nullptr);
+bool generateManagedKey(const QString &path, const QString &algorithm, const QString &passphrase,
+                        QString *error = nullptr);
+bool importManagedKey(const QString &source, const QString &destination, const QString &passphrase,
+                      QString *error = nullptr);
 QString exportManagedPublicKey(const QString &path, QString *error = nullptr);
 bool deleteManagedKey(const QString &path, QString *error = nullptr);
 ScampiSsh *sshConnect(const QJsonObject &config);
 int sshErrorKind(ScampiSsh *session);
-QString sshExec(ScampiSsh *session, const QString &command,
-                QString *error = nullptr);
-QVector<QString> pasteUpload(ScampiSsh *session,
-                             const QVector<PasteUploadItem> &items,
-                             QString *error = nullptr);
+QString sshExec(ScampiSsh *session, const QString &command, QString *error = nullptr);
+QVector<QString> pasteUpload(ScampiSsh *session, const QVector<PasteUploadItem> &items, QString *error = nullptr);
 ScampiTransfer *newSftpTransfer();
 void freeSftpTransfer(ScampiTransfer *transfer);
-bool startSftpTransfer(ScampiSsh *session, int slot, bool upload,
-                       const QString &local, const QString &remote,
+bool startSftpTransfer(ScampiSsh *session, int slot, bool upload, const QString &local, const QString &remote,
                        ScampiTransfer *transfer, QString *error = nullptr);
 TransferStatus sftpTransferStatus(ScampiTransfer *transfer);
 TransferStatus waitSftpTransfer(ScampiTransfer *transfer);
 void cancelSftpTransfer(ScampiTransfer *transfer);
-QVector<SftpEntryRecord> sftpList(ScampiSsh *session, const QString &path,
-                                  QString *error = nullptr);
+QVector<SftpEntryRecord> sftpList(ScampiSsh *session, const QString &path, QString *error = nullptr);
 bool sftpMkdir(ScampiSsh *session, const QString &path, QString *error = nullptr);
-bool sftpChmod(ScampiSsh *session, const QString &path, uint32_t mode,
-               QString *error = nullptr);
-bool sftpRename(ScampiSsh *session, const QString &oldPath,
-                const QString &newPath, QString *error = nullptr);
+bool sftpChmod(ScampiSsh *session, const QString &path, uint32_t mode, QString *error = nullptr);
+bool sftpRename(ScampiSsh *session, const QString &oldPath, const QString &newPath, QString *error = nullptr);
 bool sftpDelete(ScampiSsh *session, const QString &path, QString *error = nullptr);
-bool sftpUpload(ScampiSsh *session, const QString &localPath,
-                const QString &remotePath, QString *error = nullptr);
-bool sftpDownload(ScampiSsh *session, const QString &remotePath,
-                  const QString &localPath, QString *error = nullptr);
-int createTunnel(ScampiSsh *session, int localPort, const QString &remoteHost,
-                 int remotePort, QString *error = nullptr);
+bool sftpUpload(ScampiSsh *session, const QString &localPath, const QString &remotePath, QString *error = nullptr);
+bool sftpDownload(ScampiSsh *session, const QString &remotePath, const QString &localPath, QString *error = nullptr);
+int createTunnel(ScampiSsh *session, int localPort, const QString &remoteHost, int remotePort,
+                 QString *error = nullptr);
 bool stopTunnel(ScampiSsh *session, int localPort);
 TunnelTraffic tunnelStats(ScampiSsh *session, int localPort);
 NetworkInfoRecord networkInfo();
 TailscaleCommandResult setTailscale(bool up);
 bool tailscaleDownSync();
 ScampiReachability *newReachability();
-void updateReachability(ScampiReachability *handle,
-                        const QVector<ConnectionRecord> &connections);
+void updateReachability(ScampiReachability *handle, const QVector<ConnectionRecord> &connections);
 QVector<ReachabilityEvent> pollReachability(ScampiReachability *handle);
 void freeReachability(ScampiReachability *handle);
 // Saves the connected session's verified host key as the connection's
@@ -278,9 +267,7 @@ bool toggleRdpFullscreen(ScampiRdp *handle);
 void stopRdp(ScampiRdp *handle);
 void freeRdp(ScampiRdp *handle);
 bool bitwardenAvailable();
-QJsonObject bitwardenSync(const QString &server, const QString &email,
-                          const QString &password, bool cloud,
-                          const QString &method, const QString &code,
-                          QString *error);
+QJsonObject bitwardenSync(const QString &server, const QString &email, const QString &password, bool cloud,
+                          const QString &method, const QString &code, QString *error);
 QJsonObject bitwardenAutoSync(QString *error);
 bool bitwardenDeleteConnection(qint64 id, QString *error = nullptr);

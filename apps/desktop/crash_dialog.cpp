@@ -16,12 +16,12 @@
 #include <QUrl>
 #include <QVBoxLayout>
 
-CrashDialog::CrashDialog(const QString &reportPath, const QStringList &restartArgs,
-                         const Palette &palette, QWidget *parent)
-    : QDialog(parent),
-      m_reportPath(reportPath),
-      m_restartArgs(restartArgs),
-      m_palette(palette) {
+CrashDialog::CrashDialog(const QString &reportPath, const QStringList &restartArgs, const Palette &palette,
+                         QWidget *parent)
+    : QDialog(parent)
+    , m_reportPath(reportPath)
+    , m_restartArgs(restartArgs)
+    , m_palette(palette) {
     QFile file(m_reportPath);
     if (file.open(QIODevice::ReadOnly)) {
         m_report = QString::fromUtf8(file.readAll());
@@ -51,13 +51,11 @@ CrashDialog::CrashDialog(const QString &reportPath, const QStringList &restartAr
     titles->setSpacing(2);
     auto *title = new QLabel(QStringLiteral("Scampi si è bloccato"), this);
     title->setStyleSheet(QStringLiteral("font-size: 18px; font-weight: 600;"));
-    auto *subtitle = new QLabel(
-        QStringLiteral("Si è verificato un errore imprevisto. Il report qui sotto "
-                       "può essere copiato e allegato a una segnalazione."),
-        this);
+    auto *subtitle = new QLabel(QStringLiteral("Si è verificato un errore imprevisto. Il report qui sotto "
+                                               "può essere copiato e allegato a una segnalazione."),
+                                this);
     subtitle->setWordWrap(true);
-    subtitle->setStyleSheet(
-        QStringLiteral("color: %1;").arg(m_palette.subtext0));
+    subtitle->setStyleSheet(QStringLiteral("color: %1;").arg(m_palette.subtext0));
     titles->addWidget(title);
     titles->addWidget(subtitle);
     header->addLayout(titles, 1);
@@ -68,15 +66,13 @@ CrashDialog::CrashDialog(const QString &reportPath, const QStringList &restartAr
     summary->setWordWrap(true);
     summary->setTextFormat(Qt::PlainText);
     summary->setTextInteractionFlags(Qt::TextSelectableByMouse);
-    summary->setStyleSheet(
-        QStringLiteral("background-color: %1; border: 1px solid %2; "
-                       "border-radius: 8px; padding: 8px 10px; color: %3;")
-            .arg(m_palette.mantle, m_palette.red, m_palette.red));
+    summary->setStyleSheet(QStringLiteral("background-color: %1; border: 1px solid %2; "
+                                          "border-radius: 8px; padding: 8px 10px; color: %3;")
+                               .arg(m_palette.mantle, m_palette.red, m_palette.red));
     layout->addWidget(summary);
 
     auto *detailsLabel = new QLabel(QStringLiteral("Dettagli del crash"), this);
-    detailsLabel->setStyleSheet(
-        QStringLiteral("color: %1; font-weight: 600;").arg(m_palette.subtext0));
+    detailsLabel->setStyleSheet(QStringLiteral("color: %1; font-weight: 600;").arg(m_palette.subtext0));
     layout->addWidget(detailsLabel);
 
     m_details = new QPlainTextEdit(this);
@@ -84,11 +80,10 @@ CrashDialog::CrashDialog(const QString &reportPath, const QStringList &restartAr
     m_details->setReadOnly(true);
     m_details->setPlainText(m_report);
     m_details->setLineWrapMode(QPlainTextEdit::NoWrap);
-    m_details->setStyleSheet(
-        QStringLiteral("QPlainTextEdit { background-color: %1; color: %2; "
-                       "border: 1px solid %3; border-radius: 8px; padding: 8px; "
-                       "font-family: \"JetBrains Mono\", monospace; font-size: 11px; }")
-            .arg(m_palette.mantle, m_palette.subtext0, m_palette.surface0));
+    m_details->setStyleSheet(QStringLiteral("QPlainTextEdit { background-color: %1; color: %2; "
+                                            "border: 1px solid %3; border-radius: 8px; padding: 8px; "
+                                            "font-family: \"JetBrains Mono\", monospace; font-size: 11px; }")
+                                 .arg(m_palette.mantle, m_palette.subtext0, m_palette.surface0));
     layout->addWidget(m_details, 1);
 
     auto *footer = new QHBoxLayout();
@@ -109,15 +104,13 @@ CrashDialog::CrashDialog(const QString &reportPath, const QStringList &restartAr
 
     m_restartButton = new QPushButton(QStringLiteral("Riavvia Scampi"), this);
     m_restartButton->setObjectName(QStringLiteral("crashRestartButton"));
-    m_restartButton->setIcon(
-        themedIcon(QStringLiteral("refresh"), m_palette.base, 16));
-    m_restartButton->setStyleSheet(
-        QStringLiteral("QPushButton { background-color: %1; color: %2; "
-                       "border: 1px solid %1; border-radius: 6px; "
-                       "padding: 6px 16px; font-weight: 600; } "
-                       "QPushButton:hover { background-color: %3; "
-                       "border-color: %3; }")
-            .arg(m_palette.blue, m_palette.base, m_palette.lavender));
+    m_restartButton->setIcon(themedIcon(QStringLiteral("refresh"), m_palette.base, 16));
+    m_restartButton->setStyleSheet(QStringLiteral("QPushButton { background-color: %1; color: %2; "
+                                                  "border: 1px solid %1; border-radius: 6px; "
+                                                  "padding: 6px 16px; font-weight: 600; } "
+                                                  "QPushButton:hover { background-color: %3; "
+                                                  "border-color: %3; }")
+                                       .arg(m_palette.blue, m_palette.base, m_palette.lavender));
     footer->addWidget(m_restartButton);
 
     auto *close = new QPushButton(QStringLiteral("Chiudi"), this);
@@ -126,8 +119,7 @@ CrashDialog::CrashDialog(const QString &reportPath, const QStringList &restartAr
     layout->addLayout(footer);
 
     connect(m_copyButton, &QPushButton::clicked, this, &CrashDialog::copyReport);
-    connect(m_restartButton, &QPushButton::clicked, this,
-            &CrashDialog::restartApplication);
+    connect(m_restartButton, &QPushButton::clicked, this, &CrashDialog::restartApplication);
     connect(openFolder, &QPushButton::clicked, this, &CrashDialog::openReportFolder);
     connect(close, &QPushButton::clicked, this, &QDialog::reject);
 }
@@ -139,11 +131,9 @@ void CrashDialog::copyReport() {
 }
 
 void CrashDialog::restartApplication() {
-    if (!QProcess::startDetached(QCoreApplication::applicationFilePath(),
-                                 m_restartArgs, QDir::currentPath())) {
-        QMessageBox::warning(
-            this, QStringLiteral("Riavvio"),
-            QStringLiteral("Impossibile riavviare Scampi. Avvialo manualmente."));
+    if (!QProcess::startDetached(QCoreApplication::applicationFilePath(), m_restartArgs, QDir::currentPath())) {
+        QMessageBox::warning(this, QStringLiteral("Riavvio"),
+                             QStringLiteral("Impossibile riavviare Scampi. Avvialo manualmente."));
         return;
     }
     m_restartRequested = true;

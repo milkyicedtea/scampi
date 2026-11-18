@@ -87,7 +87,10 @@ fn imports_old_python_schema_and_adds_new_columns() {
     assert_eq!(report.connection_tags, 1);
     assert!(report.legacy_snapshot.exists());
     assert_eq!(report.legacy_snapshot.parent(), target.parent());
-    assert!(report.previous_backup.is_none(), "empty target needs no backup");
+    assert!(
+        report.previous_backup.is_none(),
+        "empty target needs no backup"
+    );
 
     let connections = storage.list_connections().unwrap();
     assert_eq!(connections.len(), 1);
@@ -179,12 +182,18 @@ fn read_only_legacy_dir_migrates_and_reimport_backs_up_scampi_data() {
         .unwrap();
 
     let report = storage.import_legacy(&legacy).unwrap();
-    let backup = report.previous_backup.expect("non-empty target is backed up");
+    let backup = report
+        .previous_backup
+        .expect("non-empty target is backed up");
     assert_eq!(backup.parent(), Some(target_dir.as_path()));
     let saved = Storage::open(&backup).unwrap();
     assert!(saved.get_connection(scampi_only).unwrap().is_some());
     assert!(storage.get_connection(scampi_only).unwrap().is_none());
 
     fs::set_permissions(&legacy_dir, fs::Permissions::from_mode(0o755)).unwrap();
-    assert_eq!(fs::read_dir(&legacy_dir).unwrap().count(), 1, "Remmona dir untouched");
+    assert_eq!(
+        fs::read_dir(&legacy_dir).unwrap().count(),
+        1,
+        "Remmona dir untouched"
+    );
 }

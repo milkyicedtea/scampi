@@ -27,8 +27,7 @@ namespace {
 constexpr char StatsCommand[] =
     R"SH({ printf 'LOAD:%s\nCPU:%s\nMT:%s\nMA:%s\nDU:%s %s\nUP:%s\n' "$(awk '{print $1}' /proc/loadavg)" "$(nproc)" "$(awk '/MemTotal/{print $2}' /proc/meminfo)" "$(awk '/MemAvailable/{print $2}' /proc/meminfo)" "$(df / | awk 'NR==2{print $3}')" "$(df / | awk 'NR==2{print $4}')" "$(awk '{print int($1)}' /proc/uptime)" 2>/dev/null; awk 'NR>2 && !/lo:/{rx+=$2; tx+=$10} END{printf "NRX:%d\nNTX:%d\n", rx+0, tx+0}' /proc/net/dev 2>/dev/null; } 2>/dev/null)SH";
 
-constexpr char UsersCommand[] =
-    R"SH({ who | awk '{print $1}' | sort -u | grep -v "^$(whoami)$"; } 2>/dev/null)SH";
+constexpr char UsersCommand[] = R"SH({ who | awk '{print $1}' | sort -u | grep -v "^$(whoami)$"; } 2>/dev/null)SH";
 
 constexpr char OsCommand[] =
     R"SH({ grep PRETTY_NAME /etc/os-release 2>/dev/null | cut -d'"' -f2 || uname -s -r 2>/dev/null; } 2>/dev/null)SH";
@@ -42,9 +41,7 @@ struct RemoteResult {
 };
 
 // Python's round(): ties go to the even neighbour.
-int pyRound(double value) {
-    return static_cast<int>(std::nearbyint(value));
-}
+int pyRound(double value) { return static_cast<int>(std::nearbyint(value)); }
 
 // Python's str.split(None, 1) on a stripped string.
 QStringList splitFirstWord(const QString &text) {
@@ -67,13 +64,12 @@ QStringList splitFirstWord(const QString &text) {
 struct TerminalStatsSection {
     QString label;
     double pct = -1.0; // < 0: no fill bar (Remmona's None)
-    QString color;     // empty: label color, no fill (Remmona's None)
+    QString color; // empty: label color, no fill (Remmona's None)
 };
 
 namespace {
 
-QVector<TerminalStatsSection> parseStats(const QString &raw, const Palette &p,
-                                         qint64 &prevRx, qint64 &prevTx) {
+QVector<TerminalStatsSection> parseStats(const QString &raw, const Palette &p, qint64 &prevRx, qint64 &prevTx) {
     QHash<QString, QString> data;
     for (const QString &line : raw.split(QLatin1Char('\n'))) {
         const int separator = line.indexOf(QLatin1Char(':'));
@@ -114,37 +110,30 @@ QVector<TerminalStatsSection> parseStats(const QString &raw, const Palette &p,
 
     {
         bool loadOk = false;
-        const double load = data.contains(QStringLiteral("LOAD"))
-                                ? data.value(QStringLiteral("LOAD")).toDouble(&loadOk)
-                                : 0.0;
+        const double load =
+            data.contains(QStringLiteral("LOAD")) ? data.value(QStringLiteral("LOAD")).toDouble(&loadOk) : 0.0;
         qint64 cpus = 0;
         if (loadOk && integer(QStringLiteral("CPU"), cpus) && cpus != 0) {
             const double pct = std::min(1.0, load / static_cast<double>(cpus));
-            sections.append(TerminalStatsSection{QStringLiteral("CPU %1%").arg(pyRound(pct * 100.0)), pct,
-                             color(pct)});
+            sections.append(TerminalStatsSection{QStringLiteral("CPU %1%").arg(pyRound(pct * 100.0)), pct, color(pct)});
         }
     }
 
     {
         qint64 totalKb = 0;
         qint64 availKb = 0;
-        if (integer(QStringLiteral("MT"), totalKb) &&
-            integer(QStringLiteral("MA"), availKb)) {
+        if (integer(QStringLiteral("MT"), totalKb) && integer(QStringLiteral("MA"), availKb)) {
             const qint64 usedKb = totalKb - availKb;
-            const double pct =
-                totalKb != 0 ? static_cast<double>(usedKb) / totalKb : 0.0;
+            const double pct = totalKb != 0 ? static_cast<double>(usedKb) / totalKb : 0.0;
             const double usedGb = usedKb / 1024.0 / 1024.0;
             const double totalGb = totalKb / 1024.0 / 1024.0;
-            sections.append(TerminalStatsSection{QStringLiteral("RAM %1/%2 GB")
-                                 .arg(usedGb, 0, 'f', 1)
-                                 .arg(totalGb, 0, 'f', 1),
-                             pct, color(pct)});
+            sections.append(TerminalStatsSection{
+                QStringLiteral("RAM %1/%2 GB").arg(usedGb, 0, 'f', 1).arg(totalGb, 0, 'f', 1), pct, color(pct)});
         }
     }
 
     if (data.contains(QStringLiteral("DU"))) {
-        const QStringList parts = data.value(QStringLiteral("DU"))
-                                      .split(QLatin1Char(' '), Qt::SkipEmptyParts);
+        const QStringList parts = data.value(QStringLiteral("DU")).split(QLatin1Char(' '), Qt::SkipEmptyParts);
         if (parts.size() >= 2) {
             bool usedOk = false;
             bool availOk = false;
@@ -153,8 +142,8 @@ QVector<TerminalStatsSection> parseStats(const QString &raw, const Palette &p,
             if (usedOk && availOk) {
                 const qint64 total = du + da;
                 const double pct = total != 0 ? static_cast<double>(du) / total : 0.0;
-                sections.append(TerminalStatsSection{QStringLiteral("DSK %1%").arg(pyRound(pct * 100.0)),
-                                 pct, color(pct)});
+                sections.append(
+                    TerminalStatsSection{QStringLiteral("DSK %1%").arg(pyRound(pct * 100.0)), pct, color(pct)});
             }
         }
     }
@@ -167,10 +156,9 @@ QVector<TerminalStatsSection> parseStats(const QString &raw, const Palette &p,
                 const qint64 drx = std::max<qint64>(0, rx - prevRx);
                 const qint64 dtx = std::max<qint64>(0, tx - prevTx);
                 const qint64 total = drx + dtx;
-                const double pct =
-                    std::min(1.0, static_cast<double>(total) / (10.0 * 1024 * 1024));
-                sections.append(TerminalStatsSection{QStringLiteral("NET ↓%1 ↑%2").arg(fmtNet(drx), fmtNet(dtx)),
-                                 pct, p.blue});
+                const double pct = std::min(1.0, static_cast<double>(total) / (10.0 * 1024 * 1024));
+                sections.append(
+                    TerminalStatsSection{QStringLiteral("NET ↓%1 ↑%2").arg(fmtNet(drx), fmtNet(dtx)), pct, p.blue});
             }
             prevRx = rx;
             prevTx = tx;
@@ -205,7 +193,8 @@ QVector<TerminalStatsSection> parseStats(const QString &raw, const Palette &p,
 // Remmona ui/widgets/terminal_bars.py InfoBar.
 class TerminalInfoBar : public QWidget {
 public:
-    explicit TerminalInfoBar(QWidget *parent = nullptr) : QWidget(parent) {
+    explicit TerminalInfoBar(QWidget *parent = nullptr)
+        : QWidget(parent) {
         setFixedHeight(32);
         QFont f = font();
         if (f.pointSize() > 0) {
@@ -318,7 +307,8 @@ private:
 // Remmona ui/widgets/terminal_bars.py StatsBar.
 class TerminalStatsBar : public QWidget {
 public:
-    explicit TerminalStatsBar(QWidget *parent = nullptr) : QWidget(parent) {
+    explicit TerminalStatsBar(QWidget *parent = nullptr)
+        : QWidget(parent) {
         setFixedHeight(28);
     }
 
@@ -373,8 +363,7 @@ protected:
 
             painter.fillRect(x, h - barH, sw, barH, m_barBg);
             if (section.pct >= 0 && !section.color.isEmpty()) {
-                painter.fillRect(x, h - barH, pyRound(sw * section.pct), barH,
-                                 QColor(section.color));
+                painter.fillRect(x, h - barH, pyRound(sw * section.pct), barH, QColor(section.color));
             }
 
             if (i > 0) {
@@ -384,8 +373,7 @@ protected:
 
             const QStringList parts = splitFirstWord(section.label);
             const QString metric = parts.isEmpty() ? QString() : parts.first();
-            const QString value =
-                parts.size() > 1 ? QStringLiteral(" ") + parts.at(1) : QString();
+            const QString value = parts.size() > 1 ? QStringLiteral(" ") + parts.at(1) : QString();
 
             painter.setPen(m_label);
             painter.drawText(x + 8, ty, metric);
@@ -400,8 +388,8 @@ protected:
                 const double sparkW = std::min(52.0, sw * 0.30);
                 const double sparkX = x + sw - sparkW - 10.0;
                 if (sparkX > textEnd + 8) {
-                    drawSparkline(painter, metric, QColor(section.color), sparkX, 5.0,
-                                  sparkW, static_cast<double>(textH - 10));
+                    drawSparkline(painter, metric, QColor(section.color), sparkX, 5.0, sparkW,
+                                  static_cast<double>(textH - 10));
                 }
             }
         }
@@ -419,12 +407,10 @@ private:
         return metric == QStringLiteral("CPU") || metric == QStringLiteral("NET");
     }
 
-    static bool isAutoScaled(const QString &metric) {
-        return metric == QStringLiteral("NET");
-    }
+    static bool isAutoScaled(const QString &metric) { return metric == QStringLiteral("NET"); }
 
-    void drawSparkline(QPainter &painter, const QString &metric, const QColor &color,
-                       double x, double yTop, double w, double h) const {
+    void drawSparkline(QPainter &painter, const QString &metric, const QColor &color, double x, double yTop, double w,
+                       double h) const {
         const auto it = m_history.constFind(metric);
         if (it == m_history.constEnd() || it->size() < 2) {
             return;
@@ -446,8 +432,7 @@ private:
         QPolygonF points;
         points.reserve(values.size() + 2);
         for (int i = 0; i < values.size(); ++i) {
-            points.append(QPointF(x0 + i * step,
-                                  yTop + h * (1.0 - std::min(1.0, values.at(i)))));
+            points.append(QPointF(x0 + i * step, yTop + h * (1.0 - std::min(1.0, values.at(i)))));
         }
 
         painter.save();
@@ -480,10 +465,10 @@ private:
     QColor m_barBg;
 };
 
-TerminalTab::TerminalTab(const ConnectionRecord &connection, const QString &password,
-                         const QString &passphrase, const JumpHostRecord &jump,
-                         const Palette &palette, QWidget *parent)
-    : QWidget(parent), m_palette(palette) {
+TerminalTab::TerminalTab(const ConnectionRecord &connection, const QString &password, const QString &passphrase,
+                         const JumpHostRecord &jump, const Palette &palette, QWidget *parent)
+    : QWidget(parent)
+    , m_palette(palette) {
     auto *layout = new QVBoxLayout(this);
     layout->setContentsMargins(0, 0, 0, 0);
     layout->setSpacing(0);
@@ -496,8 +481,7 @@ TerminalTab::TerminalTab(const ConnectionRecord &connection, const QString &pass
     m_statsBar->setVisible(false);
     layout->addWidget(m_statsBar);
 
-    m_terminal = new TerminalWidget(connection, password, passphrase, jump,
-                                    palette, this);
+    m_terminal = new TerminalWidget(connection, password, passphrase, jump, palette, this);
     layout->addWidget(m_terminal, 1);
 
     applyPalette(palette);
@@ -513,23 +497,18 @@ TerminalTab::TerminalTab(const ConnectionRecord &connection, const QString &pass
     m_usersTimer->setInterval(UsersIntervalMs);
     connect(m_usersTimer, &QTimer::timeout, this, &TerminalTab::fetchUsers);
 
-    connect(m_terminal, &TerminalWidget::sessionEnded, this,
-            &TerminalTab::sessionEnded);
-    connect(m_terminal, &TerminalWidget::connectionFailed, this,
-            &TerminalTab::connectionFailed);
-    connect(m_terminal, &TerminalWidget::notification, this,
-            &TerminalTab::notification);
-    connect(m_terminal, &TerminalWidget::passphraseRequired, this,
-            &TerminalTab::passphraseRequired);
-    connect(m_terminal, &TerminalWidget::connectionStateChanged, this,
-            [this](bool connected) {
-                if (connected) {
-                    startPolling();
-                } else {
-                    stopPolling();
-                }
-                emit connectionStateChanged(connected);
-            });
+    connect(m_terminal, &TerminalWidget::sessionEnded, this, &TerminalTab::sessionEnded);
+    connect(m_terminal, &TerminalWidget::connectionFailed, this, &TerminalTab::connectionFailed);
+    connect(m_terminal, &TerminalWidget::notification, this, &TerminalTab::notification);
+    connect(m_terminal, &TerminalWidget::passphraseRequired, this, &TerminalTab::passphraseRequired);
+    connect(m_terminal, &TerminalWidget::connectionStateChanged, this, [this](bool connected) {
+        if (connected) {
+            startPolling();
+        } else {
+            stopPolling();
+        }
+        emit connectionStateChanged(connected);
+    });
 }
 
 TerminalTab::~TerminalTab() {
@@ -543,48 +522,28 @@ TerminalTab::~TerminalTab() {
     }
 }
 
-void TerminalTab::start() {
-    m_terminal->start();
-}
+void TerminalTab::start() { m_terminal->start(); }
 
 void TerminalTab::retryWithPassphrase(const QString &passphrase, bool jumpHost) {
     m_terminal->retryWithPassphrase(passphrase, jumpHost);
 }
 
-void TerminalTab::cancelPassphrasePrompt() {
-    m_terminal->cancelPassphrasePrompt();
-}
+void TerminalTab::cancelPassphrasePrompt() { m_terminal->cancelPassphrasePrompt(); }
 
-qint64 TerminalTab::connectionId() const {
-    return m_terminal->connectionId();
-}
+qint64 TerminalTab::connectionId() const { return m_terminal->connectionId(); }
 
-bool TerminalTab::isConnected() const {
-    return m_terminal->isConnected();
-}
+bool TerminalTab::isConnected() const { return m_terminal->isConnected(); }
 
-qint64 TerminalTab::sessionStartedAt() const {
-    return m_terminal->sessionStartedAt();
-}
+qint64 TerminalTab::sessionStartedAt() const { return m_terminal->sessionStartedAt(); }
 
-ScampiSsh *TerminalTab::sshHandle() const {
-    return m_terminal->sshHandle();
-}
+ScampiSsh *TerminalTab::sshHandle() const { return m_terminal->sshHandle(); }
 
-void TerminalTab::setConnectionGroup(const QString &group) {
-    m_infoBar->setGroup(group);
-}
+void TerminalTab::setConnectionGroup(const QString &group) { m_infoBar->setGroup(group); }
 
-void TerminalTab::setTerminalOptions(const TerminalOptions &options) {
-    m_terminal->setTerminalOptions(options);
-}
+void TerminalTab::setTerminalOptions(const TerminalOptions &options) { m_terminal->setTerminalOptions(options); }
 
-void TerminalTab::setTerminalFont(const QFont &font) {
-    m_terminal->setTerminalFont(font);
-}
+void TerminalTab::setTerminalFont(const QFont &font) { m_terminal->setTerminalFont(font); }
 
-void TerminalTab::setColorSource(TerminalColorSource source,
-                                 const QString &scheme) {
 void TerminalTab::setColorSource(TerminalColorSource source, const QString &scheme) {
     m_terminal->setColorSource(source, scheme);
 }
@@ -599,8 +558,7 @@ void TerminalTab::applyPalette(const Palette &palette) {
 void TerminalTab::startPolling() {
     // Remmona _start_stats_polling / _start_users_polling / _fetch_os.
     m_statsFetching = false;
-    m_statsBar->updateStats({TerminalStatsSection{
-        QStringLiteral("raccolta dati…"), -1.0, QString()}});
+    m_statsBar->updateStats({TerminalStatsSection{QStringLiteral("raccolta dati…"), -1.0, QString()}});
     m_statsBar->setVisible(true);
     fetchStats();
     m_statsTimer->start();
@@ -617,18 +575,16 @@ void TerminalTab::stopPolling() {
 
 void TerminalTab::fetchStats() {
     m_statsFetching = true;
-    const bool started = runRemote(
-        QString::fromUtf8(StatsCommand), [this](const QString &output, bool ok) {
-            m_statsFetching = false;
-            if (!ok) {
-                return;
-            }
-            const QVector<TerminalStatsSection> sections =
-                parseStats(output, m_palette, m_netPrevRx, m_netPrevTx);
-            if (!sections.isEmpty()) {
-                m_statsBar->updateStats(sections);
-            }
-        });
+    const bool started = runRemote(QString::fromUtf8(StatsCommand), [this](const QString &output, bool ok) {
+        m_statsFetching = false;
+        if (!ok) {
+            return;
+        }
+        const QVector<TerminalStatsSection> sections = parseStats(output, m_palette, m_netPrevRx, m_netPrevTx);
+        if (!sections.isEmpty()) {
+            m_statsBar->updateStats(sections);
+        }
+    });
     if (!started) {
         m_statsFetching = false;
     }
@@ -666,21 +622,19 @@ void TerminalTab::fetchOs() {
     });
 }
 
-bool TerminalTab::runRemote(const QString &command,
-                            std::function<void(const QString &, bool)> done) {
+bool TerminalTab::runRemote(const QString &command, std::function<void(const QString &, bool)> done) {
     ScampiSsh *session = m_terminal->sshHandle();
     if (session == nullptr || !m_terminal->isConnected()) {
         return false;
     }
     auto *watcher = new QFutureWatcher<RemoteResult>(this);
     m_watchers.append(watcher);
-    connect(watcher, &QFutureWatcher<RemoteResult>::finished, this,
-            [this, watcher, done = std::move(done)]() {
-                const RemoteResult result = watcher->result();
-                m_watchers.removeOne(watcher);
-                watcher->deleteLater();
-                done(result.output, result.error.isEmpty());
-            });
+    connect(watcher, &QFutureWatcher<RemoteResult>::finished, this, [this, watcher, done = std::move(done)]() {
+        const RemoteResult result = watcher->result();
+        m_watchers.removeOne(watcher);
+        watcher->deleteLater();
+        done(result.output, result.error.isEmpty());
+    });
     watcher->setFuture(QtConcurrent::run([session, command]() {
         RemoteResult result;
         result.output = sshExec(session, command, &result.error);

@@ -104,8 +104,7 @@ QByteArray buildPreamble(const QString &executable) {
     out += "Qt: " + QByteArray(qVersion()) + "\n";
     out += "Platform: " + QSysInfo::prettyProductName().toUtf8() + "\n";
     out += "Executable: " + executable.toUtf8() + "\n";
-    out += "Started: "
-        + QDateTime::currentDateTime().toString(Qt::ISODate).toUtf8() + "\n";
+    out += "Started: " + QDateTime::currentDateTime().toString(Qt::ISODate).toUtf8() + "\n";
     return out;
 }
 
@@ -193,8 +192,8 @@ void launchCrashDialog() {
     STARTUPINFOW startup{};
     startup.cb = sizeof(startup);
     PROCESS_INFORMATION process{};
-    if (CreateProcessW(nullptr, g_winCommandLine.data(), nullptr, nullptr, FALSE, 0,
-                       nullptr, nullptr, &startup, &process)) {
+    if (CreateProcessW(nullptr, g_winCommandLine.data(), nullptr, nullptr, FALSE, 0, nullptr, nullptr, &startup,
+                       &process)) {
         CloseHandle(process.hThread);
         CloseHandle(process.hProcess);
     }
@@ -246,8 +245,7 @@ void writeLine(int fd, const char *label, const char *value) {
     writeAll(fd, "\n", 1);
 }
 
-void writeCrashReport(const char *kind, unsigned long code, const void *faultAddress,
-                      const char *error) {
+void writeCrashReport(const char *kind, unsigned long code, const void *faultAddress, const char *error) {
     const int fd = ::open(g_reportPathC, O_WRONLY | O_CREAT | O_TRUNC, 0600);
     if (fd < 0) {
         return;
@@ -258,20 +256,16 @@ void writeCrashReport(const char *kind, unsigned long code, const void *faultAdd
     if (code > 0) {
         char line[128];
         const int length =
-            std::snprintf(line, sizeof line, "Signal: %s (%lu)\n",
-                          signalName(static_cast<int>(code)), code);
+            std::snprintf(line, sizeof line, "Signal: %s (%lu)\n", signalName(static_cast<int>(code)), code);
         if (length > 0) {
-            writeAll(fd, line,
-                     std::min<size_t>(static_cast<size_t>(length), sizeof line - 1));
+            writeAll(fd, line, std::min<size_t>(static_cast<size_t>(length), sizeof line - 1));
         }
     }
     if (faultAddress != nullptr) {
         char line[64];
-        const int length =
-            std::snprintf(line, sizeof line, "Fault address: %p\n", faultAddress);
+        const int length = std::snprintf(line, sizeof line, "Fault address: %p\n", faultAddress);
         if (length > 0) {
-            writeAll(fd, line,
-                     std::min<size_t>(static_cast<size_t>(length), sizeof line - 1));
+            writeAll(fd, line, std::min<size_t>(static_cast<size_t>(length), sizeof line - 1));
         }
     }
     if (error != nullptr && *error != '\0') {
@@ -315,10 +309,8 @@ extern "C" void crashSignalHandler(int number, siginfo_t *info, void *) {
             }
         }
         const bool fatalMessage = g_lastMessageFatal.load();
-        const char *error =
-            fatalMessage && g_lastMessageLength.load() > 0 ? g_lastMessage : nullptr;
-        writeCrashReport("Fatal signal", static_cast<unsigned long>(number), address,
-                         error);
+        const char *error = fatalMessage && g_lastMessageLength.load() > 0 ? g_lastMessage : nullptr;
+        writeCrashReport("Fatal signal", static_cast<unsigned long>(number), address, error);
         launchCrashDialog();
     }
 
@@ -331,8 +323,7 @@ extern "C" void crashSignalHandler(int number, siginfo_t *info, void *) {
 #endif // Q_OS_UNIX
 
 #ifdef Q_OS_WIN
-void writeCrashReport(const char *kind, unsigned long code, const void *faultAddress,
-                      const char *error) {
+void writeCrashReport(const char *kind, unsigned long code, const void *faultAddress, const char *error) {
     QByteArray out(g_preambleC);
     out += "Kind: ";
     out += kind;
@@ -340,15 +331,13 @@ void writeCrashReport(const char *kind, unsigned long code, const void *faultAdd
 
     char section[256];
     if (code > 0) {
-        const int length = std::snprintf(section, sizeof section,
-                                         "Exception code: 0x%08lX\n", code);
+        const int length = std::snprintf(section, sizeof section, "Exception code: 0x%08lX\n", code);
         if (length > 0) {
             out.append(section, std::min<int>(length, sizeof section - 1));
         }
     }
     if (faultAddress != nullptr) {
-        const int length = std::snprintf(section, sizeof section,
-                                         "Fault address: %p\n", faultAddress);
+        const int length = std::snprintf(section, sizeof section, "Fault address: %p\n", faultAddress);
         if (length > 0) {
             out.append(section, std::min<int>(length, sizeof section - 1));
         }
@@ -369,8 +358,7 @@ void writeCrashReport(const char *kind, unsigned long code, const void *faultAdd
     void *frames[kMaxFrames];
     const USHORT count = CaptureStackBackTrace(0, kMaxFrames, frames, nullptr);
     for (USHORT i = 0; i < count; ++i) {
-        const int length =
-            std::snprintf(section, sizeof section, "#%02u %p\n", unsigned(i), frames[i]);
+        const int length = std::snprintf(section, sizeof section, "#%02u %p\n", unsigned(i), frames[i]);
         if (length > 0) {
             out.append(section, std::min<int>(length, sizeof section - 1));
         }
@@ -391,10 +379,8 @@ LONG WINAPI crashExceptionFilter(EXCEPTION_POINTERS *info) {
             address = info->ExceptionRecord->ExceptionAddress;
         }
         char error[128];
-        std::snprintf(error, sizeof error, "Unhandled exception 0x%08lX",
-                      static_cast<unsigned long>(code));
-        writeCrashReport("Unhandled exception", static_cast<unsigned long>(code),
-                         address, error);
+        std::snprintf(error, sizeof error, "Unhandled exception 0x%08lX", static_cast<unsigned long>(code));
+        writeCrashReport("Unhandled exception", static_cast<unsigned long>(code), address, error);
         launchCrashDialog();
     }
     return EXCEPTION_EXECUTE_HANDLER;
@@ -408,8 +394,7 @@ void crashPureCallHandler() {
     std::_Exit(EXIT_FAILURE);
 }
 
-void crashInvalidParameterHandler(const wchar_t *, const wchar_t *, const wchar_t *,
-                                  unsigned int, uintptr_t) {
+void crashInvalidParameterHandler(const wchar_t *, const wchar_t *, const wchar_t *, unsigned int, uintptr_t) {
     if (!g_handling.exchange(true)) {
         writeCrashReport("Invalid parameter", 0, nullptr, "Invalid CRT parameter");
         launchCrashDialog();
@@ -437,8 +422,7 @@ void crashTerminateHandler() {
     std::_Exit(EXIT_FAILURE);
 }
 
-void crashMessageHandler(QtMsgType type, const QMessageLogContext &context,
-                         const QString &message) {
+void crashMessageHandler(QtMsgType type, const QMessageLogContext &context, const QString &message) {
     if (g_previousHandler != nullptr) {
         g_previousHandler(type, context, message);
     } else {
@@ -471,20 +455,16 @@ QString crashReportDirectory() {
     return QDir(base).filePath(QStringLiteral("Scampi/crashes"));
 }
 
-void setCrashReporterTheme(UiTheme theme) {
-    qputenv("SCAMPI_CRASH_THEME", themeId(theme).toUtf8());
-}
+void setCrashReporterTheme(UiTheme theme) { qputenv("SCAMPI_CRASH_THEME", themeId(theme).toUtf8()); }
 
 void installCrashReporter() {
     if (g_installed) {
         return;
     }
     g_installed = true;
-    g_showDialog = qEnvironmentVariableIntValue("SCAMPI_NO_CRASH_DIALOG") == 0
-                   && !runningUnderDebugger();
+    g_showDialog = qEnvironmentVariableIntValue("SCAMPI_NO_CRASH_DIALOG") == 0 && !runningUnderDebugger();
 
-    QString executable =
-        QFileInfo(QCoreApplication::applicationFilePath()).canonicalFilePath();
+    QString executable = QFileInfo(QCoreApplication::applicationFilePath()).canonicalFilePath();
     if (executable.isEmpty()) {
         executable = QCoreApplication::applicationFilePath();
     }
@@ -493,12 +473,9 @@ void installCrashReporter() {
     const QString directory = crashReportDirectory();
     QDir().mkpath(directory);
     pruneOldReports(directory);
-    const QString stamp =
-        QDateTime::currentDateTime().toString(QStringLiteral("yyyyMMdd-hhmmss"));
+    const QString stamp = QDateTime::currentDateTime().toString(QStringLiteral("yyyyMMdd-hhmmss"));
     const QString reportPath =
-        QDir(directory).filePath(QStringLiteral("scampi-%1-%2.log")
-                                     .arg(stamp)
-                                     .arg(QCoreApplication::applicationPid()));
+        QDir(directory).filePath(QStringLiteral("scampi-%1-%2.log").arg(stamp).arg(QCoreApplication::applicationPid()));
     assignBuffer(g_reportPathBytes, g_reportPathC, reportPath.toUtf8());
     assignBuffer(g_preambleBytes, g_preambleC, buildPreamble(executable));
 
@@ -511,7 +488,7 @@ void installCrashReporter() {
     std::set_terminate(crashTerminateHandler);
 
 #if defined(Q_OS_UNIX)
-    struct sigaction action {};
+    struct sigaction action{};
     action.sa_sigaction = &crashSignalHandler;
     sigemptyset(&action.sa_mask);
     sigfillset(&action.sa_mask);

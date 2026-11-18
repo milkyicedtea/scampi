@@ -96,11 +96,25 @@ Palette makeMocha() {
         .rosewater = QStringLiteral("#f5e0dc"),
         .successBg = QStringLiteral("#1e3a2f"),
         .hoverRow = QStringLiteral("#2a2a3e"),
-        .ansi = {
-            0x45475a, 0xf38ba8, 0xa6e3a1, 0xf9e2af, 0x89b4fa, 0xcba6f7,
-            0x89dceb, 0xcdd6f4, 0x585b70, 0xf38ba8, 0xa6e3a1, 0xf9e2af,
-            0x89b4fa, 0xcba6f7, 0x89dceb, 0xcdd6f4,
-        },
+        .ansi =
+            {
+                0x45475a,
+                0xf38ba8,
+                0xa6e3a1,
+                0xf9e2af,
+                0x89b4fa,
+                0xcba6f7,
+                0x89dceb,
+                0xcdd6f4,
+                0x585b70,
+                0xf38ba8,
+                0xa6e3a1,
+                0xf9e2af,
+                0x89b4fa,
+                0xcba6f7,
+                0x89dceb,
+                0xcdd6f4,
+            },
         .terminalForeground = 0xcdd6f4,
         .terminalBackground = 0x11111b,
         .terminalCursor = 0xf5e0dc,
@@ -131,11 +145,25 @@ Palette makeLatte() {
         .rosewater = QStringLiteral("#dc8a78"),
         .successBg = QStringLiteral("#d5eadc"),
         .hoverRow = QStringLiteral("#e4e6ec"),
-        .ansi = {
-            0x5c5f77, 0xd20f39, 0x40a02b, 0xdf8e1d, 0x1e66f5, 0x8839ef,
-            0x179299, 0xacb0be, 0x6c6f85, 0xd20f39, 0x40a02b, 0xdf8e1d,
-            0x1e66f5, 0x8839ef, 0x179299, 0xbcc0cc,
-        },
+        .ansi =
+            {
+                0x5c5f77,
+                0xd20f39,
+                0x40a02b,
+                0xdf8e1d,
+                0x1e66f5,
+                0x8839ef,
+                0x179299,
+                0xacb0be,
+                0x6c6f85,
+                0xd20f39,
+                0x40a02b,
+                0xdf8e1d,
+                0x1e66f5,
+                0x8839ef,
+                0x179299,
+                0xbcc0cc,
+            },
         .terminalForeground = 0x4c4f69,
         .terminalBackground = 0xeff1f5,
         .terminalCursor = 0xdc8a78,
@@ -429,23 +457,16 @@ UiTheme themeFromId(const QString &id) {
     return UiTheme::Dark;
 }
 
-bool themeIsLight(UiTheme theme) {
-    return theme == UiTheme::Light || theme == UiTheme::CatppuccinLatte;
-}
+bool themeIsLight(UiTheme theme) { return theme == UiTheme::Light || theme == UiTheme::CatppuccinLatte; }
 
-QString themeStylesheet(const Palette &palette) {
-    return applyPalette(cssTemplate(), palette);
-}
+QString themeStylesheet(const Palette &palette) { return applyPalette(cssTemplate(), palette); }
 
 QPixmap themedPixmap(const QString &name, const QString &color, int size) {
     qreal dpr = 1.0;
     if (QGuiApplication::primaryScreen() != nullptr) {
         dpr = QGuiApplication::primaryScreen()->devicePixelRatio();
     }
-    const QString key = QStringLiteral("scampi-icon:%1:%2:%3:%4")
-                            .arg(name, color)
-                            .arg(size)
-                            .arg(qRound(dpr * 100));
+    const QString key = QStringLiteral("scampi-icon:%1:%2:%3:%4").arg(name, color).arg(size).arg(qRound(dpr * 100));
     QPixmap cached;
     if (QPixmapCache::find(key, &cached)) {
         return cached;
@@ -469,6 +490,4 @@ QPixmap themedPixmap(const QString &name, const QString &color, int size) {
     return pixmap;
 }
 
-QIcon themedIcon(const QString &name, const QString &color, int size) {
-    return QIcon(themedPixmap(name, color, size));
-}
+QIcon themedIcon(const QString &name, const QString &color, int size) { return QIcon(themedPixmap(name, color, size)); }

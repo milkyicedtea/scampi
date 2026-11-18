@@ -15,8 +15,7 @@
 namespace {
 
 QColor colorOf(uint32_t value) {
-    return QColor(static_cast<int>((value >> 16) & 0xff),
-                  static_cast<int>((value >> 8) & 0xff),
+    return QColor(static_cast<int>((value >> 16) & 0xff), static_cast<int>((value >> 8) & 0xff),
                   static_cast<int>(value & 0xff));
 }
 
@@ -25,7 +24,8 @@ QColor colorOf(uint32_t value) {
 class SchemePreview : public QWidget {
 public:
     explicit SchemePreview(const Palette &palette, QWidget *parent = nullptr)
-        : QWidget(parent), m_palette(palette) {
+        : QWidget(parent)
+        , m_palette(palette) {
         setMinimumHeight(96);
         setAutoFillBackground(false);
     }
@@ -55,8 +55,6 @@ protected:
         painter.setPen(foreground);
         const QRect textArea = area.adjusted(10, 6, -10, -6);
         const QFontMetricsF metrics(mono);
-        const auto drawRun = [&](qreal &x, qreal baseline, const QString &text,
-                                 const QColor &color) {
         const auto drawRun = [&](qreal &x, qreal baseline, const QString &text, const QColor &color) {
             painter.setPen(color);
             painter.drawText(QPointF(x, baseline), text);
@@ -71,8 +69,6 @@ protected:
 
         x = textArea.left();
         const qreal secondBaseline = firstBaseline + metrics.height();
-        drawRun(x, secondBaseline, QStringLiteral("drwxr-xr-x"),
-                colorOf(m_scheme->ansi[4]));
         drawRun(x, secondBaseline, QStringLiteral("drwxr-xr-x"), colorOf(m_scheme->ansi[4]));
         drawRun(x, secondBaseline, QStringLiteral("  "), foreground);
         drawRun(x, secondBaseline, QStringLiteral("projects"), colorOf(m_scheme->ansi[2]));
@@ -123,9 +119,7 @@ TerminalSchemeDialog::TerminalSchemeDialog(const Palette &palette, const QString
     body->addLayout(previewColumn, 4);
     layout->addLayout(body, 1);
 
-    auto *buttons = new QDialogButtonBox(QDialogButtonBox::Ok |
-                                             QDialogButtonBox::Cancel,
-                                         this);
+    auto *buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, this);
     layout->addWidget(buttons);
 
     for (const TerminalScheme &scheme : terminalSchemes()) {
@@ -141,8 +135,7 @@ TerminalSchemeDialog::TerminalSchemeDialog(const Palette &palette, const QString
         m_list->setCurrentRow(0);
     }
 
-    connect(m_filter, &QLineEdit::textChanged, this,
-            &TerminalSchemeDialog::applyFilter);
+    connect(m_filter, &QLineEdit::textChanged, this, &TerminalSchemeDialog::applyFilter);
     connect(m_list, &QListWidget::currentItemChanged, this,
             [this](QListWidgetItem *, QListWidgetItem *) { updatePreview(); });
     connect(m_list, &QListWidget::itemActivated, this, &QDialog::accept);
@@ -163,16 +156,13 @@ void TerminalSchemeDialog::applyFilter(const QString &text) {
     QListWidgetItem *firstVisible = nullptr;
     for (int i = 0; i < m_list->count(); ++i) {
         QListWidgetItem *item = m_list->item(i);
-        const bool visible =
-            needle.isEmpty() ||
-            item->text().contains(needle, Qt::CaseInsensitive);
+        const bool visible = needle.isEmpty() || item->text().contains(needle, Qt::CaseInsensitive);
         item->setHidden(!visible);
         if (visible && firstVisible == nullptr) {
             firstVisible = item;
         }
     }
-    if (m_list->currentItem() == nullptr ||
-        m_list->currentItem()->isHidden()) {
+    if (m_list->currentItem() == nullptr || m_list->currentItem()->isHidden()) {
         m_list->setCurrentItem(firstVisible);
     }
 }
@@ -185,11 +175,7 @@ void TerminalSchemeDialog::updatePreview() {
     } else if (scheme->author.isEmpty()) {
         m_schemeLabel->setText(scheme->name);
     } else {
-        m_schemeLabel->setText(
-            QStringLiteral("%1 — %2").arg(scheme->name, scheme->author));
         m_schemeLabel->setText(QStringLiteral("%1 — %2").arg(scheme->name, scheme->author));
     }
-    m_schemeLabel->setStyleSheet(
-        QStringLiteral("color: %1; font-size: 11px;").arg(m_palette.overlay0));
     m_schemeLabel->setStyleSheet(QStringLiteral("color: %1; font-size: 11px;").arg(m_palette.overlay0));
 }

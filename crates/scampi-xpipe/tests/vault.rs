@@ -113,38 +113,70 @@ fn maps_ssh_entries_identities_and_categories() {
     category(storage, "c-clienti", "Clienti", Some(ROOT));
     category(storage, "c-acme", "Acme", Some("c-clienti"));
 
-    entry(storage, "a-bastion", "Bastion", "c-clienti", json!({
-        "type": "ssh", "host": {"value": "10.0.0.1", "available": ["10.0.0.1"]}, "port": 2222,
-        "gateway": "f0ec68aa-63f5-405c-b178-9a4454556d6b",
-        "identity": identity(&cipher, "root", in_place("s3cret"), json!({"type": "none"}))
-    }));
-    entry(storage, "b-web", "Web", "c-acme", json!({
-        "type": "ssh", "host": "web.acme", "port": 22, "gateway": "a-bastion",
-        "identity": {"type": "ref", "ref": "i-deploy"}
-    }));
-    entry(storage, "i-deploy", "Deploy", "e784de4e-abea-4cb8-a839-fc557cd23097", json!({
-        "type": "localIdentity", "username": "deploy",
-        "password": {"type": "none"},
-        "sshIdentity": wrap(&cipher, &json!({"type": "file", "file": "<DATA>/keys/id_ed25519",
-            "password": in_place("phrase")}))
-    }));
-    entry(storage, "c-locked", "Locked", DEFAULT, json!({
-        "type": "ssh", "host": "locked.example", "port": 22, "gateway": "d-docker",
-        "additionalOptions": "Compression yes",
-        "identity": {"type": "inPlace", "identityStore": {
-            "type": "localIdentity", "username": "me",
-            "password": wrap(&other, &in_place("nope")),
-            "sshIdentity": wrap(&cipher, &json!({"type": "pageant"}))}}
-    }));
-    entry(storage, "d-docker", "Container", DEFAULT,
-        json!({"type": "docker", "containerName": "x"}));
+    entry(
+        storage,
+        "a-bastion",
+        "Bastion",
+        "c-clienti",
+        json!({
+            "type": "ssh", "host": {"value": "10.0.0.1", "available": ["10.0.0.1"]}, "port": 2222,
+            "gateway": "f0ec68aa-63f5-405c-b178-9a4454556d6b",
+            "identity": identity(&cipher, "root", in_place("s3cret"), json!({"type": "none"}))
+        }),
+    );
+    entry(
+        storage,
+        "b-web",
+        "Web",
+        "c-acme",
+        json!({
+            "type": "ssh", "host": "web.acme", "port": 22, "gateway": "a-bastion",
+            "identity": {"type": "ref", "ref": "i-deploy"}
+        }),
+    );
+    entry(
+        storage,
+        "i-deploy",
+        "Deploy",
+        "e784de4e-abea-4cb8-a839-fc557cd23097",
+        json!({
+            "type": "localIdentity", "username": "deploy",
+            "password": {"type": "none"},
+            "sshIdentity": wrap(&cipher, &json!({"type": "file", "file": "<DATA>/keys/id_ed25519",
+                "password": in_place("phrase")}))
+        }),
+    );
+    entry(
+        storage,
+        "c-locked",
+        "Locked",
+        DEFAULT,
+        json!({
+            "type": "ssh", "host": "locked.example", "port": 22, "gateway": "d-docker",
+            "additionalOptions": "Compression yes",
+            "identity": {"type": "inPlace", "identityStore": {
+                "type": "localIdentity", "username": "me",
+                "password": wrap(&other, &in_place("nope")),
+                "sshIdentity": wrap(&cipher, &json!({"type": "pageant"}))}}
+        }),
+    );
+    entry(
+        storage,
+        "d-docker",
+        "Container",
+        DEFAULT,
+        json!({"type": "docker", "containerName": "x"}),
+    );
 
     let vault = read_vault(storage, RdpClient::Remmina).unwrap();
     assert_eq!(vault.unsupported.get("docker"), Some(&1));
     assert_eq!(vault.unsupported.get("localIdentity"), Some(&1));
 
     let bastion = find(&vault, "a-bastion");
-    assert_eq!((bastion.input.host.as_str(), bastion.input.port), ("10.0.0.1", 2222));
+    assert_eq!(
+        (bastion.input.host.as_str(), bastion.input.port),
+        ("10.0.0.1", 2222)
+    );
     assert_eq!(bastion.input.username, "root");
     assert_eq!(bastion.input.auth_type, "password");
     assert_eq!(bastion.password.as_deref(), Some("s3cret"));
@@ -174,7 +206,14 @@ fn maps_ssh_entries_identities_and_categories() {
         marked(locked),
         ["password", "auth_type", "jump_host_id", "description"]
     );
-    assert!(locked.input.description.as_deref().unwrap().contains("Compression yes"));
+    assert!(
+        locked
+            .input
+            .description
+            .as_deref()
+            .unwrap()
+            .contains("Compression yes")
+    );
 }
 
 #[test]
@@ -183,41 +222,77 @@ fn maps_rdp_entries_and_marks_mstsc_specific_fields() {
     let storage = dir.path();
     let cipher = new_vault(storage);
 
-    entry(storage, "r-direct", "Desktop", DEFAULT, json!({
-        "type": "rdpSimple", "host": "win.example", "port": null, "domain": null,
-        "gateway": null, "associatedHost": null,
-        "additionalOptions": "desktopwidth:i:1600\ndesktopheight:i:900\nredirectcomports:i:0",
-        "identity": identity(&cipher, "CORP\\alice", in_place("pw"), json!({"type": "none"}))
-    }));
-    entry(storage, "r-gateway", "Behind gateway", DEFAULT, json!({
-        "type": "rdpSimple", "host": "inner.example", "port": 3390, "domain": "LAB",
-        "gateway": "g-rdg", "associatedHost": null,
-        "additionalOptions": "enablecredsspsupport:i:0",
-        "identity": identity(&cipher, "bob", json!({"type": "prompt"}), json!({"type": "none"}))
-    }));
-    entry(storage, "g-rdg", "RD Gateway", DEFAULT, json!({
-        "type": "rdpGateway", "host": "rdg.example", "associatedHost": null,
-        "identity": null, "reusePassword": true
-    }));
-    entry(storage, "s-server", "Server SSH", DEFAULT, json!({
-        "type": "ssh", "host": "srv.example", "port": 22, "gateway": null,
-        "identity": identity(&cipher, "admin", in_place("sshpw"), json!({"type": "none"}))
-    }));
-    entry(storage, "r-tunnel", "Server RDP", DEFAULT, json!({
-        "type": "rdpTunnel", "tunnelHost": "s-server", "port": null,
-        "additionalOptions": null, "identity": null
-    }));
+    entry(
+        storage,
+        "r-direct",
+        "Desktop",
+        DEFAULT,
+        json!({
+            "type": "rdpSimple", "host": "win.example", "port": null, "domain": null,
+            "gateway": null, "associatedHost": null,
+            "additionalOptions": "desktopwidth:i:1600\ndesktopheight:i:900\nredirectcomports:i:0",
+            "identity": identity(&cipher, "CORP\\alice", in_place("pw"), json!({"type": "none"}))
+        }),
+    );
+    entry(
+        storage,
+        "r-gateway",
+        "Behind gateway",
+        DEFAULT,
+        json!({
+            "type": "rdpSimple", "host": "inner.example", "port": 3390, "domain": "LAB",
+            "gateway": "g-rdg", "associatedHost": null,
+            "additionalOptions": "enablecredsspsupport:i:0",
+            "identity": identity(&cipher, "bob", json!({"type": "prompt"}), json!({"type": "none"}))
+        }),
+    );
+    entry(
+        storage,
+        "g-rdg",
+        "RD Gateway",
+        DEFAULT,
+        json!({
+            "type": "rdpGateway", "host": "rdg.example", "associatedHost": null,
+            "identity": null, "reusePassword": true
+        }),
+    );
+    entry(
+        storage,
+        "s-server",
+        "Server SSH",
+        DEFAULT,
+        json!({
+            "type": "ssh", "host": "srv.example", "port": 22, "gateway": null,
+            "identity": identity(&cipher, "admin", in_place("sshpw"), json!({"type": "none"}))
+        }),
+    );
+    entry(
+        storage,
+        "r-tunnel",
+        "Server RDP",
+        DEFAULT,
+        json!({
+            "type": "rdpTunnel", "tunnelHost": "s-server", "port": null,
+            "additionalOptions": null, "identity": null
+        }),
+    );
 
     let vault = read_vault(storage, RdpClient::Mstsc).unwrap();
     assert_eq!(vault.unsupported.get("rdpGateway"), Some(&1));
 
     let direct = find(&vault, "r-direct");
     assert_eq!(direct.input.connection_type, "rdp");
-    assert_eq!((direct.input.host.as_str(), direct.input.port), ("win.example", 3389));
+    assert_eq!(
+        (direct.input.host.as_str(), direct.input.port),
+        ("win.example", 3389)
+    );
     assert_eq!(direct.input.username, "alice");
     assert_eq!(direct.input.domain.as_deref(), Some("CORP"));
     assert_eq!(direct.password.as_deref(), Some("pw"));
-    assert_eq!((direct.input.rdp_width, direct.input.rdp_height), (Some(1600), Some(900)));
+    assert_eq!(
+        (direct.input.rdp_width, direct.input.rdp_height),
+        (Some(1600), Some(900))
+    );
     assert_eq!(direct.input.rdp_security, "any");
     assert!(
         direct
@@ -232,12 +307,21 @@ fn maps_rdp_entries_and_marks_mstsc_specific_fields() {
     let gateway = find(&vault, "r-gateway");
     assert_eq!(gateway.input.port, 3390);
     assert_eq!(gateway.input.domain.as_deref(), Some("LAB"));
-    assert_eq!(gateway.input.rdp_security, "tls", "explicit options win, no mark");
+    assert_eq!(
+        gateway.input.rdp_security, "tls",
+        "explicit options win, no mark"
+    );
     assert_eq!(marked(gateway), ["host", "password"]);
 
     let tunnel = find(&vault, "r-tunnel");
-    assert_eq!((tunnel.input.host.as_str(), tunnel.input.port), ("srv.example", 3389));
-    assert_eq!(tunnel.input.username, "admin", "falls back to the SSH identity");
+    assert_eq!(
+        (tunnel.input.host.as_str(), tunnel.input.port),
+        ("srv.example", 3389)
+    );
+    assert_eq!(
+        tunnel.input.username, "admin",
+        "falls back to the SSH identity"
+    );
     assert_eq!(tunnel.password.as_deref(), Some("sshpw"));
     assert_eq!(marked(tunnel), ["jump_host_id", "rdp_security"]);
 

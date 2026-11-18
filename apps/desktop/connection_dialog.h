@@ -19,10 +19,8 @@ class ConnectionDialog : public QDialog {
     Q_OBJECT
 
 public:
-    ConnectionDialog(const QVector<GroupRecord> &groups,
-                     const QVector<ConnectionRecord> &connections,
-                     const QJsonObject &data, const QString &password,
-                     const QString &passphrase, qint64 editingId = 0,
+    ConnectionDialog(const QVector<GroupRecord> &groups, const QVector<ConnectionRecord> &connections,
+                     const QJsonObject &data, const QString &password, const QString &passphrase, qint64 editingId = 0,
                      QWidget *parent = nullptr, bool passphraseStored = false);
 
     QJsonObject data() const;
@@ -32,8 +30,7 @@ public:
     bool savePassphrase() const;
 
 private:
-    void setupUi(const QVector<GroupRecord> &groups,
-                 const QVector<ConnectionRecord> &connections, qint64 editingId);
+    void setupUi(const QVector<GroupRecord> &groups, const QVector<ConnectionRecord> &connections, qint64 editingId);
     void populate(const QJsonObject &data);
     void updateVisibility();
     void validateAndAccept();

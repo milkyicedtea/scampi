@@ -21,8 +21,7 @@ uint32_t parseColor(const QString &value) {
 }
 
 void warnInvalid(const QString &path, const QString &reason) {
-    qWarning("terminal color schemes: %s: %s", qPrintable(path),
-             qPrintable(reason));
+    qWarning("terminal color schemes: %s: %s", qPrintable(path), qPrintable(reason));
 }
 
 QVector<TerminalScheme> loadSchemes() {
@@ -32,8 +31,7 @@ QVector<TerminalScheme> loadSchemes() {
         qWarning("terminal color schemes: cannot open %s", SchemeDirectory);
         return schemes;
     }
-    const QFileInfoList files = directory.entryInfoList(
-        QStringList{QStringLiteral("*.json")}, QDir::Files, QDir::Name);
+    const QFileInfoList files = directory.entryInfoList(QStringList{QStringLiteral("*.json")}, QDir::Files, QDir::Name);
     schemes.reserve(files.size());
     for (const QFileInfo &info : files) {
         const QString path = info.filePath();
@@ -43,8 +41,7 @@ QVector<TerminalScheme> loadSchemes() {
             continue;
         }
         QJsonParseError error{};
-        const QJsonDocument document =
-            QJsonDocument::fromJson(file.readAll(), &error);
+        const QJsonDocument document = QJsonDocument::fromJson(file.readAll(), &error);
         if (error.error != QJsonParseError::NoError) {
             warnInvalid(path, error.errorString());
             continue;
@@ -67,23 +64,17 @@ QVector<TerminalScheme> loadSchemes() {
             continue;
         }
         for (int i = 0; i < 16; ++i) {
-            scheme.ansi[static_cast<size_t>(i)] =
-                parseColor(ansi.at(i).toString());
+            scheme.ansi[static_cast<size_t>(i)] = parseColor(ansi.at(i).toString());
         }
-        scheme.foreground =
-            parseColor(object.value(QStringLiteral("foreground")).toString());
-        scheme.background =
-            parseColor(object.value(QStringLiteral("background")).toString());
-        scheme.cursor =
-            parseColor(object.value(QStringLiteral("cursor")).toString());
+        scheme.foreground = parseColor(object.value(QStringLiteral("foreground")).toString());
+        scheme.background = parseColor(object.value(QStringLiteral("background")).toString());
+        scheme.cursor = parseColor(object.value(QStringLiteral("cursor")).toString());
         schemes.append(scheme);
     }
-    std::sort(schemes.begin(), schemes.end(),
-              [](const TerminalScheme &a, const TerminalScheme &b) {
-                  const int order =
-                      QString::compare(a.name, b.name, Qt::CaseInsensitive);
-                  return order != 0 ? order < 0 : a.name < b.name;
-              });
+    std::sort(schemes.begin(), schemes.end(), [](const TerminalScheme &a, const TerminalScheme &b) {
+        const int order = QString::compare(a.name, b.name, Qt::CaseInsensitive);
+        return order != 0 ? order < 0 : a.name < b.name;
+    });
     return schemes;
 }
 

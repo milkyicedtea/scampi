@@ -30,8 +30,8 @@ use scampi_ssh::{
     inspect_key,
 };
 use scampi_storage::{Connection, ConnectionInput, Group, ReviewMark, Storage, Tag};
-use scampi_xpipe::{RdpClient, detect_rdp_client, read_vault};
 use scampi_terminal::{TerminalCell, TerminalFrame, TerminalSession};
+use scampi_xpipe::{RdpClient, detect_rdp_client, read_vault};
 
 #[derive(Debug, Serialize)]
 struct ApiResponse<T> {
@@ -930,7 +930,12 @@ pub extern "C" fn scampi_import_xpipe(
             .into_iter()
             .map(|connection| {
                 (
-                    (connection.host, connection.port, connection.username, connection.name),
+                    (
+                        connection.host,
+                        connection.port,
+                        connection.username,
+                        connection.name,
+                    ),
                     connection.id,
                 )
             })
@@ -982,7 +987,8 @@ pub extern "C" fn scampi_import_xpipe(
                     result.credentials_failed += 1;
                 }
             }
-            if let (Some(key_path), Some(passphrase)) = (&input.key_path, &connection.key_passphrase)
+            if let (Some(key_path), Some(passphrase)) =
+                (&input.key_path, &connection.key_passphrase)
             {
                 if !CredentialManager::set_passphrase(key_path, passphrase) {
                     result.credentials_failed += 1;

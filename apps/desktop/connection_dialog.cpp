@@ -24,8 +24,7 @@
 namespace {
 
 QJsonValue optionalText(const QString &value) {
-    return value.trimmed().isEmpty() ? QJsonValue(QJsonValue::Null)
-                                     : QJsonValue(value.trimmed());
+    return value.trimmed().isEmpty() ? QJsonValue(QJsonValue::Null) : QJsonValue(value.trimmed());
 }
 
 QJsonValue optionalNumber(int value, bool enabled = true) {
@@ -34,17 +33,11 @@ QJsonValue optionalNumber(int value, bool enabled = true) {
 
 } // namespace
 
-ConnectionDialog::ConnectionDialog(const QVector<GroupRecord> &groups,
-                                   const QVector<ConnectionRecord> &connections,
-                                   const QJsonObject &data,
-                                   const QString &password,
-                                   const QString &passphrase,
-                                   qint64 editingId,
-                                   QWidget *parent,
-                                   bool passphraseStored)
+ConnectionDialog::ConnectionDialog(const QVector<GroupRecord> &groups, const QVector<ConnectionRecord> &connections,
+                                   const QJsonObject &data, const QString &password, const QString &passphrase,
+                                   qint64 editingId, QWidget *parent, bool passphraseStored)
     : QDialog(parent) {
-    setWindowTitle(data.isEmpty() ? QStringLiteral("Nuova connessione")
-                                  : QStringLiteral("Modifica connessione"));
+    setWindowTitle(data.isEmpty() ? QStringLiteral("Nuova connessione") : QStringLiteral("Modifica connessione"));
     setMinimumWidth(540);
     setModal(true);
     setupUi(groups, connections, editingId);
@@ -56,8 +49,7 @@ ConnectionDialog::ConnectionDialog(const QVector<GroupRecord> &groups,
     updateVisibility();
 }
 
-void ConnectionDialog::setupUi(const QVector<GroupRecord> &groups,
-                               const QVector<ConnectionRecord> &connections,
+void ConnectionDialog::setupUi(const QVector<GroupRecord> &groups, const QVector<ConnectionRecord> &connections,
                                qint64 editingId) {
     auto *layout = new QVBoxLayout(this);
     layout->setContentsMargins(16, 16, 16, 16);
@@ -67,10 +59,9 @@ void ConnectionDialog::setupUi(const QVector<GroupRecord> &groups,
     m_review->setObjectName(QStringLiteral("reviewBanner"));
     m_review->setWordWrap(true);
     m_review->setTextFormat(Qt::PlainText);
-    m_review->setStyleSheet(
-        QStringLiteral("QLabel#reviewBanner { border: 1px solid %1; border-radius: 6px; "
-                       "padding: 8px; }")
-            .arg(mochaPalette().peach));
+    m_review->setStyleSheet(QStringLiteral("QLabel#reviewBanner { border: 1px solid %1; border-radius: 6px; "
+                                           "padding: 8px; }")
+                                .arg(mochaPalette().peach));
     m_review->hide();
     layout->addWidget(m_review);
 
@@ -96,19 +87,15 @@ void ConnectionDialog::setupUi(const QVector<GroupRecord> &groups,
     m_jumpHost->addItem(QStringLiteral("(Nessun jump host)"), static_cast<qint64>(-1));
     for (const ConnectionRecord &connection : connections) {
         if (connection.id == editingId ||
-            connection.connectionType.compare(QStringLiteral("ssh"),
-                                              Qt::CaseInsensitive) != 0) {
+            connection.connectionType.compare(QStringLiteral("ssh"), Qt::CaseInsensitive) != 0) {
             continue;
         }
-        m_jumpHost->addItem(
-            QStringLiteral("%1 (%2@%3)").arg(connection.name, connection.username,
-                                             connection.host),
-            connection.id);
+        m_jumpHost->addItem(QStringLiteral("%1 (%2@%3)").arg(connection.name, connection.username, connection.host),
+                            connection.id);
     }
-    m_jumpHost->setToolTip(
-        QStringLiteral("La connessione viene aperta attraverso questo host. "
-                       "Le credenziali sono quelle salvate nella connessione "
-                       "selezionata."));
+    m_jumpHost->setToolTip(QStringLiteral("La connessione viene aperta attraverso questo host. "
+                                          "Le credenziali sono quelle salvate nella connessione "
+                                          "selezionata."));
     destForm->addRow(QStringLiteral("Jump host:"), m_jumpHost);
 
     auto *hostRow = new QHBoxLayout();
@@ -137,8 +124,7 @@ void ConnectionDialog::setupUi(const QVector<GroupRecord> &groups,
     m_auth->addItem(QStringLiteral("Password"), QStringLiteral("password"));
     m_auth->addItem(QStringLiteral("Chiave SSH"), QStringLiteral("key"));
     m_auth->addItem(QStringLiteral("Agente SSH"), QStringLiteral("agent"));
-    m_auth->addItem(QStringLiteral("Keyboard-interactive"),
-                    QStringLiteral("keyboard-interactive"));
+    m_auth->addItem(QStringLiteral("Keyboard-interactive"), QStringLiteral("keyboard-interactive"));
     credForm->addRow(QStringLiteral("Autenticazione:"), m_auth);
     layout->addWidget(credentials);
 
@@ -167,9 +153,8 @@ void ConnectionDialog::setupUi(const QVector<GroupRecord> &groups,
     m_passphrase->setPlaceholderText(QStringLiteral("(vuota se non cifrata)"));
     keyForm->addRow(QStringLiteral("Passphrase:"), m_passphrase);
     m_savePassphrase = new QCheckBox(QStringLiteral("Salva nel keyring"), m_keyGroup);
-    m_savePassphrase->setToolTip(
-        QStringLiteral("Se disattivato la passphrase non viene salvata. Vuota e "
-                       "salvata = la chiave non è cifrata."));
+    m_savePassphrase->setToolTip(QStringLiteral("Se disattivato la passphrase non viene salvata. Vuota e "
+                                                "salvata = la chiave non è cifrata."));
     keyForm->addRow(QString(), m_savePassphrase);
     connect(m_passphrase, &QLineEdit::textChanged, this, [this](const QString &text) {
         if (!text.isEmpty()) {
@@ -180,9 +165,8 @@ void ConnectionDialog::setupUi(const QVector<GroupRecord> &groups,
 
     m_agentGroup = new QGroupBox(QStringLiteral("Agente SSH"), this);
     auto *agentLayout = new QFormLayout(m_agentGroup);
-    agentLayout->addRow(new QLabel(
-        QStringLiteral("Scampi userà l'agente SSH attivo nella sessione corrente."),
-        m_agentGroup));
+    agentLayout->addRow(
+        new QLabel(QStringLiteral("Scampi userà l'agente SSH attivo nella sessione corrente."), m_agentGroup));
     layout->addWidget(m_agentGroup);
 
     m_rdpGroup = new QGroupBox(QStringLiteral("Opzioni RDP"), this);
@@ -233,23 +217,19 @@ void ConnectionDialog::setupUi(const QVector<GroupRecord> &groups,
     layout->addWidget(new QLabel(QStringLiteral("Descrizione:"), this));
     layout->addWidget(m_description);
 
-    auto *buttons = new QDialogButtonBox(QDialogButtonBox::Save | QDialogButtonBox::Cancel,
-                                         this);
+    auto *buttons = new QDialogButtonBox(QDialogButtonBox::Save | QDialogButtonBox::Cancel, this);
     buttons->button(QDialogButtonBox::Save)->setText(QStringLiteral("Salva"));
     buttons->button(QDialogButtonBox::Cancel)->setText(QStringLiteral("Annulla"));
     layout->addWidget(buttons);
 
-    connect(m_type, &QComboBox::currentIndexChanged, this,
-            [this](int) { updateVisibility(); });
-    connect(m_auth, &QComboBox::currentIndexChanged, this,
-            [this](int) { updateVisibility(); });
+    connect(m_type, &QComboBox::currentIndexChanged, this, [this](int) { updateVisibility(); });
+    connect(m_auth, &QComboBox::currentIndexChanged, this, [this](int) { updateVisibility(); });
     connect(browse, &QPushButton::clicked, this, &ConnectionDialog::browseKey);
     connect(m_rdpFullscreen, &QCheckBox::toggled, this, [this](bool checked) {
         m_rdpWidth->setEnabled(!checked);
         m_rdpHeight->setEnabled(!checked);
     });
-    connect(buttons, &QDialogButtonBox::accepted, this,
-            &ConnectionDialog::validateAndAccept);
+    connect(buttons, &QDialogButtonBox::accepted, this, &ConnectionDialog::validateAndAccept);
     connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
 }
 
@@ -270,8 +250,7 @@ void ConnectionDialog::populate(const QJsonObject &data) {
     m_color->setText(data.value(QStringLiteral("color")).toString());
     m_description->setPlainText(data.value(QStringLiteral("description")).toString());
 
-    const qint64 groupId = static_cast<qint64>(
-        data.value(QStringLiteral("group")).toDouble(-1));
+    const qint64 groupId = static_cast<qint64>(data.value(QStringLiteral("group")).toDouble(-1));
     for (int i = 0; i < m_group->count(); ++i) {
         if (m_group->itemData(i).toLongLong() == groupId) {
             m_group->setCurrentIndex(i);
@@ -282,8 +261,7 @@ void ConnectionDialog::populate(const QJsonObject &data) {
     const QJsonValue jump = data.value(QStringLiteral("jump_host_id"));
     if (jump.isDouble()) {
         for (int i = 0; i < m_jumpHost->count(); ++i) {
-            if (m_jumpHost->itemData(i).toLongLong() ==
-                static_cast<qint64>(jump.toDouble())) {
+            if (m_jumpHost->itemData(i).toLongLong() == static_cast<qint64>(jump.toDouble())) {
                 m_jumpHost->setCurrentIndex(i);
                 break;
             }
@@ -318,8 +296,7 @@ void ConnectionDialog::populate(const QJsonObject &data) {
     if (height > 0) {
         m_rdpHeight->setValue(height);
     }
-    m_rdpCertIgnore->setChecked(
-        data.value(QStringLiteral("rdp_cert_ignore")).toBool());
+    m_rdpCertIgnore->setChecked(data.value(QStringLiteral("rdp_cert_ignore")).toBool());
     showReviewMarks(data.value(QStringLiteral("review_marks")).toArray());
 }
 
@@ -327,16 +304,15 @@ void ConnectionDialog::showReviewMarks(const QJsonArray &marks) {
     QVector<ReviewMarkRecord> records;
     for (const QJsonValue &value : marks) {
         const QJsonObject mark = value.toObject();
-        records.append({mark.value(QStringLiteral("field")).toString(),
-                        mark.value(QStringLiteral("reason")).toString()});
+        records.append(
+            {mark.value(QStringLiteral("field")).toString(), mark.value(QStringLiteral("reason")).toString()});
     }
     if (records.isEmpty()) {
         return;
     }
-    m_review->setText(
-        QStringLiteral("Da verificare dopo l'importazione:\n%1\n"
-                       "Salvando, gli avvisi vengono rimossi.")
-            .arg(reviewSummary(records)));
+    m_review->setText(QStringLiteral("Da verificare dopo l'importazione:\n%1\n"
+                                     "Salvando, gli avvisi vengono rimossi.")
+                          .arg(reviewSummary(records)));
     m_review->show();
 
     const QHash<QString, QWidget *> widgets{
@@ -353,8 +329,7 @@ void ConnectionDialog::showReviewMarks(const QJsonArray &marks) {
         {QStringLiteral("rdp_cert_ignore"), m_rdpCertIgnore},
         {QStringLiteral("description"), m_description},
     };
-    const QString style =
-        QStringLiteral("border: 1px solid %1; border-radius: 4px;").arg(mochaPalette().peach);
+    const QString style = QStringLiteral("border: 1px solid %1; border-radius: 4px;").arg(mochaPalette().peach);
     for (const ReviewMarkRecord &record : records) {
         QWidget *widget = widgets.value(record.field, nullptr);
         if (widget == nullptr) {
@@ -362,9 +337,7 @@ void ConnectionDialog::showReviewMarks(const QJsonArray &marks) {
         }
         widget->setStyleSheet(style);
         const QString existing = widget->toolTip();
-        widget->setToolTip(existing.isEmpty()
-                               ? record.reason
-                               : QStringLiteral("%1\n%2").arg(existing, record.reason));
+        widget->setToolTip(existing.isEmpty() ? record.reason : QStringLiteral("%1\n%2").arg(existing, record.reason));
     }
 }
 
@@ -399,9 +372,8 @@ void ConnectionDialog::updateVisibility() {
 }
 
 void ConnectionDialog::browseKey() {
-    const QString path = QFileDialog::getOpenFileName(
-        this, QStringLiteral("Seleziona chiave SSH privata"),
-        QDir::homePath(), QStringLiteral("Tutti i file (*)"));
+    const QString path = QFileDialog::getOpenFileName(this, QStringLiteral("Seleziona chiave SSH privata"),
+                                                      QDir::homePath(), QStringLiteral("Tutti i file (*)"));
     if (!path.isEmpty()) {
         m_keyPath->setText(path);
     }
@@ -424,8 +396,7 @@ void ConnectionDialog::validateAndAccept() {
         errors << QStringLiteral("Seleziona una chiave SSH.");
     }
     if (!errors.isEmpty()) {
-        QMessageBox::warning(this, QStringLiteral("Errore di validazione"),
-                             errors.join(QLatin1Char('\n')));
+        QMessageBox::warning(this, QStringLiteral("Errore di validazione"), errors.join(QLatin1Char('\n')));
         return;
     }
     accept();
@@ -435,54 +406,34 @@ QJsonObject ConnectionDialog::data() const {
     const bool rdp = m_type->currentData().toString() == QStringLiteral("rdp");
     const qint64 groupId = m_group->currentData().toLongLong();
     QJsonObject result;
-    result.insert(QStringLiteral("connection_type"),
-                  rdp ? QStringLiteral("rdp") : QStringLiteral("ssh"));
+    result.insert(QStringLiteral("connection_type"), rdp ? QStringLiteral("rdp") : QStringLiteral("ssh"));
     result.insert(QStringLiteral("name"), m_name->text().trimmed());
-    result.insert(QStringLiteral("group"),
-                  groupId < 0 ? QJsonValue(QJsonValue::Null) : QJsonValue(groupId));
+    result.insert(QStringLiteral("group"), groupId < 0 ? QJsonValue(QJsonValue::Null) : QJsonValue(groupId));
     result.insert(QStringLiteral("host"), m_host->text().trimmed());
     result.insert(QStringLiteral("port"), m_port->value());
     result.insert(QStringLiteral("username"), m_username->text().trimmed());
-    result.insert(QStringLiteral("auth_type"),
-                  rdp ? QStringLiteral("password")
-                      : m_auth->currentData().toString());
-    result.insert(QStringLiteral("key_path"),
-                  rdp ? QJsonValue(QJsonValue::Null)
-                      : optionalText(m_keyPath->text()));
-    result.insert(QStringLiteral("description"),
-                  optionalText(m_description->toPlainText()));
+    result.insert(QStringLiteral("auth_type"), rdp ? QStringLiteral("password") : m_auth->currentData().toString());
+    result.insert(QStringLiteral("key_path"), rdp ? QJsonValue(QJsonValue::Null) : optionalText(m_keyPath->text()));
+    result.insert(QStringLiteral("description"), optionalText(m_description->toPlainText()));
     result.insert(QStringLiteral("color"), optionalText(m_color->text()));
     const qint64 jumpId = m_jumpHost->currentData().toLongLong();
     result.insert(QStringLiteral("jump_host_id"),
-                  rdp || jumpId < 0 ? QJsonValue(QJsonValue::Null)
-                                    : QJsonValue(jumpId));
+                  rdp || jumpId < 0 ? QJsonValue(QJsonValue::Null) : QJsonValue(jumpId));
     result.insert(QStringLiteral("domain"), optionalText(m_domain->text()));
-    result.insert(QStringLiteral("rdp_width"),
-                  optionalNumber(m_rdpWidth->value(), !m_rdpFullscreen->isChecked()));
-    result.insert(QStringLiteral("rdp_height"),
-                  optionalNumber(m_rdpHeight->value(), !m_rdpFullscreen->isChecked()));
+    result.insert(QStringLiteral("rdp_width"), optionalNumber(m_rdpWidth->value(), !m_rdpFullscreen->isChecked()));
+    result.insert(QStringLiteral("rdp_height"), optionalNumber(m_rdpHeight->value(), !m_rdpFullscreen->isChecked()));
     result.insert(QStringLiteral("rdp_fullscreen"), m_rdpFullscreen->isChecked());
-    result.insert(QStringLiteral("rdp_network"),
-                  m_rdpNetwork->currentData().toString());
+    result.insert(QStringLiteral("rdp_network"), m_rdpNetwork->currentData().toString());
     result.insert(QStringLiteral("rdp_cert_ignore"), m_rdpCertIgnore->isChecked());
-    result.insert(QStringLiteral("rdp_security"),
-                  m_rdpSecurity->currentData().toString());
+    result.insert(QStringLiteral("rdp_security"), m_rdpSecurity->currentData().toString());
     result.insert(QStringLiteral("pinned"), m_pinned->isChecked());
     return result;
 }
 
-QString ConnectionDialog::password() const {
-    return m_password->text();
-}
+QString ConnectionDialog::password() const { return m_password->text(); }
 
-QString ConnectionDialog::passphrase() const {
-    return m_passphrase->text();
-}
+QString ConnectionDialog::passphrase() const { return m_passphrase->text(); }
 
-bool ConnectionDialog::savePassword() const {
-    return m_savePassword->isChecked();
-}
+bool ConnectionDialog::savePassword() const { return m_savePassword->isChecked(); }
 
-bool ConnectionDialog::savePassphrase() const {
-    return m_savePassphrase->isChecked();
-}
+bool ConnectionDialog::savePassphrase() const { return m_savePassphrase->isChecked(); }

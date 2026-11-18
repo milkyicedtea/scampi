@@ -12,8 +12,7 @@ class RDPWidget : public QWidget {
     Q_OBJECT
 
 public:
-    RDPWidget(const ConnectionRecord &connection, ScampiRdp *rdp,
-              QWidget *parent = nullptr);
+    RDPWidget(const ConnectionRecord &connection, ScampiRdp *rdp, QWidget *parent = nullptr);
     ~RDPWidget() override;
 
     qint64 connectionId() const;

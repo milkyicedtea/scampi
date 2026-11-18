@@ -14,7 +14,8 @@
 
 #include "rust_bridge.h"
 
-XpipeImportDialog::XpipeImportDialog(QWidget *parent) : QDialog(parent) {
+XpipeImportDialog::XpipeImportDialog(QWidget *parent)
+    : QDialog(parent) {
     setWindowTitle(QStringLiteral("Importa da XPipe"));
     setMinimumWidth(560);
     setModal(true);
@@ -23,11 +24,10 @@ XpipeImportDialog::XpipeImportDialog(QWidget *parent) : QDialog(parent) {
     layout->setContentsMargins(16, 16, 16, 16);
     layout->setSpacing(10);
 
-    auto *intro = new QLabel(
-        QStringLiteral("Importa le connessioni SSH e RDP dal vault di XPipe. "
-                       "Le password vengono salvate nel keyring; i campi che "
-                       "Scampi non può riprodurre vengono segnati come da verificare."),
-        this);
+    auto *intro = new QLabel(QStringLiteral("Importa le connessioni SSH e RDP dal vault di XPipe. "
+                                            "Le password vengono salvate nel keyring; i campi che "
+                                            "Scampi non può riprodurre vengono segnati come da verificare."),
+                             this);
     intro->setWordWrap(true);
     layout->addWidget(intro);
 
@@ -51,11 +51,11 @@ XpipeImportDialog::XpipeImportDialog(QWidget *parent) : QDialog(parent) {
     m_clientSource->setWordWrap(true);
     layout->addWidget(m_clientSource);
 
-    auto *clientHelp = new QLabel(
-        QStringLiteral("Con mstsc le connessioni RDP vengono segnate da verificare: "
-                       "la password poteva stare solo nelle credenziali di Windows e la "
-                       "sicurezza veniva negoziata da mstsc. Remmina usa FreeRDP come Scampi."),
-        this);
+    auto *clientHelp =
+        new QLabel(QStringLiteral("Con mstsc le connessioni RDP vengono segnate da verificare: "
+                                  "la password poteva stare solo nelle credenziali di Windows e la "
+                                  "sicurezza veniva negoziata da mstsc. Remmina usa FreeRDP come Scampi."),
+                   this);
     clientHelp->setWordWrap(true);
     layout->addWidget(clientHelp);
 
@@ -64,8 +64,7 @@ XpipeImportDialog::XpipeImportDialog(QWidget *parent) : QDialog(parent) {
     m_summary->setTextFormat(Qt::PlainText);
     layout->addWidget(m_summary);
 
-    auto *buttons =
-        new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, this);
+    auto *buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, this);
     m_import = buttons->button(QDialogButtonBox::Ok);
     m_import->setText(QStringLiteral("Importa"));
     m_import->setEnabled(false);
@@ -86,18 +85,13 @@ XpipeImportDialog::XpipeImportDialog(QWidget *parent) : QDialog(parent) {
     }
 }
 
-QString XpipeImportDialog::storageDir() const {
-    return QDir::fromNativeSeparators(m_path->text().trimmed());
-}
+QString XpipeImportDialog::storageDir() const { return QDir::fromNativeSeparators(m_path->text().trimmed()); }
 
-QString XpipeImportDialog::rdpClient() const {
-    return m_client->currentData().toString();
-}
+QString XpipeImportDialog::rdpClient() const { return m_client->currentData().toString(); }
 
 void XpipeImportDialog::browse() {
     const QString start = storageDir().isEmpty() ? QDir::homePath() : storageDir();
-    const QString dir = QFileDialog::getExistingDirectory(
-        this, QStringLiteral("Cartella storage di XPipe"), start);
+    const QString dir = QFileDialog::getExistingDirectory(this, QStringLiteral("Cartella storage di XPipe"), start);
     if (dir.isEmpty()) {
         return;
     }
@@ -120,18 +114,14 @@ void XpipeImportDialog::inspect() {
         return;
     }
 
-    m_client->setCurrentIndex(
-        qMax(0, m_client->findData(inspection.client)));
+    m_client->setCurrentIndex(qMax(0, m_client->findData(inspection.client)));
     m_clientSource->setText(
         inspection.xpipeType.isEmpty()
             ? QStringLiteral("Preferenze di XPipe non trovate: client dedotto dal sistema "
                              "operativo. Correggilo se XPipe usava l'altro.")
-            : QStringLiteral("Rilevato dalle preferenze di XPipe (rdpClientType: %1).")
-                  .arg(inspection.xpipeType));
+            : QStringLiteral("Rilevato dalle preferenze di XPipe (rdpClientType: %1).").arg(inspection.xpipeType));
 
-    QString summary = QStringLiteral("Trovate %1 connessioni SSH e %2 RDP.")
-                          .arg(inspection.ssh)
-                          .arg(inspection.rdp);
+    QString summary = QStringLiteral("Trovate %1 connessioni SSH e %2 RDP.").arg(inspection.ssh).arg(inspection.rdp);
     if (!inspection.unsupported.isEmpty()) {
         QStringList parts;
         for (const auto &[kind, count] : inspection.unsupported) {

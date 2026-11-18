@@ -16,8 +16,7 @@ class TerminalSchemeDialog : public QDialog {
     Q_OBJECT
 
 public:
-    TerminalSchemeDialog(const Palette &palette, const QString &current,
-                         QWidget *parent = nullptr);
+    TerminalSchemeDialog(const Palette &palette, const QString &current, QWidget *parent = nullptr);
 
     QString selectedScheme() const;
 

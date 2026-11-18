@@ -13,8 +13,7 @@ class PassphraseDialog : public QDialog {
     Q_OBJECT
 
 public:
-    PassphraseDialog(const QString &keyPath, const QString &title,
-                     const QString &prompt, bool saveByDefault,
+    PassphraseDialog(const QString &keyPath, const QString &title, const QString &prompt, bool saveByDefault,
                      QWidget *parent = nullptr);
 
     QString passphrase() const;

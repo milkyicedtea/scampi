@@ -35,8 +35,7 @@ QString accentColor(ToastKind kind, const Palette &palette) {
 
 } // namespace
 
-Toast *Toast::showOn(QWidget *window, const QString &text, ToastKind kind,
-                     const Palette &palette) {
+Toast *Toast::showOn(QWidget *window, const QString &text, ToastKind kind, const Palette &palette) {
     for (Toast *old : window->findChildren<Toast *>(Qt::FindDirectChildrenOnly)) {
         old->dismiss();
     }
@@ -44,12 +43,12 @@ Toast *Toast::showOn(QWidget *window, const QString &text, ToastKind kind,
 }
 
 Toast::Toast(QWidget *parent, const QString &text, ToastKind kind, const Palette &palette)
-    : QWidget(parent),
-      m_text(text),
-      m_background(palette.mantle),
-      m_border(palette.surface1),
-      m_foreground(palette.text),
-      m_accent(accentColor(kind, palette)) {
+    : QWidget(parent)
+    , m_text(text)
+    , m_background(palette.mantle)
+    , m_border(palette.surface1)
+    , m_foreground(palette.text)
+    , m_accent(accentColor(kind, palette)) {
     setCursor(Qt::PointingHandCursor);
 
     // Same sizing as Remmona: room for dot + padding, one line or two. Polish
@@ -107,13 +106,10 @@ void Toast::onFadeFinished() {
     deleteLater();
 }
 
-void Toast::mousePressEvent(QMouseEvent * /*event*/) {
-    dismiss();
-}
+void Toast::mousePressEvent(QMouseEvent * /*event*/) { dismiss(); }
 
 bool Toast::eventFilter(QObject *watched, QEvent *event) {
-    if (watched == parent() &&
-        (event->type() == QEvent::Resize || event->type() == QEvent::Move)) {
+    if (watched == parent() && (event->type() == QEvent::Resize || event->type() == QEvent::Move)) {
         reposition();
     }
     return false;
@@ -158,6 +154,5 @@ void Toast::paintEvent(QPaintEvent * /*event*/) {
     painter.drawEllipse(QPointF(18.0, cy), 3.2, 3.2);
 
     painter.setPen(m_foreground);
-    painter.drawText(r.adjusted(32, 4, -12, -4),
-                     Qt::AlignVCenter | Qt::AlignLeft | Qt::TextWordWrap, m_text);
+    painter.drawText(r.adjusted(32, 4, -12, -4), Qt::AlignVCenter | Qt::AlignLeft | Qt::TextWordWrap, m_text);
 }

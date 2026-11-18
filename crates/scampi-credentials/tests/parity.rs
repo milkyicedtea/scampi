@@ -36,7 +36,10 @@ fn save_and_get_passphrase() {
 fn empty_passphrase_marks_the_key_as_not_needing_one() {
     let store = store();
     assert!(store.set_passphrase("/home/user/.ssh/id_ed25519", ""));
-    assert_eq!(store.passphrase("/home/user/.ssh/id_ed25519").as_deref(), Some(""));
+    assert_eq!(
+        store.passphrase("/home/user/.ssh/id_ed25519").as_deref(),
+        Some("")
+    );
     assert!(store.has_passphrase("/home/user/.ssh/id_ed25519"));
     store.delete_passphrase("/home/user/.ssh/id_ed25519");
     assert_eq!(store.passphrase("/home/user/.ssh/id_ed25519"), None);

@@ -280,11 +280,19 @@ impl Reader {
         if let Some(username) = identity.username {
             connection.input.username = username;
         } else {
-            mark(&mut connection, "username", "utente non specificato in XPipe");
+            mark(
+                &mut connection,
+                "username",
+                "utente non specificato in XPipe",
+            );
         }
         connection.password = identity.password;
         if let Some(issue) = identity.password_issue {
-            mark(&mut connection, "password", &format!("password non importata: {issue}"));
+            mark(
+                &mut connection,
+                "password",
+                &format!("password non importata: {issue}"),
+            );
         }
         match identity.auth {
             SshAuth::Password => {}
@@ -307,7 +315,11 @@ impl Reader {
         }
 
         if let Some(gateway) = store["gateway"].as_str().filter(|id| *id != LOCAL_MACHINE) {
-            match self.store(gateway).as_ref().and_then(|g| g["type"].as_str()) {
+            match self
+                .store(gateway)
+                .as_ref()
+                .and_then(|g| g["type"].as_str())
+            {
                 Some("ssh") => connection.gateway = Some(gateway.to_owned()),
                 kind => mark(
                     &mut connection,

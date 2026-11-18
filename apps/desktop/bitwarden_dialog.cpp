@@ -49,9 +49,7 @@ void BitwardenDialog::setupUi() {
     m_cloud = new QRadioButton(QStringLiteral("Bitwarden cloud"), this);
     m_selfHosted = new QRadioButton(QStringLiteral("Self-hosted (Vaultwarden)"), this);
     m_selfHosted->setChecked(true);
-    connect(m_cloud, &QRadioButton::toggled, this, [this](bool cloud) {
-        m_url->setEnabled(!cloud);
-    });
+    connect(m_cloud, &QRadioButton::toggled, this, [this](bool cloud) { m_url->setEnabled(!cloud); });
     mode->addWidget(m_cloud);
     mode->addWidget(m_selfHosted);
     mode->addStretch();
@@ -95,8 +93,7 @@ void BitwardenDialog::setupUi() {
     connect(m_sync, &QPushButton::clicked, this, &BitwardenDialog::runSync);
 
     if (!bitwardenAvailable()) {
-        m_log->append(QStringLiteral(
-            "Bitwarden CLI non installato. Installa `bw` e riapri questo dialog."));
+        m_log->append(QStringLiteral("Bitwarden CLI non installato. Installa `bw` e riapri questo dialog."));
         m_sync->setEnabled(false);
     }
 }
@@ -124,49 +121,39 @@ void BitwardenDialog::runSync() {
 
     setBusy(true, QStringLiteral("Sincronizzazione…"));
     auto *watcher = new QFutureWatcher<BitwardenResult>(this);
-    connect(watcher, &QFutureWatcher<BitwardenResult>::finished, this,
-            [this, watcher]() {
-                const BitwardenResult result = watcher->result();
-                watcher->deleteLater();
-                setBusy(false, QStringLiteral("Pronto"));
-                if (!result.error.isEmpty()) {
-                    if (result.error.startsWith(QStringLiteral("2FA_RICHIESTA:"))) {
-                        const QString detail = result.error.section(QLatin1Char(':'), 1).trimmed();
-                        m_log->append(QStringLiteral(
-                            "Verifica in due passaggi richiesta: %1").arg(detail));
-                        m_twoFactorCode->setFocus();
-                        QMessageBox::information(
-                            this, QStringLiteral("Bitwarden"),
-                            QStringLiteral("Inserisci il codice 2FA e riprova."));
-                        return;
-                    }
-                    m_log->append(QStringLiteral("Errore: %1").arg(result.error));
-                    emit syncFinished(false,
-                                      QStringLiteral("Bitwarden: %1").arg(result.error));
-                    return;
-                }
-                const int pushed = result.data.value(QStringLiteral("pushed")).toInt();
-                const int pulled = result.data.value(QStringLiteral("pulled")).toInt();
-                m_log->append(QStringLiteral("Invio: %1  Ricezione: %2")
-                                  .arg(pushed)
-                                  .arg(pulled));
-                for (const QJsonValue &error :
-                     result.data.value(QStringLiteral("errors")).toArray()) {
-                    m_log->append(QStringLiteral("Attenzione: %1").arg(error.toString()));
-                }
-                m_password->clear();
-                m_twoFactorCode->clear();
-                emit syncCompleted();
-                emit syncFinished(
-                    true, QStringLiteral("Bitwarden sincronizzato: %1 inviati, %2 ricevuti.")
-                              .arg(pushed)
-                              .arg(pulled));
-            });
+    connect(watcher, &QFutureWatcher<BitwardenResult>::finished, this, [this, watcher]() {
+        const BitwardenResult result = watcher->result();
+        watcher->deleteLater();
+        setBusy(false, QStringLiteral("Pronto"));
+        if (!result.error.isEmpty()) {
+            if (result.error.startsWith(QStringLiteral("2FA_RICHIESTA:"))) {
+                const QString detail = result.error.section(QLatin1Char(':'), 1).trimmed();
+                m_log->append(QStringLiteral("Verifica in due passaggi richiesta: %1").arg(detail));
+                m_twoFactorCode->setFocus();
+                QMessageBox::information(this, QStringLiteral("Bitwarden"),
+                                         QStringLiteral("Inserisci il codice 2FA e riprova."));
+                return;
+            }
+            m_log->append(QStringLiteral("Errore: %1").arg(result.error));
+            emit syncFinished(false, QStringLiteral("Bitwarden: %1").arg(result.error));
+            return;
+        }
+        const int pushed = result.data.value(QStringLiteral("pushed")).toInt();
+        const int pulled = result.data.value(QStringLiteral("pulled")).toInt();
+        m_log->append(QStringLiteral("Invio: %1  Ricezione: %2").arg(pushed).arg(pulled));
+        for (const QJsonValue &error : result.data.value(QStringLiteral("errors")).toArray()) {
+            m_log->append(QStringLiteral("Attenzione: %1").arg(error.toString()));
+        }
+        m_password->clear();
+        m_twoFactorCode->clear();
+        emit syncCompleted();
+        emit syncFinished(true,
+                          QStringLiteral("Bitwarden sincronizzato: %1 inviati, %2 ricevuti.").arg(pushed).arg(pulled));
+    });
     watcher->setFuture(QtConcurrent::run([cloud, url, email, password, method, code]() {
         BitwardenResult result;
         try {
-            result.data = bitwardenSync(url, email, password, cloud, method, code,
-                                        &result.error);
+            result.data = bitwardenSync(url, email, password, cloud, method, code, &result.error);
         } catch (const std::exception &error) {
             result.error = QString::fromUtf8(error.what());
         }
@@ -182,14 +169,8 @@ void BitwardenDialog::setBusy(bool busy, const QString &message) {
     }
 }
 
-bool BitwardenDialog::cloud() const {
-    return m_cloud->isChecked();
-}
+bool BitwardenDialog::cloud() const { return m_cloud->isChecked(); }
 
-QString BitwardenDialog::serverUrl() const {
-    return m_url->text().trimmed();
-}
+QString BitwardenDialog::serverUrl() const { return m_url->text().trimmed(); }
 
-QString BitwardenDialog::email() const {
-    return m_email->text().trimmed();
-}
+QString BitwardenDialog::email() const { return m_email->text().trimmed(); }

@@ -17,8 +17,7 @@ class BitwardenDialog : public QDialog {
     Q_OBJECT
 
 public:
-    explicit BitwardenDialog(const SettingsRecord &settings,
-                             QWidget *parent = nullptr);
+    explicit BitwardenDialog(const SettingsRecord &settings, QWidget *parent = nullptr);
 
     bool cloud() const;
     QString serverUrl() const;

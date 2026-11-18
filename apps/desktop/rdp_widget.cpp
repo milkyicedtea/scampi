@@ -7,9 +7,10 @@
 #include <QTimer>
 #include <QVBoxLayout>
 
-RDPWidget::RDPWidget(const ConnectionRecord &connection, ScampiRdp *rdp,
-                     QWidget *parent)
-    : QWidget(parent), m_connection(connection), m_rdp(rdp) {
+RDPWidget::RDPWidget(const ConnectionRecord &connection, ScampiRdp *rdp, QWidget *parent)
+    : QWidget(parent)
+    , m_connection(connection)
+    , m_rdp(rdp) {
     m_startedAt = QDateTime::currentMSecsSinceEpoch();
 
     auto *layout = new QVBoxLayout(this);
@@ -22,10 +23,8 @@ RDPWidget::RDPWidget(const ConnectionRecord &connection, ScampiRdp *rdp,
     title->setStyleSheet(QStringLiteral("font-size: 18px; font-weight: 700;"));
     layout->addWidget(title);
 
-    auto *info = new QLabel(
-        QStringLiteral("%1@%2:%3").arg(connection.username, connection.host)
-            .arg(connection.port),
-        this);
+    auto *info =
+        new QLabel(QStringLiteral("%1@%2:%3").arg(connection.username, connection.host).arg(connection.port), this);
     info->setAlignment(Qt::AlignCenter);
     layout->addWidget(info);
 
@@ -48,8 +47,7 @@ RDPWidget::RDPWidget(const ConnectionRecord &connection, ScampiRdp *rdp,
     m_fullscreen->hide();
 #endif
 
-    connect(m_disconnect, &QPushButton::clicked, this,
-            &RDPWidget::disconnectSession);
+    connect(m_disconnect, &QPushButton::clicked, this, &RDPWidget::disconnectSession);
     connect(m_fullscreen, &QPushButton::clicked, this, [this]() {
         if (m_rdp != nullptr && toggleRdpFullscreen(m_rdp)) {
             setStatus(QStringLiteral("● Schermo intero commutato"));
@@ -75,17 +73,11 @@ RDPWidget::~RDPWidget() {
     }
 }
 
-qint64 RDPWidget::connectionId() const {
-    return m_connection.id;
-}
+qint64 RDPWidget::connectionId() const { return m_connection.id; }
 
-bool RDPWidget::isRunning() const {
-    return m_rdp != nullptr && rdpRunning(m_rdp);
-}
+bool RDPWidget::isRunning() const { return m_rdp != nullptr && rdpRunning(m_rdp); }
 
-qint64 RDPWidget::sessionStartedAt() const {
-    return m_startedAt;
-}
+qint64 RDPWidget::sessionStartedAt() const { return m_startedAt; }
 
 void RDPWidget::poll() {
     if (m_finished || m_rdp == nullptr) {
@@ -108,8 +100,7 @@ void RDPWidget::poll() {
     if (m_fullscreen != nullptr) {
         m_fullscreen->setEnabled(false);
     }
-    disconnect(m_disconnect, &QPushButton::clicked, this,
-               &RDPWidget::disconnectSession);
+    disconnect(m_disconnect, &QPushButton::clicked, this, &RDPWidget::disconnectSession);
     connect(m_disconnect, &QPushButton::clicked, this, &RDPWidget::sessionEnded);
     emit sessionEnded();
 }
@@ -135,7 +126,6 @@ void RDPWidget::disconnectSession() {
 
 void RDPWidget::setStatus(const QString &text, bool error) {
     m_status->setText(text);
-    m_status->setStyleSheet(
-        QStringLiteral("color: %1; font-weight: 600;")
-            .arg(error ? QStringLiteral("#f38ba8") : QStringLiteral("#a6e3a1")));
+    m_status->setStyleSheet(QStringLiteral("color: %1; font-weight: 600;")
+                                .arg(error ? QStringLiteral("#f38ba8") : QStringLiteral("#a6e3a1")));
 }

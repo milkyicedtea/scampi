@@ -57,8 +57,7 @@ constexpr uint16_t FlagUndercurl = 0x1000;
 constexpr uint16_t FlagDottedUnderline = 0x2000;
 constexpr uint16_t FlagDashedUnderline = 0x4000;
 constexpr uint16_t FlagAllUnderlines =
-    FlagUnderline | FlagDoubleUnderline | FlagUndercurl |
-    FlagDottedUnderline | FlagDashedUnderline;
+    FlagUnderline | FlagDoubleUnderline | FlagUndercurl | FlagDottedUnderline | FlagDashedUnderline;
 constexpr uint32_t ModeAppCursor = 1u << 1;
 constexpr uint32_t ModeMouseClick = 1u << 3;
 constexpr uint32_t ModeBracketedPaste = 1u << 4;
@@ -87,11 +86,9 @@ bool isNerdFontCodepoint(uint32_t codepoint) {
 // glyphs would be clipped by the cell.
 QFont glyphFont(const QFont &terminalFont, uint32_t codepoint, quint16 flags) {
     QFont font = terminalFont;
-    if (isNerdFontCodepoint(codepoint) &&
-        !QRawFont::fromFont(terminalFont).supportsCharacter(codepoint)) {
+    if (isNerdFontCodepoint(codepoint) && !QRawFont::fromFont(terminalFont).supportsCharacter(codepoint)) {
         QFont nerd(NerdFontFamily);
-        const qreal pointSize =
-            terminalFont.pointSizeF() > 0 ? terminalFont.pointSizeF() : 11.0;
+        const qreal pointSize = terminalFont.pointSizeF() > 0 ? terminalFont.pointSizeF() : 11.0;
         nerd.setPointSizeF(pointSize);
         nerd.setStyleHint(QFont::Monospace);
         if (QRawFont::fromFont(nerd).supportsCharacter(codepoint)) {
@@ -115,9 +112,6 @@ struct TerminalPaletteSpec {
     uint32_t cursor = 0;
 };
 
-TerminalPaletteSpec terminalPaletteSpec(TerminalColorSource source,
-                                        const QString &schemeName,
-                                        const Palette &palette) {
 TerminalPaletteSpec terminalPaletteSpec(TerminalColorSource source, const QString &schemeName, const Palette &palette) {
     switch (source) {
     case TerminalColorSource::Theme:
@@ -125,25 +119,21 @@ TerminalPaletteSpec terminalPaletteSpec(TerminalColorSource source, const QStrin
                                    palette.terminalCursor};
     case TerminalColorSource::Scheme:
         if (const TerminalScheme *scheme = findTerminalScheme(schemeName)) {
-            return TerminalPaletteSpec{scheme->ansi, scheme->foreground,
-                                       scheme->background, scheme->cursor};
+            return TerminalPaletteSpec{scheme->ansi, scheme->foreground, scheme->background, scheme->cursor};
         }
         break;
     case TerminalColorSource::Standard:
         break;
     }
-    return TerminalPaletteSpec{StandardAnsiColors, 0xe5e5e5, 0x000000,
-                               0xffffff};
+    return TerminalPaletteSpec{StandardAnsiColors, 0xe5e5e5, 0x000000, 0xffffff};
 }
 
 QString sanitizePasteName(const QString &name) {
     QString base = name;
     base.replace(QLatin1Char('\\'), QLatin1Char('/'));
     base = QFileInfo(base).fileName();
-    base.replace(QRegularExpression(QStringLiteral("[^A-Za-z0-9._-]+")),
-                 QStringLiteral("_"));
-    while (base.startsWith(QLatin1Char('.')) ||
-           base.startsWith(QLatin1Char('-')) ||
+    base.replace(QRegularExpression(QStringLiteral("[^A-Za-z0-9._-]+")), QStringLiteral("_"));
+    while (base.startsWith(QLatin1Char('.')) || base.startsWith(QLatin1Char('-')) ||
            base.startsWith(QLatin1Char('_'))) {
         base.remove(0, 1);
     }
@@ -159,13 +149,10 @@ QString sanitizePasteName(const QString &name) {
     return base.isEmpty() ? QStringLiteral("file") : base;
 }
 
-QString pasteTimestamp() {
-    return QDateTime::currentDateTime().toString(QStringLiteral("yyyyMMdd-HHmmss"));
-}
+QString pasteTimestamp() { return QDateTime::currentDateTime().toString(QStringLiteral("yyyyMMdd-HHmmss")); }
 
 QString pasteToken() {
-    return QStringLiteral("%1").arg(QRandomGenerator::global()->bounded(0x10000),
-                                   4, 16, QLatin1Char('0'));
+    return QStringLiteral("%1").arg(QRandomGenerator::global()->bounded(0x10000), 4, 16, QLatin1Char('0'));
 }
 
 QString uniquePasteName(const QString &candidate, QSet<QString> &used) {
@@ -235,8 +222,7 @@ QString shellQuote(const QString &value) {
     return QLatin1Char('\'') + quoted + QLatin1Char('\'');
 }
 
-QVector<PasteUploadItem> pasteItemsFromMime(const QMimeData *mime,
-                                            QString *label, QString *error) {
+QVector<PasteUploadItem> pasteItemsFromMime(const QMimeData *mime, QString *label, QString *error) {
     QVector<PasteUploadItem> items;
     if (label != nullptr) {
         label->clear();
@@ -295,15 +281,13 @@ QVector<PasteUploadItem> pasteItemsFromMime(const QMimeData *mime,
             }
             PasteUploadItem item;
             const QString base = sanitizePasteName(info.fileName());
-            item.name = uniquePasteName(
-                QStringLiteral("%1-%2").arg(timestamp, base), used);
+            item.name = uniquePasteName(QStringLiteral("%1-%2").arg(timestamp, base), used);
             item.localPath = path;
             items.append(item);
         }
         if (!items.isEmpty() && label != nullptr) {
-            *label = files.size() == 1
-                         ? QFileInfo(files.first()).fileName()
-                         : QStringLiteral("%1 file").arg(files.size());
+            *label =
+                files.size() == 1 ? QFileInfo(files.first()).fileName() : QStringLiteral("%1 file").arg(files.size());
         }
         return items;
     }
@@ -311,8 +295,7 @@ QVector<PasteUploadItem> pasteItemsFromMime(const QMimeData *mime,
 }
 
 QColor colorFromRgb(uint32_t value) {
-    return QColor(static_cast<int>((value >> 16) & 0xff),
-                  static_cast<int>((value >> 8) & 0xff),
+    return QColor(static_cast<int>((value >> 16) & 0xff), static_cast<int>((value >> 8) & 0xff),
                   static_cast<int>(value & 0xff));
 }
 
@@ -332,17 +315,14 @@ QByteArray keySequence(const char *normal, const char *application, bool appCurs
 
 } // namespace
 
-TerminalWidget::TerminalWidget(const ConnectionRecord &connection,
-                               const QString &password,
-                               const QString &passphrase,
-                               const JumpHostRecord &jump,
-                               const Palette &palette, QWidget *parent)
-    : QWidget(parent),
-      m_connection(connection),
-      m_password(password),
-      m_passphrase(passphrase),
-      m_jump(jump),
-      m_palette(palette) {
+TerminalWidget::TerminalWidget(const ConnectionRecord &connection, const QString &password, const QString &passphrase,
+                               const JumpHostRecord &jump, const Palette &palette, QWidget *parent)
+    : QWidget(parent)
+    , m_connection(connection)
+    , m_password(password)
+    , m_passphrase(passphrase)
+    , m_jump(jump)
+    , m_palette(palette) {
     setAttribute(Qt::WA_OpaquePaintEvent);
     setAttribute(Qt::WA_InputMethodEnabled);
     setFocusPolicy(Qt::StrongFocus);
@@ -354,14 +334,11 @@ TerminalWidget::TerminalWidget(const ConnectionRecord &connection,
     m_font.setPointSize(11);
     m_font = normalizedTerminalFont(m_font);
 
-    const TerminalPaletteSpec colors =
-        terminalPaletteSpec(TerminalColorSource::Standard, QString(), m_palette);
     const TerminalPaletteSpec colors = terminalPaletteSpec(TerminalColorSource::Standard, QString(), m_palette);
     m_terminalBackground = colors.background;
     m_terminalCursor = colors.cursor;
-    m_terminal = scampi_terminal_new_with_palette(
-        80, 24, colors.ansi.data(), colors.foreground, colors.background,
-        colors.cursor);
+    m_terminal = scampi_terminal_new_with_palette(80, 24, colors.ansi.data(), colors.foreground, colors.background,
+                                                  colors.cursor);
     m_terminalSize = QSize(80, 24);
 
     m_timer = new QTimer(this);
@@ -377,8 +354,7 @@ TerminalWidget::TerminalWidget(const ConnectionRecord &connection,
             const QFontMetrics metrics(m_font);
             const int cellWidth = std::max(1, metrics.horizontalAdvance(QChar('M')));
             const int cellHeight = std::max(1, metrics.height());
-            update(QRect(m_frame->cursor_col * cellWidth,
-                         m_frame->cursor_row * cellHeight, cellWidth, cellHeight));
+            update(QRect(m_frame->cursor_col * cellWidth, m_frame->cursor_row * cellHeight, cellWidth, cellHeight));
         }
     });
     m_cursorBlinkTimer->start();
@@ -410,21 +386,13 @@ TerminalWidget::~TerminalWidget() {
     }
 }
 
-qint64 TerminalWidget::connectionId() const {
-    return m_connection.id;
-}
+qint64 TerminalWidget::connectionId() const { return m_connection.id; }
 
-bool TerminalWidget::isConnected() const {
-    return m_connected;
-}
+bool TerminalWidget::isConnected() const { return m_connected; }
 
-ScampiSsh *TerminalWidget::sshHandle() const {
-    return m_ssh;
-}
+ScampiSsh *TerminalWidget::sshHandle() const { return m_ssh; }
 
-qint64 TerminalWidget::sessionStartedAt() const {
-    return m_sessionStartedAt;
-}
+qint64 TerminalWidget::sessionStartedAt() const { return m_sessionStartedAt; }
 
 void TerminalWidget::start() {
     if (m_connected) {
@@ -437,9 +405,7 @@ void TerminalWidget::start() {
     m_lastError.clear();
     const SettingsRecord settings = loadSettings();
 
-    const auto authJson = [](const ConnectionRecord &connection,
-                             const QString &password,
-                             const QString &passphrase) {
+    const auto authJson = [](const ConnectionRecord &connection, const QString &password, const QString &passphrase) {
         QJsonObject auth{
             {QStringLiteral("auth_type"), authTypeName(connection.authType)},
         };
@@ -477,8 +443,7 @@ void TerminalWidget::start() {
             {QStringLiteral("port"), m_jump.connection.port},
             {QStringLiteral("username"), m_jump.connection.username},
         };
-        const QJsonObject jumpAuth =
-            authJson(m_jump.connection, m_jump.password, m_jump.passphrase);
+        const QJsonObject jumpAuth = authJson(m_jump.connection, m_jump.password, m_jump.passphrase);
         for (auto it = jumpAuth.constBegin(); it != jumpAuth.constEnd(); ++it) {
             jump.insert(it.key(), it.value());
         }
@@ -544,12 +509,10 @@ void TerminalWidget::poll() {
             bool jumpHost = false;
             const QString keyPath = failedPassphraseKeyPath(error, &jumpHost);
             if (!keyPath.isEmpty()) {
-                m_status = QStringLiteral("Passphrase richiesta per %1…")
-                               .arg(QFileInfo(keyPath).fileName());
+                m_status = QStringLiteral("Passphrase richiesta per %1…").arg(QFileInfo(keyPath).fileName());
                 update();
                 // Leave the polling callback before opening a modal prompt.
-                QTimer::singleShot(0, this, [this, id = m_connection.id, keyPath,
-                                             jumpHost]() {
+                QTimer::singleShot(0, this, [this, id = m_connection.id, keyPath, jumpHost]() {
                     emit passphraseRequired(id, keyPath, jumpHost);
                 });
                 return;
@@ -595,19 +558,14 @@ void TerminalWidget::setTerminalFont(const QFont &font) {
     update();
 }
 
-void TerminalWidget::setColorSource(TerminalColorSource source,
-                                    const QString &scheme) {
 void TerminalWidget::setColorSource(TerminalColorSource source, const QString &scheme) {
     m_colorSource = source;
     m_scheme = source == TerminalColorSource::Scheme ? scheme : QString();
-    const TerminalPaletteSpec palette =
-        terminalPaletteSpec(m_colorSource, m_scheme, m_palette);
     const TerminalPaletteSpec palette = terminalPaletteSpec(m_colorSource, m_scheme, m_palette);
     m_terminalBackground = palette.background;
     m_terminalCursor = palette.cursor;
     if (m_terminal != nullptr) {
-        scampi_terminal_set_palette(m_terminal, palette.ansi.data(),
-                                    palette.foreground, palette.background,
+        scampi_terminal_set_palette(m_terminal, palette.ansi.data(), palette.foreground, palette.background,
                                     palette.cursor);
         refreshFrame();
     }
@@ -643,14 +601,12 @@ void TerminalWidget::refreshFrame() {
     }
 }
 
-QRect TerminalWidget::frameDamage(const ScampiFrame *previous,
-                                  const ScampiFrame *current) const {
+QRect TerminalWidget::frameDamage(const ScampiFrame *previous, const ScampiFrame *current) const {
     if (previous == nullptr || current == nullptr) {
         return rect();
     }
     if (previous->cols != current->cols || previous->rows != current->rows ||
-        previous->history_size != current->history_size ||
-        previous->display_offset != current->display_offset ||
+        previous->history_size != current->history_size || previous->display_offset != current->display_offset ||
         previous->cell_count != current->cell_count) {
         return rect();
     }
@@ -669,8 +625,7 @@ QRect TerminalWidget::frameDamage(const ScampiFrame *previous,
             }
             const ScampiCell &a = previous->cells[index];
             const ScampiCell &b = current->cells[index];
-            if (a.ch == b.ch && a.fg == b.fg && a.bg == b.bg &&
-                a.flags == b.flags && a.wide == b.wide) {
+            if (a.ch == b.ch && a.fg == b.fg && a.bg == b.bg && a.flags == b.flags && a.wide == b.wide) {
                 continue;
             }
             minRow = std::min(minRow, static_cast<int>(row));
@@ -679,14 +634,11 @@ QRect TerminalWidget::frameDamage(const ScampiFrame *previous,
             maxColumn = std::max(maxColumn, static_cast<int>(column));
         }
     }
-    const bool cursorChanged =
-        previous->cursor_row != current->cursor_row ||
-        previous->cursor_col != current->cursor_col ||
-        previous->cursor_visible != current->cursor_visible ||
+    const bool cursorChanged = previous->cursor_row != current->cursor_row ||
+        previous->cursor_col != current->cursor_col || previous->cursor_visible != current->cursor_visible ||
         previous->cursor_shape != current->cursor_shape;
     const auto includeCursor = [&](const ScampiFrame *frame) {
-        if (frame->cursor_visible && frame->cursor_row >= 0 &&
-            static_cast<size_t>(frame->cursor_row) < frame->rows &&
+        if (frame->cursor_visible && frame->cursor_row >= 0 && static_cast<size_t>(frame->cursor_row) < frame->rows &&
             frame->cursor_col < frame->cols) {
             minRow = std::min(minRow, frame->cursor_row);
             maxRow = std::max(maxRow, frame->cursor_row);
@@ -701,16 +653,14 @@ QRect TerminalWidget::frameDamage(const ScampiFrame *previous,
     if (maxRow < 0) {
         return {};
     }
-    return QRect(minColumn * cellWidth, minRow * cellHeight,
-                 (maxColumn - minColumn + 1) * cellWidth,
+    return QRect(minColumn * cellWidth, minRow * cellHeight, (maxColumn - minColumn + 1) * cellWidth,
                  (maxRow - minRow + 1) * cellHeight);
 }
 
 void TerminalWidget::retryWithPassphrase(const QString &passphrase, bool jumpHost) {
     if (jumpHost) {
         m_jump.passphrase = passphrase;
-        if (!m_connection.keyPath.isEmpty() &&
-            m_connection.keyPath == m_jump.connection.keyPath) {
+        if (!m_connection.keyPath.isEmpty() && m_connection.keyPath == m_jump.connection.keyPath) {
             m_passphrase = passphrase;
         }
     } else {
@@ -728,8 +678,7 @@ void TerminalWidget::cancelPassphrasePrompt() {
     emit sessionEnded(error);
 }
 
-QString TerminalWidget::failedPassphraseKeyPath(const QString &error,
-                                                bool *jumpHost) const {
+QString TerminalWidget::failedPassphraseKeyPath(const QString &error, bool *jumpHost) const {
     const QString jumpPath = m_jump.present ? m_jump.connection.keyPath : QString();
     if (!jumpPath.isEmpty() && error.contains(jumpPath)) {
         *jumpHost = true;
@@ -767,26 +716,25 @@ bool TerminalWidget::maybeTrustHostKey(const QString &error) {
     const bool changed = data.value(QStringLiteral("changed")).toBool();
 
     if (changed) {
-        QMessageBox::critical(
-            this, QStringLiteral("Host key cambiata"),
-            QStringLiteral("La chiave host di %1:%2 è cambiata.\n\n"
-                           "Fingerprint: %3\n\n"
-                           "Connessione bloccata: possibile MITM o chiave rigenerata.")
-                .arg(host)
-                .arg(port)
-                .arg(fingerprint));
+        QMessageBox::critical(this, QStringLiteral("Host key cambiata"),
+                              QStringLiteral("La chiave host di %1:%2 è cambiata.\n\n"
+                                             "Fingerprint: %3\n\n"
+                                             "Connessione bloccata: possibile MITM o chiave rigenerata.")
+                                  .arg(host)
+                                  .arg(port)
+                                  .arg(fingerprint));
         return false;
     }
 
-    const QMessageBox::StandardButton answer = QMessageBox::question(
-        this, QStringLiteral("Host SSH sconosciuto"),
-        QStringLiteral("L'host %1:%2 non è in known_hosts.\n\n"
-                       "Fingerprint SHA256: %3\n\n"
-                       "Verifica il fingerprint e aggiungi l'host a known_hosts?")
-            .arg(host)
-            .arg(port)
-            .arg(fingerprint),
-        QMessageBox::Yes | QMessageBox::No, QMessageBox::No);
+    const QMessageBox::StandardButton answer =
+        QMessageBox::question(this, QStringLiteral("Host SSH sconosciuto"),
+                              QStringLiteral("L'host %1:%2 non è in known_hosts.\n\n"
+                                             "Fingerprint SHA256: %3\n\n"
+                                             "Verifica il fingerprint e aggiungi l'host a known_hosts?")
+                                  .arg(host)
+                                  .arg(port)
+                                  .arg(fingerprint),
+                              QMessageBox::Yes | QMessageBox::No, QMessageBox::No);
     if (answer != QMessageBox::Yes) {
         m_status = error;
         return false;
@@ -808,8 +756,7 @@ QSize TerminalWidget::terminalSize() const {
     const QFontMetrics metrics(m_font);
     const int cellWidth = std::max(1, metrics.horizontalAdvance(QChar('M')));
     const int cellHeight = std::max(1, metrics.height());
-    return QSize(std::max(2, width() / cellWidth),
-                 std::max(1, height() / cellHeight));
+    return QSize(std::max(2, width() / cellWidth), std::max(1, height() / cellHeight));
 }
 
 void TerminalWidget::resizeTerminal() {
@@ -818,12 +765,10 @@ void TerminalWidget::resizeTerminal() {
         return;
     }
     m_terminalSize = size;
-    scampi_terminal_resize(m_terminal, static_cast<uint32_t>(size.width()),
-                           static_cast<uint32_t>(size.height()));
+    scampi_terminal_resize(m_terminal, static_cast<uint32_t>(size.width()), static_cast<uint32_t>(size.height()));
     clearSelection();
     if (m_ssh != nullptr) {
-        scampi_ssh_resize(m_ssh, static_cast<uint32_t>(size.width()),
-                          static_cast<uint32_t>(size.height()));
+        scampi_ssh_resize(m_ssh, static_cast<uint32_t>(size.width()), static_cast<uint32_t>(size.height()));
     }
     refreshFrame();
 }
@@ -862,8 +807,7 @@ void TerminalWidget::inputMethodEvent(QInputMethodEvent *event) {
     const QString commit = event->commitString();
     if (!commit.isEmpty() && m_ssh != nullptr && m_running) {
         const QByteArray bytes = commit.toUtf8();
-        scampi_ssh_write(m_ssh,
-                         reinterpret_cast<const uint8_t *>(bytes.constData()),
+        scampi_ssh_write(m_ssh, reinterpret_cast<const uint8_t *>(bytes.constData()),
                          static_cast<size_t>(bytes.size()));
     }
     update();
@@ -879,8 +823,7 @@ QVariant TerminalWidget::inputMethodQuery(Qt::InputMethodQuery query) const {
             const QFontMetrics metrics(m_font);
             const int cellWidth = std::max(1, metrics.horizontalAdvance(QChar('M')));
             const int cellHeight = std::max(1, metrics.height());
-            return QRect(m_frame->cursor_col * cellWidth,
-                         m_frame->cursor_row * cellHeight, cellWidth, cellHeight);
+            return QRect(m_frame->cursor_col * cellWidth, m_frame->cursor_row * cellHeight, cellWidth, cellHeight);
         }
         break;
     case Qt::ImSurroundingText:
@@ -899,8 +842,7 @@ void TerminalWidget::paintEvent(QPaintEvent *event) {
     if (m_frame == nullptr || m_frame->cols == 0 || m_frame->rows == 0) {
         if (!m_status.isEmpty()) {
             painter.setPen(QColor(m_palette.overlay0));
-            painter.drawText(rect().adjusted(12, 12, -12, -12),
-                             Qt::AlignLeft | Qt::AlignTop, m_status);
+            painter.drawText(rect().adjusted(12, 12, -12, -12), Qt::AlignLeft | Qt::AlignTop, m_status);
         }
         return;
     }
@@ -908,19 +850,14 @@ void TerminalWidget::paintEvent(QPaintEvent *event) {
     const QFontMetrics metrics(m_font);
     const int cellWidth = std::max(1, metrics.horizontalAdvance(QChar('M')));
     const int cellHeight = std::max(1, metrics.height());
-    const int firstRow = std::clamp(dirty.top() / cellHeight, 0,
-                                    static_cast<int>(m_frame->rows) - 1);
-    const int lastRow = std::clamp(dirty.bottom() / cellHeight, 0,
-                                   static_cast<int>(m_frame->rows) - 1);
-    const int firstColumn = std::clamp(dirty.left() / cellWidth, 0,
-                                       static_cast<int>(m_frame->cols) - 1);
-    const int lastColumn = std::clamp(dirty.right() / cellWidth, 0,
-                                      static_cast<int>(m_frame->cols) - 1);
+    const int firstRow = std::clamp(dirty.top() / cellHeight, 0, static_cast<int>(m_frame->rows) - 1);
+    const int lastRow = std::clamp(dirty.bottom() / cellHeight, 0, static_cast<int>(m_frame->rows) - 1);
+    const int firstColumn = std::clamp(dirty.left() / cellWidth, 0, static_cast<int>(m_frame->cols) - 1);
+    const int lastColumn = std::clamp(dirty.right() / cellWidth, 0, static_cast<int>(m_frame->cols) - 1);
 
     for (int row = firstRow; row <= lastRow; ++row) {
         for (int column = firstColumn; column <= lastColumn; ++column) {
-            const size_t index = static_cast<size_t>(row) * m_frame->cols +
-                                 static_cast<size_t>(column);
+            const size_t index = static_cast<size_t>(row) * m_frame->cols + static_cast<size_t>(column);
             if (index >= m_frame->cell_count) {
                 break;
             }
@@ -937,8 +874,7 @@ void TerminalWidget::paintEvent(QPaintEvent *event) {
             if ((cell.flags & FlagDim) != 0) {
                 foreground.setAlphaF(0.62);
             }
-            const QRectF cellRect(column * cellWidth, row * cellHeight,
-                                  cellWidth, cellHeight);
+            const QRectF cellRect(column * cellWidth, row * cellHeight, cellWidth, cellHeight);
             if (cellSelected(column, row)) {
                 QColor selection(m_palette.blue);
                 selection.setAlphaF(0.30);
@@ -947,36 +883,25 @@ void TerminalWidget::paintEvent(QPaintEvent *event) {
                 painter.fillRect(cellRect, background);
             }
             if (cell.ch > 32 && (cell.flags & FlagHidden) == 0) {
-                painter.drawPixmap(cellRect.topLeft(),
-                                   glyphPixmap(cell.ch, foreground, cell.flags));
+                painter.drawPixmap(cellRect.topLeft(), glyphPixmap(cell.ch, foreground, cell.flags));
             }
         }
     }
 
-    const bool cursorVisible =
-        m_frame->cursor_visible && (!hasFocus() || m_cursorBlinkVisible);
-    if (cursorVisible && m_frame->cursor_row >= 0 &&
-        static_cast<size_t>(m_frame->cursor_row) < m_frame->rows &&
+    const bool cursorVisible = m_frame->cursor_visible && (!hasFocus() || m_cursorBlinkVisible);
+    if (cursorVisible && m_frame->cursor_row >= 0 && static_cast<size_t>(m_frame->cursor_row) < m_frame->rows &&
         m_frame->cursor_col < m_frame->cols) {
-        const QRectF cursorRect(m_frame->cursor_col * cellWidth,
-                                m_frame->cursor_row * cellHeight,
-                                cellWidth, cellHeight);
+        const QRectF cursorRect(m_frame->cursor_col * cellWidth, m_frame->cursor_row * cellHeight, cellWidth,
+                                cellHeight);
         const QColor cursorColor = colorFromRgb(m_terminalCursor);
-        const size_t index =
-            static_cast<size_t>(m_frame->cursor_row) * m_frame->cols +
-            m_frame->cursor_col;
-        const bool hasCell = index < m_frame->cell_count &&
-                             m_frame->cells[index].ch > 32;
+        const size_t index = static_cast<size_t>(m_frame->cursor_row) * m_frame->cols + m_frame->cursor_col;
+        const bool hasCell = index < m_frame->cell_count && m_frame->cells[index].ch > 32;
         switch (m_frame->cursor_shape) {
         case 1: // underline
-            painter.fillRect(QRectF(cursorRect.left(), cursorRect.bottom() - 2,
-                                    cursorRect.width(), 2),
-                             cursorColor);
+            painter.fillRect(QRectF(cursorRect.left(), cursorRect.bottom() - 2, cursorRect.width(), 2), cursorColor);
             break;
         case 2: // beam
-            painter.fillRect(QRectF(cursorRect.left(), cursorRect.top(), 2,
-                                    cursorRect.height()),
-                             cursorColor);
+            painter.fillRect(QRectF(cursorRect.left(), cursorRect.top(), 2, cursorRect.height()), cursorColor);
             break;
         case 3: // hollow block
             painter.setPen(QPen(cursorColor, 1));
@@ -989,22 +914,19 @@ void TerminalWidget::paintEvent(QPaintEvent *event) {
             if (hasCell) {
                 painter.setFont(m_font);
                 painter.setPen(colorFromRgb(m_terminalBackground));
-                painter.drawText(cursorRect, Qt::AlignLeft | Qt::AlignVCenter,
-                                 cellText(m_frame->cells[index].ch));
+                painter.drawText(cursorRect, Qt::AlignLeft | Qt::AlignVCenter, cellText(m_frame->cells[index].ch));
             }
             break;
         }
         if (m_frame->cursor_shape != 0 && hasCell) {
             painter.setFont(m_font);
             painter.setPen(colorFromRgb(m_frame->cells[index].fg));
-            painter.drawText(cursorRect, Qt::AlignLeft | Qt::AlignVCenter,
-                             cellText(m_frame->cells[index].ch));
+            painter.drawText(cursorRect, Qt::AlignLeft | Qt::AlignVCenter, cellText(m_frame->cells[index].ch));
         }
     }
 
     if (!m_imePreedit.isEmpty() && m_frame->cursor_row >= 0) {
-        const QRectF cursorRect(m_frame->cursor_col * cellWidth,
-                                m_frame->cursor_row * cellHeight,
+        const QRectF cursorRect(m_frame->cursor_col * cellWidth, m_frame->cursor_row * cellHeight,
                                 cellWidth * m_imePreedit.size(), cellHeight);
         painter.setFont(m_font);
         painter.setPen(QColor(m_palette.text));
@@ -1014,13 +936,11 @@ void TerminalWidget::paintEvent(QPaintEvent *event) {
 
     if (!m_status.isEmpty()) {
         painter.setPen(QColor(m_palette.overlay0));
-        painter.drawText(rect().adjusted(12, 12, -12, -12),
-                         Qt::AlignLeft | Qt::AlignBottom, m_status);
+        painter.drawText(rect().adjusted(12, 12, -12, -12), Qt::AlignLeft | Qt::AlignBottom, m_status);
     }
 }
 
-QPixmap TerminalWidget::glyphPixmap(uint32_t codepoint, const QColor &foreground,
-                                    quint16 flags) {
+QPixmap TerminalWidget::glyphPixmap(uint32_t codepoint, const QColor &foreground, quint16 flags) {
     quint64 key = static_cast<quint64>(codepoint);
     key = key * 0x9e3779b97f4a7c15ULL ^ static_cast<quint64>(foreground.rgba());
     key = key * 0x100000001b3ULL ^ static_cast<quint64>(flags);
@@ -1032,8 +952,7 @@ QPixmap TerminalWidget::glyphPixmap(uint32_t codepoint, const QColor &foreground
     const int width = std::max(1, metrics.horizontalAdvance(QChar('M')));
     const int height = std::max(1, metrics.height());
     const qreal ratio = devicePixelRatioF();
-    QPixmap pixmap(QSize(static_cast<int>(width * ratio),
-                         static_cast<int>(height * ratio)));
+    QPixmap pixmap(QSize(static_cast<int>(width * ratio), static_cast<int>(height * ratio)));
     pixmap.setDevicePixelRatio(ratio);
     pixmap.fill(Qt::transparent);
     QFont font = glyphFont(m_font, codepoint, flags);
@@ -1047,17 +966,14 @@ QPixmap TerminalWidget::glyphPixmap(uint32_t codepoint, const QColor &foreground
         const qreal scale = width / advance;
         painter.save();
         painter.scale(scale, scale);
-        painter.drawText(QRectF(0, 0, width / scale, height / scale),
-                         Qt::AlignLeft | Qt::AlignVCenter, text);
+        painter.drawText(QRectF(0, 0, width / scale, height / scale), Qt::AlignLeft | Qt::AlignVCenter, text);
         painter.restore();
     } else {
-        painter.drawText(QRect(0, 0, width, height),
-                         Qt::AlignLeft | Qt::AlignVCenter, text);
+        painter.drawText(QRect(0, 0, width, height), Qt::AlignLeft | Qt::AlignVCenter, text);
     }
     if ((flags & FlagAllUnderlines) != 0) {
         const qreal thickness = (flags & FlagDoubleUnderline) != 0 ? 2.0 : 1.0;
-        painter.fillRect(QRectF(0, height - thickness, width, thickness),
-                         foreground);
+        painter.fillRect(QRectF(0, height - thickness, width, thickness), foreground);
     }
     if ((flags & FlagStrikeout) != 0) {
         painter.fillRect(QRectF(0, height / 2.0, width, 1.0), foreground);
@@ -1082,8 +998,7 @@ QByteArray TerminalWidget::encodeKey(QKeyEvent *event) const {
         }
     }
 
-    const bool appCursor = m_frame != nullptr &&
-                           (m_frame->modes & ModeAppCursor) != 0;
+    const bool appCursor = m_frame != nullptr && (m_frame->modes & ModeAppCursor) != 0;
     QByteArray prefix;
     if ((modifiers & Qt::AltModifier) != 0) {
         prefix.append('\x1b');
@@ -1096,8 +1011,7 @@ QByteArray TerminalWidget::encodeKey(QKeyEvent *event) const {
     case Qt::Key_Backspace:
         return prefix + QByteArray("\x7f");
     case Qt::Key_Tab:
-        return (modifiers & Qt::ShiftModifier) ? QByteArray("\x1b[Z")
-                                               : QByteArray("\t");
+        return (modifiers & Qt::ShiftModifier) ? QByteArray("\x1b[Z") : QByteArray("\t");
     case Qt::Key_Backtab:
         return QByteArray("\x1b[Z");
     case Qt::Key_Escape:
@@ -1156,9 +1070,7 @@ QByteArray TerminalWidget::encodeKey(QKeyEvent *event) const {
     return {};
 }
 
-bool TerminalWidget::focusNextPrevChild(bool /*next*/) {
-    return false;
-}
+bool TerminalWidget::focusNextPrevChild(bool /*next*/) { return false; }
 
 void TerminalWidget::keyPressEvent(QKeyEvent *event) {
     resetCursorBlink();
@@ -1177,8 +1089,7 @@ void TerminalWidget::keyPressEvent(QKeyEvent *event) {
             break;
         }
     }
-    if ((modifiers & Qt::ControlModifier) && !(modifiers & Qt::ShiftModifier) &&
-        event->key() == Qt::Key_V &&
+    if ((modifiers & Qt::ControlModifier) && !(modifiers & Qt::ShiftModifier) && event->key() == Qt::Key_V &&
         clipboardHasImageOrFiles(QGuiApplication::clipboard()->mimeData())) {
         // Ctrl+V keeps sending ^V for plain text, but images and local files
         // are uploaded and replaced by their remote path.
@@ -1192,8 +1103,7 @@ void TerminalWidget::keyPressEvent(QKeyEvent *event) {
             if (m_frame != nullptr && m_frame->display_offset > 0) {
                 scrollDisplay(static_cast<int>(m_frame->display_offset));
             }
-            scampi_ssh_write(m_ssh,
-                             reinterpret_cast<const uint8_t *>(bytes.constData()),
+            scampi_ssh_write(m_ssh, reinterpret_cast<const uint8_t *>(bytes.constData()),
                              static_cast<size_t>(bytes.size()));
             event->accept();
             return;
@@ -1210,8 +1120,7 @@ void TerminalWidget::keyPressEvent(QKeyEvent *event) {
 
 void TerminalWidget::mousePressEvent(QMouseEvent *event) {
     setFocus(Qt::MouseFocusReason);
-    if (event->button() == Qt::LeftButton &&
-        remoteMouseMode() && !(event->modifiers() & Qt::ShiftModifier)) {
+    if (event->button() == Qt::LeftButton && remoteMouseMode() && !(event->modifiers() & Qt::ShiftModifier)) {
         sendMouseEvent(event, 0, false);
         event->accept();
         return;
@@ -1239,9 +1148,8 @@ void TerminalWidget::mouseMoveEvent(QMouseEvent *event) {
         if (lines != 0) {
             scrollDisplay(lines);
         }
-        const QPointF position(
-            event->position().x(),
-            std::clamp(event->position().y(), 0.0, static_cast<qreal>(height() - 1)));
+        const QPointF position(event->position().x(),
+                               std::clamp(event->position().y(), 0.0, static_cast<qreal>(height() - 1)));
         m_selectionEnd = cellAt(position);
         m_hasSelection = m_selectionStart != m_selectionEnd;
         update();
@@ -1268,8 +1176,8 @@ void TerminalWidget::mouseMoveEvent(QMouseEvent *event) {
 }
 
 void TerminalWidget::mouseReleaseEvent(QMouseEvent *event) {
-    if (event->button() == Qt::LeftButton && remoteMouseMode() &&
-        !(event->modifiers() & Qt::ShiftModifier) && !m_selecting) {
+    if (event->button() == Qt::LeftButton && remoteMouseMode() && !(event->modifiers() & Qt::ShiftModifier) &&
+        !m_selecting) {
         sendMouseEvent(event, 0, true);
         event->accept();
         return;
@@ -1304,10 +1212,8 @@ void TerminalWidget::contextMenuEvent(QContextMenuEvent *event) {
 
 void TerminalWidget::dragEnterEvent(QDragEnterEvent *event) {
     const QMimeData *mime = event->mimeData();
-    const bool droppable =
-        mime != nullptr &&
-        (mime->hasFormat(QStringLiteral("image/png")) || mime->hasImage() ||
-         mime->hasUrls() || mime->hasText());
+    const bool droppable = mime != nullptr &&
+        (mime->hasFormat(QStringLiteral("image/png")) || mime->hasImage() || mime->hasUrls() || mime->hasText());
     if (!droppable) {
         event->ignore();
         return;
@@ -1318,10 +1224,8 @@ void TerminalWidget::dragEnterEvent(QDragEnterEvent *event) {
 
 void TerminalWidget::dragMoveEvent(QDragMoveEvent *event) {
     const QMimeData *mime = event->mimeData();
-    const bool droppable =
-        mime != nullptr &&
-        (mime->hasFormat(QStringLiteral("image/png")) || mime->hasImage() ||
-         mime->hasUrls() || mime->hasText());
+    const bool droppable = mime != nullptr &&
+        (mime->hasFormat(QStringLiteral("image/png")) || mime->hasImage() || mime->hasUrls() || mime->hasText());
     if (!droppable) {
         event->ignore();
         return;
@@ -1330,9 +1234,7 @@ void TerminalWidget::dragMoveEvent(QDragMoveEvent *event) {
     event->accept();
 }
 
-void TerminalWidget::dragLeaveEvent(QDragLeaveEvent *event) {
-    event->accept();
-}
+void TerminalWidget::dragLeaveEvent(QDragLeaveEvent *event) { event->accept(); }
 
 void TerminalWidget::dropEvent(QDropEvent *event) {
     event->setDropAction(Qt::CopyAction);
@@ -1343,8 +1245,7 @@ void TerminalWidget::dropEvent(QDropEvent *event) {
     }
     QString label;
     QString error;
-    const QVector<PasteUploadItem> items =
-        pasteItemsFromMime(mime, &label, &error);
+    const QVector<PasteUploadItem> items = pasteItemsFromMime(mime, &label, &error);
     if (!error.isEmpty()) {
         emit notification(error, true);
         return;
@@ -1357,9 +1258,7 @@ void TerminalWidget::dropEvent(QDropEvent *event) {
         pasteText(mime->text());
         return;
     }
-    emit notification(
-        QStringLiteral("Formato non supportato: trascina un'immagine o un file."),
-        true);
+    emit notification(QStringLiteral("Formato non supportato: trascina un'immagine o un file."), true);
 }
 
 QPoint TerminalWidget::cellAt(const QPointF &position) const {
@@ -1372,10 +1271,9 @@ QPoint TerminalWidget::cellAt(const QPointF &position) const {
     int column = static_cast<int>(std::floor(position.x())) / cellWidth;
     int visibleRow = static_cast<int>(std::floor(position.y())) / cellHeight;
     column = std::clamp(column, 0, static_cast<int>(m_frame->cols) - 1);
-    const qint64 row = static_cast<qint64>(m_frame->history_size) + visibleRow -
-                       static_cast<qint64>(m_frame->display_offset);
-    const qint64 lastRow = static_cast<qint64>(m_frame->history_size) +
-                           static_cast<qint64>(m_frame->rows) - 1;
+    const qint64 row =
+        static_cast<qint64>(m_frame->history_size) + visibleRow - static_cast<qint64>(m_frame->display_offset);
+    const qint64 lastRow = static_cast<qint64>(m_frame->history_size) + static_cast<qint64>(m_frame->rows) - 1;
     return {column, static_cast<int>(std::clamp<qint64>(row, 0, lastRow))};
 }
 
@@ -1383,10 +1281,9 @@ size_t TerminalWidget::absoluteRow(int visibleRow) const {
     if (m_frame == nullptr) {
         return 0;
     }
-    const qint64 row = static_cast<qint64>(m_frame->history_size) + visibleRow -
-                       static_cast<qint64>(m_frame->display_offset);
-    const qint64 lastRow = static_cast<qint64>(m_frame->history_size) +
-                           static_cast<qint64>(m_frame->rows) - 1;
+    const qint64 row =
+        static_cast<qint64>(m_frame->history_size) + visibleRow - static_cast<qint64>(m_frame->display_offset);
+    const qint64 lastRow = static_cast<qint64>(m_frame->history_size) + static_cast<qint64>(m_frame->rows) - 1;
     return static_cast<size_t>(std::clamp<qint64>(row, 0, lastRow));
 }
 
@@ -1396,8 +1293,7 @@ bool TerminalWidget::cellSelected(int column, int row) const {
     }
     QPoint start = m_selectionStart;
     QPoint end = m_selectionEnd;
-    if (start.y() > end.y() ||
-        (start.y() == end.y() && start.x() > end.x())) {
+    if (start.y() > end.y() || (start.y() == end.y() && start.x() > end.x())) {
         std::swap(start, end);
     }
     const int absolute = static_cast<int>(absoluteRow(row));
@@ -1417,9 +1313,7 @@ bool TerminalWidget::cellSelected(int column, int row) const {
     return true;
 }
 
-bool TerminalWidget::hasSelection() const {
-    return m_hasSelection;
-}
+bool TerminalWidget::hasSelection() const { return m_hasSelection; }
 
 QString TerminalWidget::selectionText() const {
     if (!m_hasSelection || m_frame == nullptr || m_terminal == nullptr) {
@@ -1427,14 +1321,11 @@ QString TerminalWidget::selectionText() const {
     }
     QPoint start = m_selectionStart;
     QPoint end = m_selectionEnd;
-    if (start.y() > end.y() ||
-        (start.y() == end.y() && start.x() > end.x())) {
+    if (start.y() > end.y() || (start.y() == end.y() && start.x() > end.x())) {
         std::swap(start, end);
     }
-    char *raw = scampi_terminal_text_range(
-        m_terminal, static_cast<size_t>(start.y()),
-        static_cast<size_t>(start.x()), static_cast<size_t>(end.y()),
-        static_cast<size_t>(end.x()));
+    char *raw = scampi_terminal_text_range(m_terminal, static_cast<size_t>(start.y()), static_cast<size_t>(start.x()),
+                                           static_cast<size_t>(end.y()), static_cast<size_t>(end.x()));
     const QString text = raw != nullptr ? QString::fromUtf8(raw) : QString();
     if (raw != nullptr) {
         scampi_string_free(raw);
@@ -1459,8 +1350,7 @@ void TerminalWidget::pasteClipboard() {
     const QMimeData *mime = QGuiApplication::clipboard()->mimeData();
     QString label;
     QString error;
-    const QVector<PasteUploadItem> items =
-        pasteItemsFromMime(mime, &label, &error);
+    const QVector<PasteUploadItem> items = pasteItemsFromMime(mime, &label, &error);
     if (!error.isEmpty()) {
         emit notification(error, true);
         return;
@@ -1481,16 +1371,12 @@ void TerminalWidget::pasteText(const QString &text) {
         bytes.prepend("\x1b[200~");
         bytes.append("\x1b[201~");
     }
-    scampi_ssh_write(m_ssh, reinterpret_cast<const uint8_t *>(bytes.constData()),
-                     static_cast<size_t>(bytes.size()));
+    scampi_ssh_write(m_ssh, reinterpret_cast<const uint8_t *>(bytes.constData()), static_cast<size_t>(bytes.size()));
 }
 
-void TerminalWidget::startPasteUpload(const QVector<PasteUploadItem> &items,
-                                      const QString &label) {
+void TerminalWidget::startPasteUpload(const QVector<PasteUploadItem> &items, const QString &label) {
     if (m_ssh == nullptr || !m_running) {
-        emit notification(
-            QStringLiteral("Nessuna sessione SSH attiva: impossibile caricare."),
-            true);
+        emit notification(QStringLiteral("Nessuna sessione SSH attiva: impossibile caricare."), true);
         return;
     }
     if (m_uploadBusy) {
@@ -1498,36 +1384,32 @@ void TerminalWidget::startPasteUpload(const QVector<PasteUploadItem> &items,
         return;
     }
     m_uploadBusy = true;
-    emit notification(
-        QStringLiteral("Carico %1 sulla macchina remota…").arg(label), false);
+    emit notification(QStringLiteral("Carico %1 sulla macchina remota…").arg(label), false);
 
     ScampiSsh *session = m_ssh;
     auto *watcher = new QFutureWatcher<PasteResult>(this);
     m_pasteWatchers.append(watcher);
-    connect(watcher, &QFutureWatcher<PasteResult>::finished, this,
-            [this, watcher]() {
-                const PasteResult result = watcher->result();
-                m_pasteWatchers.removeAll(watcher);
-                watcher->deleteLater();
-                m_uploadBusy = false;
-                if (!result.error.isEmpty()) {
-                    emit notification(result.error, true);
-                    return;
-                }
-                QStringList paths;
-                for (const QString &path : result.paths) {
-                    paths.append(shellQuote(path));
-                }
-                if (!paths.isEmpty()) {
-                    pasteText(paths.join(QLatin1Char(' ')) + QLatin1Char(' '));
-                }
-                emit notification(
-                    result.paths.size() == 1
-                        ? QStringLiteral("Caricato: %1")
-                              .arg(QFileInfo(result.paths.first()).fileName())
-                        : QStringLiteral("Caricati %1 file").arg(result.paths.size()),
-                    false);
-            });
+    connect(watcher, &QFutureWatcher<PasteResult>::finished, this, [this, watcher]() {
+        const PasteResult result = watcher->result();
+        m_pasteWatchers.removeAll(watcher);
+        watcher->deleteLater();
+        m_uploadBusy = false;
+        if (!result.error.isEmpty()) {
+            emit notification(result.error, true);
+            return;
+        }
+        QStringList paths;
+        for (const QString &path : result.paths) {
+            paths.append(shellQuote(path));
+        }
+        if (!paths.isEmpty()) {
+            pasteText(paths.join(QLatin1Char(' ')) + QLatin1Char(' '));
+        }
+        emit notification(result.paths.size() == 1
+                              ? QStringLiteral("Caricato: %1").arg(QFileInfo(result.paths.first()).fileName())
+                              : QStringLiteral("Caricati %1 file").arg(result.paths.size()),
+                          false);
+    });
     watcher->setFuture(QtConcurrent::run([session, items]() {
         PasteResult result;
         result.paths = pasteUpload(session, items, &result.error);
@@ -1550,8 +1432,7 @@ bool TerminalWidget::remoteMouseMode() const {
     if (m_frame == nullptr) {
         return false;
     }
-    return (m_frame->modes &
-            (ModeMouseClick | ModeMouseDrag | ModeMouseMotion)) != 0;
+    return (m_frame->modes & (ModeMouseClick | ModeMouseDrag | ModeMouseMotion)) != 0;
 }
 
 bool TerminalWidget::bracketedPasteMode() const {
@@ -1586,11 +1467,9 @@ void TerminalWidget::sendMouseEvent(QMouseEvent *event, int button, bool release
                                         .arg(code)
                                         .arg(column)
                                         .arg(row)
-                                        .arg(release ? QStringLiteral("m")
-                                                     : QStringLiteral("M"))
+                                        .arg(release ? QStringLiteral("m") : QStringLiteral("M"))
                                         .toUtf8();
-        scampi_ssh_write(m_ssh,
-                         reinterpret_cast<const uint8_t *>(sequence.constData()),
+        scampi_ssh_write(m_ssh, reinterpret_cast<const uint8_t *>(sequence.constData()),
                          static_cast<size_t>(sequence.size()));
     } else {
         int code = release ? 3 : button;
@@ -1605,8 +1484,7 @@ void TerminalWidget::sendMouseEvent(QMouseEvent *event, int button, bool release
         sequence.append(static_cast<char>(32 + code));
         sequence.append(static_cast<char>(32 + column));
         sequence.append(static_cast<char>(32 + row));
-        scampi_ssh_write(m_ssh,
-                         reinterpret_cast<const uint8_t *>(sequence.constData()),
+        scampi_ssh_write(m_ssh, reinterpret_cast<const uint8_t *>(sequence.constData()),
                          static_cast<size_t>(sequence.size()));
     }
 }
@@ -1626,13 +1504,8 @@ void TerminalWidget::sendWheelEvent(int delta, const QPointF &position) {
     const int button = delta > 0 ? 64 : 65;
     if (sgr) {
         const QByteArray sequence =
-            QStringLiteral("\x1b[<%1;%2;%3M")
-                .arg(button + modifiers)
-                .arg(column)
-                .arg(row)
-                .toUtf8();
-        scampi_ssh_write(m_ssh,
-                         reinterpret_cast<const uint8_t *>(sequence.constData()),
+            QStringLiteral("\x1b[<%1;%2;%3M").arg(button + modifiers).arg(column).arg(row).toUtf8();
+        scampi_ssh_write(m_ssh, reinterpret_cast<const uint8_t *>(sequence.constData()),
                          static_cast<size_t>(sequence.size()));
     } else {
         QByteArray sequence;
@@ -1642,8 +1515,7 @@ void TerminalWidget::sendWheelEvent(int delta, const QPointF &position) {
         sequence.append(static_cast<char>(32 + button));
         sequence.append(static_cast<char>(32 + column));
         sequence.append(static_cast<char>(32 + row));
-        scampi_ssh_write(m_ssh,
-                         reinterpret_cast<const uint8_t *>(sequence.constData()),
+        scampi_ssh_write(m_ssh, reinterpret_cast<const uint8_t *>(sequence.constData()),
                          static_cast<size_t>(sequence.size()));
     }
 }

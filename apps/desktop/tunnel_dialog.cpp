@@ -19,7 +19,8 @@
 #include <QVBoxLayout>
 
 TunnelDialog::TunnelDialog(const QVector<TunnelTarget> &targets, QWidget *parent)
-    : QDialog(parent), m_targets(targets) {
+    : QDialog(parent)
+    , m_targets(targets) {
     setWindowTitle(QStringLiteral("Tunnel SSH"));
     setMinimumSize(780, 440);
     setModal(true);
@@ -89,9 +90,8 @@ void TunnelDialog::setupUi() {
 
     m_table = new QTableWidget(this);
     m_table->setColumnCount(6);
-    m_table->setHorizontalHeaderLabels({QStringLiteral("Locale"), QStringLiteral("Remoto"),
-                                        QStringLiteral("RX"), QStringLiteral("TX"),
-                                        QStringLiteral("Descrizione"),
+    m_table->setHorizontalHeaderLabels({QStringLiteral("Locale"), QStringLiteral("Remoto"), QStringLiteral("RX"),
+                                        QStringLiteral("TX"), QStringLiteral("Descrizione"),
                                         QStringLiteral("Connessione")});
     m_table->setSelectionBehavior(QAbstractItemView::SelectRows);
     m_table->setSelectionMode(QAbstractItemView::SingleSelection);
@@ -100,8 +100,7 @@ void TunnelDialog::setupUi() {
     m_table->horizontalHeader()->setSectionResizeMode(4, QHeaderView::Stretch);
     layout->addWidget(m_table, 1);
 
-    m_status = new QLabel(QStringLiteral("I tunnel restano attivi finché la sessione SSH è aperta."),
-                          this);
+    m_status = new QLabel(QStringLiteral("I tunnel restano attivi finché la sessione SSH è aperta."), this);
     m_status->setWordWrap(true);
     layout->addWidget(m_status);
 
@@ -133,29 +132,22 @@ void TunnelDialog::addTunnel() {
     }
     const QString host = m_remoteHost->text().trimmed();
     if (host.isEmpty()) {
-        QMessageBox::warning(this, QStringLiteral("Tunnel"),
-                             QStringLiteral("Inserisci un host remoto."));
+        QMessageBox::warning(this, QStringLiteral("Tunnel"), QStringLiteral("Inserisci un host remoto."));
         return;
     }
     QString error;
-    const int localPort = createTunnel(
-        m_targets[index].session, m_localPort->value(), host, m_remotePort->value(),
-        &error);
+    const int localPort =
+        createTunnel(m_targets[index].session, m_localPort->value(), host, m_remotePort->value(), &error);
     if (localPort <= 0) {
         QMessageBox::critical(this, QStringLiteral("Errore tunnel"), error);
         return;
     }
-    m_entries.append(TunnelEntry{m_targets[index].session,
-                                 m_targets[index].name, localPort, host,
-                                 m_remotePort->value(),
-                                 m_description->text().trimmed()});
+    m_entries.append(TunnelEntry{m_targets[index].session, m_targets[index].name, localPort, host,
+                                 m_remotePort->value(), m_description->text().trimmed()});
     refreshTable();
     persistTunnels();
     m_status->setText(
-        QStringLiteral("Tunnel attivo su localhost:%1 → %2:%3")
-            .arg(localPort)
-            .arg(host)
-            .arg(m_remotePort->value()));
+        QStringLiteral("Tunnel attivo su localhost:%1 → %2:%3").arg(localPort).arg(host).arg(m_remotePort->value()));
 }
 
 void TunnelDialog::copyPort() {
@@ -176,8 +168,7 @@ void TunnelDialog::removeTunnel() {
     }
     const TunnelEntry entry = m_entries.at(row);
     if (!stopTunnel(entry.session, entry.localPort)) {
-        QMessageBox::warning(this, QStringLiteral("Tunnel"),
-                             QStringLiteral("Impossibile fermare il tunnel."));
+        QMessageBox::warning(this, QStringLiteral("Tunnel"), QStringLiteral("Impossibile fermare il tunnel."));
         return;
     }
     m_entries.removeAt(row);
@@ -202,23 +193,19 @@ void TunnelDialog::restoreTunnels() {
             continue;
         }
         QString error;
-        const int localPort = createTunnel(
-            m_targets.at(targetIndex).session, saved.localPort, saved.remoteHost,
-            saved.remotePort, &error);
+        const int localPort = createTunnel(m_targets.at(targetIndex).session, saved.localPort, saved.remoteHost,
+                                           saved.remotePort, &error);
         if (localPort <= 0) {
             lastError = error;
             continue;
         }
-        m_entries.append(TunnelEntry{m_targets.at(targetIndex).session,
-                                     m_targets.at(targetIndex).name, localPort,
-                                     saved.remoteHost, saved.remotePort,
-                                     saved.description});
+        m_entries.append(TunnelEntry{m_targets.at(targetIndex).session, m_targets.at(targetIndex).name, localPort,
+                                     saved.remoteHost, saved.remotePort, saved.description});
         restored++;
     }
     if (restored > 0) {
         refreshTable();
-        m_status->setText(
-            QStringLiteral("%1 tunnel ripristinati.").arg(restored));
+        m_status->setText(QStringLiteral("%1 tunnel ripristinati.").arg(restored));
     } else if (!lastError.isEmpty()) {
         m_status->setText(QStringLiteral("Tunnel non ripristinati: %1").arg(lastError));
     }
@@ -244,8 +231,7 @@ void TunnelDialog::refreshTable() {
         const TunnelEntry &entry = m_entries.at(row);
         m_table->setItem(row, 0, new QTableWidgetItem(QString::number(entry.localPort)));
         m_table->setItem(row, 1,
-                         new QTableWidgetItem(
-                             QStringLiteral("%1:%2").arg(entry.remoteHost).arg(entry.remotePort)));
+                         new QTableWidgetItem(QStringLiteral("%1:%2").arg(entry.remoteHost).arg(entry.remotePort)));
         m_table->setItem(row, 2, new QTableWidgetItem(formatBytes(entry.bytesIn)));
         m_table->setItem(row, 3, new QTableWidgetItem(formatBytes(entry.bytesOut)));
         m_table->setItem(row, 4, new QTableWidgetItem(entry.description));

@@ -98,7 +98,15 @@ fn decodes_qt_ini_escapes_and_keeps_legacy_file_untouched() {
     let SettingsMigration::Migrated { backup } = outcome else {
         panic!("expected migration");
     };
-    assert_eq!(backup.parent(), Some(target_dir.as_path()), "copy lives with Scampi");
+    assert_eq!(
+        backup.parent(),
+        Some(target_dir.as_path()),
+        "copy lives with Scampi"
+    );
     assert_eq!(fs::read_to_string(&legacy).unwrap(), original);
-    assert_eq!(fs::read_dir(&legacy_dir).unwrap().count(), 1, "nothing written to Remmona");
+    assert_eq!(
+        fs::read_dir(&legacy_dir).unwrap().count(),
+        1,
+        "nothing written to Remmona"
+    );
 }

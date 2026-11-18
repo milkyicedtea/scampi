@@ -29,66 +29,53 @@ int main(int argc, char *argv[]) {
     app.setWindowIcon(QIcon(QStringLiteral(":/resources/scampi.svg")));
     QGuiApplication::setDesktopFileName(QStringLiteral("scampi"));
     QFontDatabase::addApplicationFont(QStringLiteral(":/resources/fonts/Inter-Variable.ttf"));
-    QFontDatabase::addApplicationFont(
-        QStringLiteral(":/resources/fonts/JetBrainsMono-Variable.ttf"));
-    QFontDatabase::addApplicationFont(
-        QStringLiteral(":/resources/fonts/JetBrainsMonoNerdFontMono-Regular.ttf"));
+    QFontDatabase::addApplicationFont(QStringLiteral(":/resources/fonts/JetBrainsMono-Variable.ttf"));
+    QFontDatabase::addApplicationFont(QStringLiteral(":/resources/fonts/JetBrainsMonoNerdFontMono-Regular.ttf"));
     app.setStyle(QStringLiteral("Fusion"));
 
     // A crashed process re-executes Scampi with `--crash-dialog <report> -- …`
     // and the fresh process shows the dialog instead of starting the app.
-    const CrashDialogInvocation crashInvocation =
-        parseCrashDialogInvocation(argc, argv);
+    const CrashDialogInvocation crashInvocation = parseCrashDialogInvocation(argc, argv);
     if (crashInvocation.valid) {
         return runCrashDialog(crashInvocation);
     }
     installCrashReporter();
 
     QCommandLineParser parser;
-    parser.setApplicationDescription(
-        QStringLiteral("Scampi SSH/RDP connection manager"));
+    parser.setApplicationDescription(QStringLiteral("Scampi SSH/RDP connection manager"));
     parser.addHelpOption();
     parser.addVersionOption();
 
-    QCommandLineOption smokeOption(
-        QStringLiteral("smoke-test"),
-        QStringLiteral("Load the database, print counts, and exit."));
+    QCommandLineOption smokeOption(QStringLiteral("smoke-test"),
+                                   QStringLiteral("Load the database, print counts, and exit."));
     parser.addOption(smokeOption);
 
-    QCommandLineOption databaseOption(
-        QStringLiteral("db"),
-        QStringLiteral("Use a specific scampi.db file."),
-        QStringLiteral("path"));
+    QCommandLineOption databaseOption(QStringLiteral("db"), QStringLiteral("Use a specific scampi.db file."),
+                                      QStringLiteral("path"));
     parser.addOption(databaseOption);
 
-    QCommandLineOption terminalSmokeOption(
-        QStringLiteral("terminal-smoke-test"),
-        QStringLiteral("Exercise the terminal C ABI and exit."));
+    QCommandLineOption terminalSmokeOption(QStringLiteral("terminal-smoke-test"),
+                                           QStringLiteral("Exercise the terminal C ABI and exit."));
     parser.addOption(terminalSmokeOption);
 
-    QCommandLineOption settingsSmokeOption(
-        QStringLiteral("settings-smoke-test"),
-        QStringLiteral("Exercise settings load/save and exit."));
+    QCommandLineOption settingsSmokeOption(QStringLiteral("settings-smoke-test"),
+                                           QStringLiteral("Exercise settings load/save and exit."));
     parser.addOption(settingsSmokeOption);
 
-    QCommandLineOption crudSmokeOption(
-        QStringLiteral("crud-smoke-test"),
-        QStringLiteral("Exercise connection/group CRUD and exit."));
+    QCommandLineOption crudSmokeOption(QStringLiteral("crud-smoke-test"),
+                                       QStringLiteral("Exercise connection/group CRUD and exit."));
     parser.addOption(crudSmokeOption);
 
-    QCommandLineOption jsonSmokeOption(
-        QStringLiteral("json-smoke-test"),
-        QStringLiteral("Exercise JSON import/export and exit."));
+    QCommandLineOption jsonSmokeOption(QStringLiteral("json-smoke-test"),
+                                       QStringLiteral("Exercise JSON import/export and exit."));
     parser.addOption(jsonSmokeOption);
 
-    QCommandLineOption keySmokeOption(
-        QStringLiteral("key-smoke-test"),
-        QStringLiteral("Exercise managed SSH keys and exit."));
+    QCommandLineOption keySmokeOption(QStringLiteral("key-smoke-test"),
+                                      QStringLiteral("Exercise managed SSH keys and exit."));
     parser.addOption(keySmokeOption);
 
-    QCommandLineOption tailscaleSmokeOption(
-        QStringLiteral("tailscale-smoke-test"),
-        QStringLiteral("Print Tailscale status and exit."));
+    QCommandLineOption tailscaleSmokeOption(QStringLiteral("tailscale-smoke-test"),
+                                            QStringLiteral("Print Tailscale status and exit."));
     parser.addOption(tailscaleSmokeOption);
 
     parser.process(app);
@@ -113,8 +100,7 @@ int main(int argc, char *argv[]) {
         if (parser.isSet(keySmokeOption)) {
             const QString path = directory.filePath(QStringLiteral("test_key"));
             QString error;
-            const bool generated = generateManagedKey(path, QStringLiteral("ed25519"),
-                                                      QString(), &error);
+            const bool generated = generateManagedKey(path, QStringLiteral("ed25519"), QString(), &error);
             out << "generated: " << (generated ? "yes" : error) << "\n";
             out << "listed: " << listManagedKeys().size() << "\n";
             const QString publicKey = exportManagedPublicKey(path, &error);
@@ -139,8 +125,7 @@ int main(int argc, char *argv[]) {
         deleteConnection(id);
         QString error;
         const QJsonObject result = importConnectionsJson(json, &error);
-        out << "imported: " << result.value(QStringLiteral("connections")).toInt()
-            << "\n";
+        out << "imported: " << result.value(QStringLiteral("connections")).toInt() << "\n";
         out << "after: " << loadSnapshot().connections.size() << "\n";
         return result.value(QStringLiteral("connections")).toInt() == 1 ? 0 : 1;
     }
@@ -164,8 +149,7 @@ int main(int argc, char *argv[]) {
         out << "name: " << fetched.value(QStringLiteral("name")).toString() << "\n";
         input.insert(QStringLiteral("name"), QStringLiteral("Test Updated"));
         saveConnection(input, id);
-        out << "updated: "
-            << getConnection(id).value(QStringLiteral("name")).toString() << "\n";
+        out << "updated: " << getConnection(id).value(QStringLiteral("name")).toString() << "\n";
         const qint64 copy = duplicateConnection(id);
         out << "duplicated: " << copy << "\n";
         const qint64 group = createGroup(QStringLiteral("Test Group"));
@@ -173,8 +157,8 @@ int main(int argc, char *argv[]) {
         setConnectionGroup(id, group);
         setConnectionPinned(id, true);
         const QJsonObject pinned = getConnection(id);
-        out << "pinned/group: " << pinned.value(QStringLiteral("pinned")).toBool()
-            << "/" << pinned.value(QStringLiteral("group")).toInt() << "\n";
+        out << "pinned/group: " << pinned.value(QStringLiteral("pinned")).toBool() << "/"
+            << pinned.value(QStringLiteral("group")).toInt() << "\n";
         QJsonArray sessionIds;
         sessionIds.append(static_cast<double>(id));
         saveLastSession(sessionIds);
@@ -191,27 +175,21 @@ int main(int argc, char *argv[]) {
         const SettingsRecord before = loadSettings();
         out << "theme: " << before.theme << "\n";
         out << "width: " << before.windowWidth << "\n";
-        const bool saved = saveSettings(QJsonObject{
-            {QStringLiteral("window_width"), 1234},
-            {QStringLiteral("splitter_sizes"), QJsonArray{300, 800}}});
+        const bool saved = saveSettings(QJsonObject{{QStringLiteral("window_width"), 1234},
+                                                    {QStringLiteral("splitter_sizes"), QJsonArray{300, 800}}});
         const SettingsRecord after = loadSettings();
         out << "saved: " << (saved ? "yes" : "no") << "\n";
         out << "width after: " << after.windowWidth << "\n";
-        out << "splitter after: " << after.splitterSizes.value(0) << ","
-            << after.splitterSizes.value(1) << "\n";
-        out << "keyring read: "
-            << (storedPassword(999999999).isEmpty() ? "empty" : "non-empty")
-            << "\n";
+        out << "splitter after: " << after.splitterSizes.value(0) << "," << after.splitterSizes.value(1) << "\n";
+        out << "keyring read: " << (storedPassword(999999999).isEmpty() ? "empty" : "non-empty") << "\n";
         return saved ? 0 : 1;
     }
 
     if (parser.isSet(terminalSmokeOption)) {
         ScampiTerminal *terminal = scampi_terminal_new(20, 4);
         const QByteArray sample("hello");
-        scampi_terminal_feed(
-            terminal,
-            reinterpret_cast<const uint8_t *>(sample.constData()),
-            static_cast<size_t>(sample.size()));
+        scampi_terminal_feed(terminal, reinterpret_cast<const uint8_t *>(sample.constData()),
+                             static_cast<size_t>(sample.size()));
         ScampiFrame *frame = scampi_terminal_frame(terminal);
         QTextStream out(stdout);
         out << "terminal cells: " << frame->cell_count << "\n";

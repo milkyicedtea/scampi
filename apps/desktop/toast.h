@@ -27,8 +27,7 @@ class Toast : public QWidget {
     Q_OBJECT
 
 public:
-    static Toast *showOn(QWidget *window, const QString &text, ToastKind kind,
-                         const Palette &palette);
+    static Toast *showOn(QWidget *window, const QString &text, ToastKind kind, const Palette &palette);
 
     void dismiss();
     QString text() const { return m_text; }
