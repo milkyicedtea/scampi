@@ -58,7 +58,7 @@ void TunnelDialog::setupUi() {
 
     auto *form = new QFormLayout();
     m_target = new QComboBox(this);
-    for (const TunnelTarget &target : m_targets) {
+    for (const TunnelTarget &target : std::as_const(m_targets)) {
         m_target->addItem(target.name);
     }
     form->addRow(QStringLiteral("Connessione SSH:"), m_target);
@@ -230,7 +230,7 @@ void TunnelDialog::restoreTunnels() {
 
 void TunnelDialog::persistTunnels() {
     QJsonArray tunnels;
-    for (const TunnelEntry &entry : m_entries) {
+    for (const TunnelEntry &entry : std::as_const(m_entries)) {
         tunnels.append(QJsonObject{
             {QStringLiteral("target_name"), entry.targetName},
             {QStringLiteral("local_port"), entry.localPort},

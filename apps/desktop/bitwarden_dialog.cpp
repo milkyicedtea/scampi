@@ -65,7 +65,7 @@ void BitwardenDialog::setupUi() {
     m_password->setPlaceholderText(QStringLiteral("Master password (non salvata)"));
     form->addRow(QStringLiteral("Master password:"), m_password);
     m_method = new QComboBox(this);
-    m_method->addItem(QStringLiteral("Automatico"), QStringLiteral(""));
+    m_method->addItem(QStringLiteral("Automatico"), QString());
     m_method->addItem(QStringLiteral("App authenticator"), QStringLiteral("0"));
     m_method->addItem(QStringLiteral("Email"), QStringLiteral("1"));
     m_method->addItem(QStringLiteral("YubiKey"), QStringLiteral("3"));
@@ -141,7 +141,8 @@ void BitwardenDialog::runSync() {
         const int pushed = result.data.value(QStringLiteral("pushed")).toInt();
         const int pulled = result.data.value(QStringLiteral("pulled")).toInt();
         m_log->append(QStringLiteral("Invio: %1  Ricezione: %2").arg(pushed).arg(pulled));
-        for (const auto &error : result.data.value(QStringLiteral("errors")).toArray()) {
+        const QJsonArray errors = result.data.value(QStringLiteral("errors")).toArray();
+        for (const auto &error : errors) {
             m_log->append(QStringLiteral("Attenzione: %1").arg(error.toString()));
         }
         m_password->clear();

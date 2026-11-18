@@ -146,7 +146,8 @@ QString sanitizePasteName(const QString &name) {
     QString base = name;
     base.replace(QLatin1Char('\\'), QLatin1Char('/'));
     base = QFileInfo(base).fileName();
-    base.replace(QRegularExpression(QStringLiteral("[^A-Za-z0-9._-]+")), QStringLiteral("_"));
+    static const QRegularExpression invalidChars(QStringLiteral("[^A-Za-z0-9._-]+"));
+    base.replace(invalidChars, QStringLiteral("_"));
     while (base.startsWith(QLatin1Char('.')) || base.startsWith(QLatin1Char('-')) ||
            base.startsWith(QLatin1Char('_'))) {
         base.remove(0, 1);
@@ -265,7 +266,8 @@ QVector<PasteUploadItem> pasteItemsFromMime(const QMimeData *mime, QString *labe
 
     if (mime->hasUrls()) {
         QStringList files;
-        for (const QUrl &url : mime->urls()) {
+        const QList<QUrl> urls = mime->urls();
+        for (const QUrl &url : urls) {
             if (!url.isLocalFile()) {
                 continue;
             }
@@ -279,7 +281,7 @@ QVector<PasteUploadItem> pasteItemsFromMime(const QMimeData *mime, QString *labe
         }
         const QString timestamp = pasteTimestamp();
         QSet<QString> used;
-        for (const QString &path : files) {
+        for (const QString &path : std::as_const(files)) {
             const QFileInfo info(path);
             if (info.size() > MaxPasteBytes) {
                 if (error != nullptr) {
@@ -377,7 +379,7 @@ TerminalWidget::~TerminalWidget() {
     if (m_cursorBlinkTimer != nullptr) {
         m_cursorBlinkTimer->stop();
     }
-    for (QFutureWatcherBase *watcher : m_pasteWatchers) {
+    for (QFutureWatcherBase *watcher : std::as_const(m_pasteWatchers)) {
         watcher->disconnect(this);
         watcher->waitForFinished();
     }

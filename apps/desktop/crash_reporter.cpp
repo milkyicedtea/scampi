@@ -43,6 +43,10 @@
 #include <stdlib.h>
 #endif
 
+// The crash path needs namespace-scope state: the fatal-signal handler cannot
+// allocate, so its buffers are filled before the handlers are installed and
+// only read from inside the handler.
+// clazy:excludeall=non-pod-global-static
 namespace {
 
 constexpr int kMaxFrames = 96;

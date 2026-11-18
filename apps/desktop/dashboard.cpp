@@ -174,7 +174,7 @@ protected:
         // Same as ConnectionCard: never run app actions inside the widget's
         // own event dispatch, because they may rebuild this chip away.
         auto callback = m_onClick;
-        QTimer::singleShot(0, [callback = std::move(callback)] { callback(); });
+        QTimer::singleShot(0, [callback = std::move(callback)] { callback(); }); // clazy:exclude=connect-3arg-lambda
     }
 
 private:
@@ -338,7 +338,8 @@ protected:
         // event first; capturing it by value keeps it alive if the card dies.
         auto callback = m_onClick;
         const qint64 id = m_id;
-        QTimer::singleShot(0, [callback = std::move(callback), id] { callback(id); });
+        QTimer::singleShot(0, // clazy:exclude=connect-3arg-lambda
+                           [callback = std::move(callback), id] { callback(id); });
     }
 
 private:
@@ -503,7 +504,7 @@ void DashboardWidget::applyStaticStyles() {
                                                   "border-color: %3; } "
                                                   "QToolButton:pressed { background-color: %1; }")
                                        .arg(p.surface1, p.surface0, p.surface2));
-    for (QLabel *label : m_sectionLabels) {
+    for (QLabel *label : std::as_const(m_sectionLabels)) {
         label->setStyleSheet(QStringLiteral("color: %1; font-size: 10px; font-weight: 700; "
                                             "letter-spacing: 1px; background: transparent;")
                                  .arg(p.overlay0));
@@ -712,27 +713,27 @@ void DashboardWidget::setSection(int index, const QString &title, int count, boo
 }
 
 void DashboardWidget::rebuild() {
-    for (FlowLayout *flow : m_flows) {
+    for (FlowLayout *flow : std::as_const(m_flows)) {
         clearLayout(flow);
     }
     m_sessionDurationLabels.clear();
     m_sessionStarts.clear();
 
     QSet<qint64> sessionIds;
-    for (const SessionInfo &session : m_sessions) {
+    for (const SessionInfo &session : std::as_const(m_sessions)) {
         sessionIds.insert(session.connectionId);
     }
     QSet<qint64> pinnedIds;
-    for (const ConnectionRecord &connection : m_snapshot.connections) {
+    for (const ConnectionRecord &connection : std::as_const(m_snapshot.connections)) {
         if (connection.pinned && !sessionIds.contains(connection.id)) {
             pinnedIds.insert(connection.id);
         }
     }
 
     int index = 0;
-    for (const SessionInfo &session : m_sessions) {
+    for (const SessionInfo &session : std::as_const(m_sessions)) {
         const ConnectionRecord *connection = nullptr;
-        for (const ConnectionRecord &candidate : m_snapshot.connections) {
+        for (const ConnectionRecord &candidate : std::as_const(m_snapshot.connections)) {
             if (candidate.id == session.connectionId) {
                 connection = &candidate;
                 break;
@@ -754,7 +755,7 @@ void DashboardWidget::rebuild() {
     }
 
     QVector<const ConnectionRecord *> pinned;
-    for (const ConnectionRecord &connection : m_snapshot.connections) {
+    for (const ConnectionRecord &connection : std::as_const(m_snapshot.connections)) {
         if (pinnedIds.contains(connection.id)) {
             pinned.append(&connection);
         }
@@ -762,7 +763,7 @@ void DashboardWidget::rebuild() {
     std::ranges::sort(pinned,
                       [](const auto *left, const auto *right) { return left->name.toLower() < right->name.toLower(); });
     index = 0;
-    for (const ConnectionRecord *connection : pinned) {
+    for (const ConnectionRecord *connection : std::as_const(pinned)) {
         auto *card = new ConnectionCard(
             *connection, groupName(connection->group), groupColor(connection->group, index), m_palette, QString(),
             m_palette.green, QString(), m_palette.mauve, onlineDot(connection->id), false,
@@ -772,7 +773,7 @@ void DashboardWidget::rebuild() {
     }
 
     QVector<const ConnectionRecord *> online;
-    for (const ConnectionRecord &connection : m_snapshot.connections) {
+    for (const ConnectionRecord &connection : std::as_const(m_snapshot.connections)) {
         if (m_online.contains(connection.id) && !sessionIds.contains(connection.id) &&
             !pinnedIds.contains(connection.id)) {
             online.append(&connection);
@@ -781,7 +782,7 @@ void DashboardWidget::rebuild() {
     std::ranges::sort(online,
                       [](const auto *left, const auto *right) { return left->name.toLower() < right->name.toLower(); });
     index = 0;
-    for (const ConnectionRecord *connection : online) {
+    for (const ConnectionRecord *connection : std::as_const(online)) {
         auto *card = new ConnectionCard(
             *connection, groupName(connection->group), groupColor(connection->group, index), m_palette, QString(),
             m_palette.green, QString(), m_palette.mauve, onlineDot(connection->id), false,
@@ -797,7 +798,7 @@ void DashboardWidget::rebuild() {
     }
 
     index = 0;
-    for (const ConnectionRecord &connection : m_snapshot.connections) {
+    for (const ConnectionRecord &connection : std::as_const(m_snapshot.connections)) {
         const bool mismatch = m_mismatch.contains(connection.id);
         if (!mismatch && connection.lastError.isEmpty()) {
             continue;

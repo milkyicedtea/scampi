@@ -25,7 +25,7 @@ CommandPaletteDialog::CommandPaletteDialog(Snapshot snapshot, QWidget *parent)
     m_list->setSelectionMode(QAbstractItemView::SingleSelection);
     layout->addWidget(m_list, 1);
 
-    for (const ConnectionRecord &connection : m_snapshot.connections) {
+    for (const ConnectionRecord &connection : std::as_const(m_snapshot.connections)) {
         auto *item = new QListWidgetItem(m_list);
         item->setText(QStringLiteral("%1  —  %2@%3:%4")
                           .arg(connection.name, connection.username, connection.host)

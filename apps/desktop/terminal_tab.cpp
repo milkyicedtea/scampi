@@ -71,7 +71,8 @@ namespace {
 
 QVector<TerminalStatsSection> parseStats(const QString &raw, const Palette &p, qint64 &prevRx, qint64 &prevTx) {
     QHash<QString, QString> data;
-    for (const QString &line : raw.split(QLatin1Char('\n'))) {
+    const QStringList lines = raw.split(QLatin1Char('\n'));
+    for (const QString &line : lines) {
         const int separator = line.indexOf(QLatin1Char(':'));
         if (separator < 0) {
             continue;
@@ -610,7 +611,8 @@ void TerminalTab::fetchUsers() {
             return;
         }
         QStringList names;
-        for (const QString &line : output.split(QLatin1Char('\n'))) {
+        const QStringList lines = output.split(QLatin1Char('\n'));
+        for (const QString &line : lines) {
             const QString name = line.trimmed();
             if (!name.isEmpty()) {
                 names.append(name);

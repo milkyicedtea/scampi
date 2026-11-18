@@ -332,7 +332,7 @@ void ConnectionDialog::showReviewMarks(const QJsonArray &marks) {
         {QStringLiteral("description"), m_description},
     };
     const QString style = QStringLiteral("border: 1px solid %1; border-radius: 4px;").arg(mochaPalette().peach);
-    for (const ReviewMarkRecord &record : records) {
+    for (const ReviewMarkRecord &record : std::as_const(records)) {
         QWidget *widget = widgets.value(record.field, nullptr);
         if (widget == nullptr) {
             continue;

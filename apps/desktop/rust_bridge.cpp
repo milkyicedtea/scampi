@@ -145,7 +145,8 @@ ConnectionRecord parseConnection(const QJsonObject &object) {
     connection.group = group.isDouble() ? static_cast<qint64>(group.toDouble()) : -1;
     const QJsonValue jump = object.value(QStringLiteral("jump_host_id"));
     connection.jumpHostId = jump.isDouble() ? static_cast<qint64>(jump.toDouble()) : -1;
-    for (const auto &value : object.value(QStringLiteral("review_marks")).toArray()) {
+    const QJsonArray marks = object.value(QStringLiteral("review_marks")).toArray();
+    for (const auto &value : marks) {
         const QJsonObject mark = value.toObject();
         connection.reviewMarks.append({.field = text(mark, "field"), .reason = text(mark, "reason")});
     }
@@ -185,17 +186,20 @@ Snapshot loadSnapshot(const QString &databasePath) {
     snapshot.database = text(data, "database");
     snapshot.exists = boolean(data, "exists");
 
-    for (const auto &value : data.value(QStringLiteral("connections")).toArray()) {
+    const QJsonArray connections = data.value(QStringLiteral("connections")).toArray();
+    for (const auto &value : connections) {
         if (value.isObject()) {
             snapshot.connections.append(parseConnection(value.toObject()));
         }
     }
-    for (const auto &value : data.value(QStringLiteral("groups")).toArray()) {
+    const QJsonArray groups = data.value(QStringLiteral("groups")).toArray();
+    for (const auto &value : groups) {
         if (value.isObject()) {
             snapshot.groups.append(parseGroup(value.toObject()));
         }
     }
-    for (const auto &value : data.value(QStringLiteral("tags")).toArray()) {
+    const QJsonArray tags = data.value(QStringLiteral("tags")).toArray();
+    for (const auto &value : tags) {
         if (value.isObject()) {
             snapshot.tags.append(parseTag(value.toObject()));
         }
@@ -229,7 +233,8 @@ SettingsRecord loadSettings() {
     record.sshLegacyAlgorithms = boolean(settings, "ssh_legacy_algorithms");
     record.sshLegacyTmux = boolean(settings, "ssh_legacy_tmux");
 
-    for (const auto &value : settings.value(QStringLiteral("saved_tunnels")).toArray()) {
+    const QJsonArray savedTunnels = settings.value(QStringLiteral("saved_tunnels")).toArray();
+    for (const auto &value : savedTunnels) {
         const QJsonObject object = value.toObject();
         SavedTunnelRecord tunnel;
         tunnel.targetName = text(object, "target_name");
@@ -242,7 +247,8 @@ SettingsRecord loadSettings() {
         }
     }
 
-    for (const auto &value : settings.value(QStringLiteral("sidebar_collapsed_groups")).toArray()) {
+    const QJsonArray collapsedGroups = settings.value(QStringLiteral("sidebar_collapsed_groups")).toArray();
+    for (const auto &value : collapsedGroups) {
         if (value.isDouble()) {
             record.collapsedGroups.append(static_cast<qint64>(value.toDouble()));
         }
@@ -452,7 +458,8 @@ ManagedKeyRecord parseKey(const QJsonObject &object) {
 QVector<ManagedKeyRecord> listManagedKeys() {
     const QJsonObject response = parseResponse(takeString(scampi_keys_list()));
     QVector<ManagedKeyRecord> keys;
-    for (const auto &value : response.value(QStringLiteral("data")).toArray()) {
+    const QJsonArray items = response.value(QStringLiteral("data")).toArray();
+    for (const auto &value : items) {
         keys.append(parseKey(value.toObject()));
     }
     return keys;
@@ -570,7 +577,8 @@ QVector<QString> pasteUpload(ScampiSsh *session, const QVector<PasteUploadItem> 
     try {
         const QJsonObject response = parseResponse(takeString(scampi_paste_upload(session, json.constData())));
         QVector<QString> paths;
-        for (const auto &value : response.value(QStringLiteral("data")).toArray()) {
+        const QJsonArray items = response.value(QStringLiteral("data")).toArray();
+        for (const auto &value : items) {
             paths.append(value.toString());
         }
         if (error != nullptr) {
@@ -651,7 +659,8 @@ QVector<SftpEntryRecord> sftpList(ScampiSsh *session, const QString &path, QStri
     const QByteArray value = path.toUtf8();
     const QJsonObject response = parseResponse(takeString(scampi_sftp_list(session, value.constData())));
     QVector<SftpEntryRecord> entries;
-    for (const auto &item : response.value(QStringLiteral("data")).toArray()) {
+    const QJsonArray items = response.value(QStringLiteral("data")).toArray();
+    for (const auto &item : items) {
         const QJsonObject object = item.toObject();
         SftpEntryRecord entry;
         entry.name = text(object, "name");
@@ -846,7 +855,8 @@ QVector<ReachabilityEvent> pollReachability(ScampiReachability *handle) {
     }
     const QJsonObject response = parseResponse(takeString(scampi_reachability_poll(handle)));
     QVector<ReachabilityEvent> events;
-    for (const auto &value : response.value(QStringLiteral("data")).toArray()) {
+    const QJsonArray items = response.value(QStringLiteral("data")).toArray();
+    for (const auto &value : items) {
         const QJsonObject object = value.toObject();
         events.append(ReachabilityEvent{
             .id = static_cast<qint64>(object.value(QStringLiteral("id")).toDouble()),

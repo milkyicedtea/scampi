@@ -88,7 +88,8 @@ void KeyManagerDialog::setupUi() {
 
 void KeyManagerDialog::refresh() {
     m_table->setRowCount(0);
-    for (const ManagedKeyRecord &key : listManagedKeys()) {
+    const QVector<ManagedKeyRecord> keys = listManagedKeys();
+    for (const ManagedKeyRecord &key : keys) {
         const int row = m_table->rowCount();
         m_table->insertRow(row);
         m_table->setItem(row, 0, new QTableWidgetItem(key.name));

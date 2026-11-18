@@ -97,7 +97,8 @@ protected:
     void dragMoveEvent(QDragMoveEvent *event) override {
         QTreeWidgetItem *target = itemAt(event->position().toPoint());
         bool hasConnection = false;
-        for (QTreeWidgetItem *item : selectedItems()) {
+        const QList<QTreeWidgetItem *> selected = selectedItems();
+        for (QTreeWidgetItem *item : selected) {
             if (item->data(0, KindRole).toInt() == ConnectionKind) {
                 hasConnection = true;
                 break;
@@ -129,7 +130,7 @@ protected:
             groupId = target->parent()->data(0, IdRole).toLongLong();
         }
         if (connectionDropped) {
-            for (QTreeWidgetItem *item : sources) {
+            for (QTreeWidgetItem *item : std::as_const(sources)) {
                 if (item->data(0, KindRole).toInt() == ConnectionKind) {
                     connectionDropped(item->data(0, IdRole).toLongLong(), groupId);
                 }
@@ -666,7 +667,8 @@ void ConnectionListWidget::applyChromeStyles() {
     // the stylesheets above change the buttons' size hints.
     for (QWidget *row : {m_header, m_toolbar}) {
         row->ensurePolished();
-        for (QWidget *child : row->findChildren<QWidget *>()) {
+        const QList<QWidget *> children = row->findChildren<QWidget *>();
+        for (QWidget *child : children) {
             child->ensurePolished();
         }
         row->layout()->invalidate();
@@ -800,13 +802,13 @@ void ConnectionListWidget::rebuild() {
     m_items.clear();
 
     QHash<qint64, GroupRecord> groups;
-    for (const GroupRecord &group : m_snapshot.groups) {
+    for (const GroupRecord &group : std::as_const(m_snapshot.groups)) {
         groups.insert(group.id, group);
     }
 
     QHash<qint64, QTreeWidgetItem *> groupItems;
     int groupIndex = 0;
-    for (const GroupRecord &group : m_snapshot.groups) {
+    for (const GroupRecord &group : std::as_const(m_snapshot.groups)) {
         auto *item = new QTreeWidgetItem(m_tree);
         item->setData(0, KindRole, GroupKind);
         item->setData(0, IdRole, group.id);
@@ -818,7 +820,7 @@ void ConnectionListWidget::rebuild() {
     }
 
     bool hasUngrouped = false;
-    for (const ConnectionRecord &connection : m_snapshot.connections) {
+    for (const ConnectionRecord &connection : std::as_const(m_snapshot.connections)) {
         if (!groups.contains(connection.group)) {
             hasUngrouped = true;
             break;
@@ -836,7 +838,7 @@ void ConnectionListWidget::rebuild() {
 
     QHash<qint64, int> groupCounts;
     QHash<qint64, int> groupOnlineCounts;
-    for (const ConnectionRecord &connection : m_snapshot.connections) {
+    for (const ConnectionRecord &connection : std::as_const(m_snapshot.connections)) {
         const qint64 groupId = groups.contains(connection.group) ? connection.group : -1;
         QTreeWidgetItem *parent = groupItems.value(groupId, nullptr);
         if (parent == nullptr) {
@@ -978,7 +980,7 @@ void ConnectionListWidget::showContextMenu(const QPoint &position) {
 
         QMenu *moveMenu = menu.addMenu(themedIcon(QStringLiteral("folder-plus"), m_palette.subtext0, 15),
                                        QStringLiteral("Sposta in gruppo"));
-        for (const GroupRecord &group : m_snapshot.groups) {
+        for (const GroupRecord &group : std::as_const(m_snapshot.groups)) {
             QAction *action = moveMenu->addAction(group.name);
             connect(action, &QAction::triggered, this,
                     [this, id, groupId = group.id] { emit moveToGroupRequested(id, groupId); });

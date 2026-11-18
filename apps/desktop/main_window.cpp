@@ -298,7 +298,7 @@ void MainWindow::setupUi() {
     m_tabs->tabBar()->setTabData(0, false);
     splitter->addWidget(m_tabs);
     QList<int> splitterSizes;
-    for (int size : m_settings.splitterSizes) {
+    for (int size : std::as_const(m_settings.splitterSizes)) {
         splitterSizes.append(size);
     }
     splitter->setSizes(splitterSizes);
@@ -325,7 +325,7 @@ void MainWindow::setupUi() {
             m_settings.collapsedGroups.append(id);
         }
         QJsonArray collapsedGroups;
-        for (qint64 group : m_settings.collapsedGroups) {
+        for (qint64 group : std::as_const(m_settings.collapsedGroups)) {
             collapsedGroups.append(static_cast<double>(group));
         }
         saveSettings(QJsonObject{{QStringLiteral("sidebar_collapsed_groups"), collapsedGroups}});
@@ -643,7 +643,7 @@ void MainWindow::loadSnapshot() {
         m_snapshot = ::loadSnapshot(m_databasePath);
         m_databasePath = m_snapshot.database;
         QSet<qint64> collapsed;
-        for (qint64 group : m_settings.collapsedGroups) {
+        for (qint64 group : std::as_const(m_settings.collapsedGroups)) {
             collapsed.insert(group);
         }
         m_sidebar->setCollapsedGroups(collapsed);
@@ -768,7 +768,7 @@ void MainWindow::attachTerminalHandlers(TerminalTab *terminal, qint64 id) {
 
 void MainWindow::addTerminalTab(TerminalTab *terminal, const ConnectionRecord &connection) {
     QString title = connection.name;
-    for (const GroupRecord &group : m_snapshot.groups) {
+    for (const GroupRecord &group : std::as_const(m_snapshot.groups)) {
         if (group.id == connection.group) {
             title = QStringLiteral("%1 / %2").arg(group.name, connection.name);
             terminal->setConnectionGroup(group.name);
@@ -967,7 +967,7 @@ void MainWindow::openRdpConnection(qint64 id) {
     }
     auto *widget = new RDPWidget(*connection, rdp, m_tabs);
     QString title = connection->name;
-    for (const GroupRecord &group : m_snapshot.groups) {
+    for (const GroupRecord &group : std::as_const(m_snapshot.groups)) {
         if (group.id == connection->group) {
             title = QStringLiteral("%1 / %2").arg(group.name, connection->name);
             break;
@@ -1134,7 +1134,7 @@ void MainWindow::newGroup() {
 
 void MainWindow::renameGroup(qint64 id) {
     QString current;
-    for (const GroupRecord &group : m_snapshot.groups) {
+    for (const GroupRecord &group : std::as_const(m_snapshot.groups)) {
         if (group.id == id) {
             current = group.name;
             break;
@@ -1155,7 +1155,7 @@ void MainWindow::renameGroup(qint64 id) {
 
 void MainWindow::deleteGroup(qint64 id) {
     QString name = QString::number(id);
-    for (const GroupRecord &group : m_snapshot.groups) {
+    for (const GroupRecord &group : std::as_const(m_snapshot.groups)) {
         if (group.id == id) {
             name = group.name;
             break;
@@ -1329,7 +1329,7 @@ void MainWindow::openSftp(qint64 id) {
             return;
         }
     }
-    for (TerminalTab *terminal : m_sftpOnlySessions) {
+    for (TerminalTab *terminal : std::as_const(m_sftpOnlySessions)) {
         if (terminal->connectionId() == id && terminal->sshHandle() != nullptr && terminal->isConnected()) {
             showSftpTab(terminal->sshHandle(), name);
             return;
@@ -1441,7 +1441,7 @@ void MainWindow::openCommandPalette() {
 void MainWindow::openAllReachable() {
     const QSet<qint64> online = m_sidebar->onlineConnectionIds();
     int opened = 0;
-    for (const ConnectionRecord &connection : m_snapshot.connections) {
+    for (const ConnectionRecord &connection : std::as_const(m_snapshot.connections)) {
         if (!online.contains(connection.id)) {
             continue;
         }
@@ -1542,12 +1542,12 @@ void MainWindow::closeTabsForConnection(qint64 id) {
         }
     }
     QVector<TerminalTab *> hidden;
-    for (TerminalTab *terminal : m_sftpConnecting) {
+    for (TerminalTab *terminal : std::as_const(m_sftpConnecting)) {
         if (terminal->connectionId() == id) {
             hidden.append(terminal);
         }
     }
-    for (TerminalTab *terminal : m_sftpOnlySessions) {
+    for (TerminalTab *terminal : std::as_const(m_sftpOnlySessions)) {
         if (terminal->connectionId() == id && !hidden.contains(terminal)) {
             hidden.append(terminal);
         }
@@ -1612,7 +1612,7 @@ void MainWindow::selectConnection(qint64 id) {
 }
 
 void MainWindow::updateStatusFor(qint64 id) {
-    for (const ConnectionRecord &connection : m_snapshot.connections) {
+    for (const ConnectionRecord &connection : std::as_const(m_snapshot.connections)) {
         if (connection.id == id) {
             m_statusLabel->setText(QStringLiteral("%1@%2:%3 — %4")
                                        .arg(connection.username, connection.host)
@@ -1657,7 +1657,8 @@ void MainWindow::setThemeId(UiTheme theme) {
     }
     m_theme = theme;
     if (m_themeActions != nullptr) {
-        for (QAction *action : m_themeActions->actions()) {
+        const QList<QAction *> actions = m_themeActions->actions();
+        for (QAction *action : actions) {
             if (action->data().toString() == themeId(theme)) {
                 action->setChecked(true);
                 break;
@@ -1741,7 +1742,8 @@ void MainWindow::chooseTerminalFont() {
 }
 
 void MainWindow::pollReachability() {
-    for (const ReachabilityEvent &event : ::pollReachability(m_reachability)) {
+    const QVector<ReachabilityEvent> events = ::pollReachability(m_reachability);
+    for (const ReachabilityEvent &event : events) {
         m_sidebar->setReachability(event.id, event.status);
         m_pendingReachability.remove(event.id);
     }
@@ -1758,7 +1760,7 @@ void MainWindow::syncDashboardReachability() {
 
 void MainWindow::refreshReachability() {
     m_pendingReachability.clear();
-    for (const ConnectionRecord &connection : m_snapshot.connections) {
+    for (const ConnectionRecord &connection : std::as_const(m_snapshot.connections)) {
         m_pendingReachability.insert(connection.id);
     }
     m_dashboard->setChecking(!m_pendingReachability.isEmpty());
@@ -1917,7 +1919,8 @@ void MainWindow::closeEvent(QCloseEvent *event) {
     patch.insert(QStringLiteral("window_width"), width());
     patch.insert(QStringLiteral("window_height"), height());
     QJsonArray splitterSizes;
-    for (int size : m_splitter->sizes()) {
+    const QList<int> sizes = m_splitter->sizes();
+    for (int size : sizes) {
         splitterSizes.append(size);
     }
     patch.insert(QStringLiteral("splitter_sizes"), splitterSizes);

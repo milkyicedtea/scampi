@@ -19,9 +19,18 @@ fmt:
     clang-format -i apps/desktop/*.cpp apps/desktop/*.h
 
 # Lint Rust (warnings are errors) and the Qt sources.
-lint: configure-clang
+lint: configure-clang clazy
     cargo clippy --workspace --all-targets -- -D warnings
     run-clang-tidy -p {{clang_dir}} -j"$(nproc)" -quiet '/apps/desktop/[^/]+\.cpp$'
+
+# Qt-aware checks (clazy level 1) that clang-tidy cannot see. clazy exits 0 on
+# warnings, so the log is grepped to make the gate fail.
+clazy: configure-clang
+    find apps/desktop -maxdepth 1 -name '*.cpp' -print0 \
+        | xargs -0 -P"$(nproc)" -n1 clazy-standalone -p {{clang_dir}} -checks=level1 \
+        > {{clang_dir}}/clazy.log 2>&1; \
+    cat {{clang_dir}}/clazy.log; \
+    ! grep -q "warning: " {{clang_dir}}/clazy.log
 
 # Compile database for clang-tidy. It needs a clang configure because Qt's CMake
 # adds GCC-only flags (-mno-direct-extern-access) that clang-tidy rejects; the

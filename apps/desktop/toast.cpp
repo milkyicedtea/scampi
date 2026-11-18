@@ -36,7 +36,8 @@ QString accentColor(ToastKind kind, const Palette &palette) {
 } // namespace
 
 Toast *Toast::showOn(QWidget *window, const QString &text, ToastKind kind, const Palette &palette) {
-    for (Toast *old : window->findChildren<Toast *>(Qt::FindDirectChildrenOnly)) {
+    const QList<Toast *> toasts = window->findChildren<Toast *>(Qt::FindDirectChildrenOnly);
+    for (Toast *old : toasts) {
         old->dismiss();
     }
     return new Toast(window, text, kind, palette);

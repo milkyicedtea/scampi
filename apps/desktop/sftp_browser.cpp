@@ -99,7 +99,8 @@ SftpDropEntry dropEntryForItem(const QTreeWidgetItem *item) {
 
 QVector<SftpDropEntry> selectedDropEntries(QTreeWidget *tree) {
     QVector<SftpDropEntry> entries;
-    for (QTreeWidgetItem *item : tree->selectedItems()) {
+    const QList<QTreeWidgetItem *> selected = tree->selectedItems();
+    for (QTreeWidgetItem *item : selected) {
         const SftpDropEntry entry = dropEntryForItem(item);
         if (!entry.path.isEmpty()) {
             entries.append(entry);
@@ -208,7 +209,7 @@ protected:
         if (m_source == SftpDragSource::Local) {
             QList<QUrl> urls;
             urls.reserve(entries.size());
-            for (const SftpDropEntry &entry : entries) {
+            for (const SftpDropEntry &entry : std::as_const(entries)) {
                 urls.append(QUrl::fromLocalFile(entry.path));
             }
             mime->setUrls(urls);
@@ -297,15 +298,15 @@ SftpBrowserWidget::~SftpBrowserWidget() {
     if (m_transferTimer != nullptr) {
         m_transferTimer->stop();
     }
-    for (SftpTransferJob *job : m_jobs) {
+    for (SftpTransferJob *job : std::as_const(m_jobs)) {
         if (job->transfer != nullptr) {
             cancelSftpTransfer(job->transfer);
         }
     }
-    for (QFutureWatcherBase *watcher : m_watchers) {
+    for (QFutureWatcherBase *watcher : std::as_const(m_watchers)) {
         watcher->waitForFinished();
     }
-    for (SftpTransferJob *job : m_jobs) {
+    for (SftpTransferJob *job : std::as_const(m_jobs)) {
         if (job->transfer != nullptr) {
             freeSftpTransfer(job->transfer);
             job->transfer = nullptr;
@@ -796,7 +797,7 @@ void SftpBrowserWidget::startNextTransfers() {
 }
 
 void SftpBrowserWidget::pollTransfers() {
-    for (SftpTransferJob *job : m_active) {
+    for (SftpTransferJob *job : std::as_const(m_active)) {
         if (job->transfer == nullptr) {
             continue;
         }
@@ -879,14 +880,14 @@ void SftpBrowserWidget::cancelSelectedTransfer() {
 }
 
 void SftpBrowserWidget::cancelAllTransfers() {
-    for (SftpTransferJob *job : m_pending) {
+    for (SftpTransferJob *job : std::as_const(m_pending)) {
         job->cancelled = true;
         job->statusItem->setText(QStringLiteral("Annullato"));
         job->progress->setRange(0, 100);
         job->progress->setValue(0);
     }
     m_pending.clear();
-    for (SftpTransferJob *job : m_active) {
+    for (SftpTransferJob *job : std::as_const(m_active)) {
         job->cancelled = true;
         job->statusItem->setText(QStringLiteral("Annullamento…"));
         if (job->transfer != nullptr) {
