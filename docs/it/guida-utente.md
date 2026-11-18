@@ -161,8 +161,10 @@ silenzio. Risolvi il cambio manualmente prima di riconnetterti.
 ## Terminale
 
 Ogni connessione SSH apre una scheda terminale. Le schede mostrano stato e
-statistiche della sessione. Chiudere una scheda termina la sessione SSH; le schede
-SFTP e tunnel collegate vengono chiuse.
+statistiche della sessione. Chiudere una scheda terminale con la X nasconde solo
+il terminale: finché un browser SFTP usa la stessa sessione, questa resta attiva
+e termina con l'ultima scheda SFTP. Ctrl+D ("Disconnetti") termina la sessione e
+chiude le sue schede SFTP.
 
 Comportamento supportato:
 
@@ -185,7 +187,12 @@ Il motore terminale è nativo (`alacritty_terminal`), non un browser incorporato
 
 ## SFTP
 
-Apri SFTP da una scheda SSH connessa o dalla sidebar. Il browser supporta:
+Apri SFTP dalla sidebar, dal menu Connessione o da una scheda SSH connessa. Se
+la connessione non ha una sessione terminale, Scampi ne apre una in background
+per il browser e la chiude insieme all'ultima scheda SFTP di quella sessione.
+Aprendo un terminale per la stessa connessione viene riusata quella sessione in
+background — la shell esiste già — senza autenticarsi due volte. Il browser
+supporta:
 
 - navigazione directory e refresh
 - upload e download

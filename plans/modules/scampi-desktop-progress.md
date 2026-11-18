@@ -351,3 +351,30 @@ Output against the migrated Python data: `connections: 1`.
 - Left for later: dragging from the OS directly onto a remote pane, dragging
   remote entries out to the OS, move semantics, and a drop-target highlight on
   folder rows. The current implementation transfers copies between the panes.
+
+## 2026-11-18 (SFTP without a terminal tab)
+
+- `MainWindow::openSftp` no longer requires a connected terminal: it reuses a
+  connected terminal or SFTP-only session when there is one, otherwise it
+  collects the same credentials as a terminal connection (password, jump host,
+  stored key passphrase) and starts a hidden `TerminalTab` as the session
+  owner. The SFTP browser tab appears when the session reports connected.
+- The hidden session is kept in `m_sftpOnlySessions` keyed by the SSH handle
+  (pending ones in `m_sftpConnecting` by connection id), so a passphrase retry
+  replaces the handle instead of leaving a stale entry.
+- Closing the last SFTP browser for that session closes it; `closeTab`,
+  `closeTabsForConnection` (connection deletion) and `activeSessionCount`
+  handle the hidden sessions. RDP connections are rejected with a toast.
+- Opening a terminal for a connection with a connected SFTP-only session
+  promotes the existing hidden `TerminalTab` into a tab (the SSH session
+  already owns a shell): no second authentication, SFTP browsers stay attached,
+  palette and terminal options are refreshed on promotion. A session that is
+  still connecting is not promoted — a new terminal connection is made.
+- Fixed: closing a terminal tab destroyed the SSH session its SFTP browser
+  used. `closeTab` now demotes a connected terminal with attached SFTP
+  browsers back into a hidden SFTP-only session (same session, no
+  reconnection); Ctrl+D still disconnects everything. Reopening the terminal
+  promotes the same session again.
+- Verified through build + existing UI tests; the live connect path needs a
+  real SSH server and a window, so it remains manual.
+

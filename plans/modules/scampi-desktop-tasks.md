@@ -23,6 +23,10 @@
 - [x] Add close confirmation, last-session save, and startup restore.
 - [x] Add terminal selection/copy, mouse reporting, bracketed paste, and tmux.
 - [x] Add SFTP browser and SSH tunnel dialog.
+- [x] Open SFTP directly from the sidebar or Connection menu: with no terminal
+      session, a hidden session serves the browser and closes with the last
+      SFTP tab. Opening a terminal afterwards promotes that session instead of
+      authenticating twice.
 - [x] Add drag-and-drop transfers between the SFTP local and remote panes, with larger rows.
 - [x] Add reachability badges and the online filter.
 - [x] Add dashboard sections and LAN/VPN network strip.

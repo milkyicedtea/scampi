@@ -61,6 +61,21 @@ private:
     void newConnection();
     void editConnection(qint64 id);
     void openSftp(qint64 id);
+    bool connectionCredentials(const ConnectionRecord &connection,
+                               QString *password, JumpHostRecord *jump,
+                               QString *passphrase);
+    bool promoteSftpOnlySession(qint64 id);
+    void addTerminalTab(TerminalTab *terminal,
+                        const ConnectionRecord &connection);
+    void attachTerminalHandlers(TerminalTab *terminal, qint64 id);
+    void attachSftpSessionHandlers(TerminalTab *terminal, qint64 id,
+                                   const QString &name,
+                                   bool openBrowserOnConnect);
+    bool hasSftpBrowser(ScampiSsh *session) const;
+    bool demoteTerminalToSftp(TerminalTab *terminal);
+    void showSftpTab(ScampiSsh *session, const QString &name);
+    void closeSftpOnlySession(TerminalTab *terminal);
+    bool hasConnectedSession(qint64 id) const;
     void openTunnelDialog();
     void openBitwardenDialog();
     void syncBitwardenInBackground();
@@ -94,6 +109,10 @@ protected:
 private:
     ConnectionListWidget *m_sidebar = nullptr;
     QTabWidget *m_tabs = nullptr;
+    // SFTP-only connections have no terminal tab: the hidden TerminalTab keeps
+    // the SSH session alive and is owned by its SFTP browser tabs.
+    QHash<qint64, TerminalTab *> m_sftpConnecting;
+    QHash<ScampiSsh *, TerminalTab *> m_sftpOnlySessions;
     QSplitter *m_splitter = nullptr;
     DashboardWidget *m_dashboard = nullptr;
     QLabel *m_statusLabel = nullptr;

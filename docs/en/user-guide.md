@@ -163,8 +163,9 @@ replaced. Resolve the change manually before reconnecting.
 ## Terminal
 
 Each SSH connection opens a terminal tab. Tabs show connection state and session
-statistics. Closing a tab ends its SSH session; SFTP and tunnel tabs attached to
-that session close as well.
+statistics. Closing a terminal tab with its X only hides the terminal: while an
+SFTP browser uses the same session it stays alive, and it ends with the last
+SFTP tab. Ctrl+D ("Disconnetti") ends the session and closes its SFTP tabs.
 
 Supported terminal behaviour includes:
 
@@ -188,7 +189,12 @@ The terminal engine is native (`alacritty_terminal`), not an embedded browser.
 
 ## SFTP
 
-Open SFTP from a connected SSH tab or from the sidebar. The browser supports:
+Open SFTP from the sidebar, the Connection menu, or a connected SSH tab. When
+the connection has no terminal session, Scampi opens one in the background for
+the browser and closes it together with the last SFTP tab for that session.
+Opening a terminal for the same connection reuses that background session —
+the shell already exists — instead of authenticating twice. The browser
+supports:
 
 - directory navigation and refresh
 - upload and download

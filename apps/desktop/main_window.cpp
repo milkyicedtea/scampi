@@ -747,25 +747,9 @@ bool MainWindow::isLightTheme() const {
     return themeIsLight(m_theme);
 }
 
-void MainWindow::openConnection(qint64 id, bool restoring) {
-    const ConnectionRecord *connection = findConnection(id);
-    if (connection == nullptr) {
-        return;
-    }
-    if (restoring) {
-        for (int i = 1; i < m_tabs->count(); ++i) {
-            auto *terminal = qobject_cast<TerminalTab *>(m_tabs->widget(i));
-            if (terminal != nullptr && terminal->connectionId() == id) {
-                return;
-            }
-        }
-    }
-    if (connection->connectionType.compare(QStringLiteral("rdp"),
-                                           Qt::CaseInsensitive) == 0) {
-        openRdpConnection(id);
-        return;
-    }
-
+bool MainWindow::connectionCredentials(const ConnectionRecord &connection,
+                                       QString *password, JumpHostRecord *jump,
+                                       QString *passphrase) {
     const auto promptPassword = [this](const QString &title, const QString &label,
                                        const QString &stored) {
         if (!stored.isEmpty()) {
@@ -777,50 +761,48 @@ void MainWindow::openConnection(qint64 id, bool restoring) {
         return accepted ? value : QString();
     };
 
-    QString password;
-    switch (connection->authType) {
+    switch (connection.authType) {
     case AuthType::Password:
     case AuthType::KeyboardInteractive:
-        password = promptPassword(
+        *password = promptPassword(
             QStringLiteral("Password SSH"),
             QStringLiteral("Password per %1@%2:")
-                .arg(connection->username, connection->host),
-            storedPassword(id));
-        if (password.isEmpty()) {
-            return;
+                .arg(connection.username, connection.host),
+            storedPassword(connection.id));
+        if (password->isEmpty()) {
+            return false;
         }
-        storePassword(id, password);
+        storePassword(connection.id, *password);
         break;
     case AuthType::Key:
     case AuthType::Agent:
         break;
     }
 
-    JumpHostRecord jump;
-    if (connection->jumpHostId >= 0) {
+    if (connection.jumpHostId >= 0) {
         const ConnectionRecord *jumpConnection =
-            findConnection(connection->jumpHostId);
+            findConnection(connection.jumpHostId);
         if (jumpConnection != nullptr &&
             jumpConnection->connectionType.compare(QStringLiteral("ssh"),
                                                    Qt::CaseInsensitive) == 0) {
-            jump.present = true;
-            jump.connection = *jumpConnection;
+            jump->present = true;
+            jump->connection = *jumpConnection;
             switch (jumpConnection->authType) {
             case AuthType::Password:
             case AuthType::KeyboardInteractive:
-                jump.password = promptPassword(
+                jump->password = promptPassword(
                     QStringLiteral("Password jump host"),
                     QStringLiteral("Password per %1@%2 (jump host):")
                         .arg(jumpConnection->username, jumpConnection->host),
                     storedPassword(jumpConnection->id));
-                if (jump.password.isEmpty()) {
-                    return;
+                if (jump->password.isEmpty()) {
+                    return false;
                 }
-                storePassword(jumpConnection->id, jump.password);
+                storePassword(jumpConnection->id, jump->password);
                 break;
             case AuthType::Key:
                 if (!jumpConnection->keyPath.isEmpty()) {
-                    jump.passphrase =
+                    jump->passphrase =
                         storedPassphraseInfo(jumpConnection->keyPath).value;
                 }
                 break;
@@ -830,29 +812,16 @@ void MainWindow::openConnection(qint64 id, bool restoring) {
         }
     }
 
-    QString passphrase;
-    if (connection->authType == AuthType::Key && !connection->keyPath.isEmpty()) {
+    if (connection.authType == AuthType::Key && !connection.keyPath.isEmpty()) {
         // Prompting happens on demand: the SSH layer reports a typed
         // passphrase error only for encrypted keys. This avoids asking for
         // unencrypted keys on every connection.
-        passphrase = storedPassphraseInfo(connection->keyPath).value;
+        *passphrase = storedPassphraseInfo(connection.keyPath).value;
     }
+    return true;
+}
 
-    auto *terminal = new TerminalTab(*connection, password, passphrase,
-                                        jump, m_palette, m_tabs);
-    QString title = connection->name;
-    for (const GroupRecord &group : m_snapshot.groups) {
-        if (group.id == connection->group) {
-            title = QStringLiteral("%1 / %2").arg(group.name, connection->name);
-            terminal->setConnectionGroup(group.name);
-            break;
-        }
-    }
-    const int index = m_tabs->addTab(terminal, title);
-    m_tabs->tabBar()->setTabData(index, false);
-    m_tabs->setCurrentIndex(index);
-    terminal->setTerminalOptions(terminalOptions(m_settings));
-    terminal->start();
+void MainWindow::attachTerminalHandlers(TerminalTab *terminal, qint64 id) {
     connect(terminal, &TerminalTab::sessionEnded, this,
             [this](const QString &reason) { m_statusLabel->setText(reason); });
     connect(terminal, &TerminalTab::connectionFailed, this,
@@ -886,6 +855,92 @@ void MainWindow::openConnection(qint64 id, bool restoring) {
                 syncDashboardReachability();
                 refreshDashboardSessions();
             });
+}
+
+void MainWindow::addTerminalTab(TerminalTab *terminal,
+                                const ConnectionRecord &connection) {
+    QString title = connection.name;
+    for (const GroupRecord &group : m_snapshot.groups) {
+        if (group.id == connection.group) {
+            title = QStringLiteral("%1 / %2").arg(group.name, connection.name);
+            terminal->setConnectionGroup(group.name);
+            break;
+        }
+    }
+    const bool connected = terminal->isConnected();
+    const int index = m_tabs->addTab(terminal, title);
+    m_tabs->tabBar()->setTabData(index, connected);
+    m_tabs->setCurrentIndex(index);
+    terminal->setTerminalOptions(terminalOptions(m_settings));
+    terminal->applyPalette(m_palette);
+}
+
+bool MainWindow::promoteSftpOnlySession(qint64 id) {
+    TerminalTab *promoted = nullptr;
+    ScampiSsh *handle = nullptr;
+    for (auto it = m_sftpOnlySessions.begin(); it != m_sftpOnlySessions.end();
+         ++it) {
+        TerminalTab *terminal = it.value();
+        if (terminal->connectionId() == id && terminal->isConnected() &&
+            terminal->sshHandle() != nullptr) {
+            promoted = terminal;
+            handle = it.key();
+            break;
+        }
+    }
+    if (promoted == nullptr) {
+        return false;
+    }
+    const ConnectionRecord *connection = findConnection(id);
+    if (connection == nullptr) {
+        return false;
+    }
+    // The SFTP-only handlers close the session with its last browser; the tab
+    // now owns it instead.
+    m_sftpOnlySessions.remove(handle);
+    QObject::disconnect(promoted, nullptr, this, nullptr);
+    attachTerminalHandlers(promoted, id);
+    addTerminalTab(promoted, *connection);
+    return true;
+}
+
+void MainWindow::openConnection(qint64 id, bool restoring) {
+    const ConnectionRecord *connection = findConnection(id);
+    if (connection == nullptr) {
+        return;
+    }
+    if (restoring) {
+        for (int i = 1; i < m_tabs->count(); ++i) {
+            auto *terminal = qobject_cast<TerminalTab *>(m_tabs->widget(i));
+            if (terminal != nullptr && terminal->connectionId() == id) {
+                return;
+            }
+        }
+    }
+    if (connection->connectionType.compare(QStringLiteral("rdp"),
+                                           Qt::CaseInsensitive) == 0) {
+        openRdpConnection(id);
+        return;
+    }
+
+    // An SFTP-only session already owns a shell: promote it instead of opening
+    // a second connection.
+    if (promoteSftpOnlySession(id)) {
+        return;
+    }
+
+    QString password;
+    JumpHostRecord jump;
+    QString passphrase;
+    if (!connectionCredentials(*connection, &password, &jump, &passphrase)) {
+        return;
+    }
+
+    auto *terminal = new TerminalTab(*connection, password, passphrase,
+                                        jump, m_palette, m_tabs);
+    attachTerminalHandlers(terminal, id);
+    addTerminalTab(terminal, *connection);
+    terminal->start();
     m_statusLabel->setText(
         QStringLiteral("Connessione a %1…").arg(connection->host));
 }
@@ -928,7 +983,21 @@ void MainWindow::connectSelected() {
 }
 
 void MainWindow::disconnectCurrent() {
-    closeTab(m_tabs->currentIndex());
+    const int index = m_tabs->currentIndex();
+    if (index <= 0 || index >= m_tabs->count()) {
+        return;
+    }
+    // Disconnect means end the session, including the SFTP tabs that share it;
+    // closing a tab with its X only detaches the terminal and keeps SFTP alive.
+    auto *terminal = qobject_cast<TerminalTab *>(m_tabs->widget(index));
+    if (terminal == nullptr) {
+        closeTab(index);
+        return;
+    }
+    closeSftpForSession(terminal->sshHandle());
+    m_tabs->removeTab(index);
+    terminal->deleteLater();
+    refreshDashboardSessions();
 }
 
 void MainWindow::closeTab(int index) {
@@ -936,8 +1005,16 @@ void MainWindow::closeTab(int index) {
         return;
     }
     QWidget *widget = m_tabs->widget(index);
+    ScampiSsh *sftpOnlySession = nullptr;
+    TerminalTab *sftpOwner = nullptr;
     if (auto *terminal = qobject_cast<TerminalTab *>(widget)) {
+        if (demoteTerminalToSftp(terminal)) {
+            return;
+        }
         closeSftpForSession(terminal->sshHandle());
+    } else if (auto *browser = qobject_cast<SftpBrowserWidget *>(widget)) {
+        sftpOnlySession = browser->sshHandle();
+        sftpOwner = m_sftpOnlySessions.value(sftpOnlySession, nullptr);
     } else if (auto *rdp = qobject_cast<RDPWidget *>(widget)) {
         QObject::disconnect(rdp, nullptr, this, nullptr);
         rdp->disconnectSession();
@@ -945,6 +1022,20 @@ void MainWindow::closeTab(int index) {
     }
     m_tabs->removeTab(index);
     widget->deleteLater();
+    if (sftpOwner != nullptr) {
+        // The hidden session ends with its last SFTP browser.
+        bool otherBrowser = false;
+        for (int i = 1; i < m_tabs->count(); ++i) {
+            auto *browser = qobject_cast<SftpBrowserWidget *>(m_tabs->widget(i));
+            if (browser != nullptr && browser->sshHandle() == sftpOnlySession) {
+                otherBrowser = true;
+                break;
+            }
+        }
+        if (!otherBrowser) {
+            closeSftpOnlySession(sftpOwner);
+        }
+    }
     refreshDashboardSessions();
 }
 
@@ -1214,30 +1305,202 @@ void MainWindow::deleteGroup(qint64 id) {
     loadSnapshot();
 }
 
+void MainWindow::showSftpTab(ScampiSsh *session, const QString &name) {
+    if (session == nullptr) {
+        return;
+    }
+    const QString title = QStringLiteral("SFTP: %1").arg(name);
+    auto *browser = new SftpBrowserWidget(session, title, m_tabs);
+    connect(browser, &SftpBrowserWidget::statusMessage, this,
+            [this](const QString &message, bool error) {
+                showToast(message, error ? ToastKind::Error : ToastKind::Info);
+            });
+    const int index = m_tabs->addTab(browser, title);
+    m_tabs->setCurrentIndex(index);
+}
+
+bool MainWindow::hasConnectedSession(qint64 id) const {
+    for (int i = 1; i < m_tabs->count(); ++i) {
+        auto *terminal = qobject_cast<TerminalTab *>(m_tabs->widget(i));
+        if (terminal != nullptr && terminal->connectionId() == id &&
+            terminal->isConnected()) {
+            return true;
+        }
+    }
+    for (TerminalTab *terminal : m_sftpOnlySessions) {
+        if (terminal->connectionId() == id && terminal->isConnected()) {
+            return true;
+        }
+    }
+    return false;
+}
+
+void MainWindow::closeSftpOnlySession(TerminalTab *terminal) {
+    if (terminal == nullptr) {
+        return;
+    }
+    const qint64 id = terminal->connectionId();
+    ScampiSsh *session = terminal->sshHandle();
+    for (auto it = m_sftpConnecting.begin(); it != m_sftpConnecting.end();) {
+        if (it.value() == terminal) {
+            it = m_sftpConnecting.erase(it);
+        } else {
+            ++it;
+        }
+    }
+    for (auto it = m_sftpOnlySessions.begin(); it != m_sftpOnlySessions.end();) {
+        if (it.value() == terminal) {
+            it = m_sftpOnlySessions.erase(it);
+        } else {
+            ++it;
+        }
+    }
+    if (session != nullptr) {
+        closeSftpForSession(session);
+    }
+    terminal->deleteLater();
+    if (!hasConnectedSession(id)) {
+        m_sidebar->setConnectionStatus(id, false);
+        refreshDashboardSessions();
+    }
+}
+
+bool MainWindow::hasSftpBrowser(ScampiSsh *session) const {
+    if (session == nullptr) {
+        return false;
+    }
+    for (int i = 1; i < m_tabs->count(); ++i) {
+        auto *browser = qobject_cast<SftpBrowserWidget *>(m_tabs->widget(i));
+        if (browser != nullptr && browser->sshHandle() == session) {
+            return true;
+        }
+    }
+    return false;
+}
+
+bool MainWindow::demoteTerminalToSftp(TerminalTab *terminal) {
+    ScampiSsh *session = terminal != nullptr ? terminal->sshHandle() : nullptr;
+    if (session == nullptr || !terminal->isConnected() ||
+        !hasSftpBrowser(session)) {
+        return false;
+    }
+    const int index = m_tabs->indexOf(terminal);
+    if (index < 0) {
+        return false;
+    }
+    // Closing the terminal tab must not kill the session its SFTP tabs use:
+    // keep it as a hidden SFTP-only owner until the last browser closes.
+    QObject::disconnect(terminal, nullptr, this, nullptr);
+    m_tabs->removeTab(index);
+    terminal->hide();
+    m_sftpOnlySessions.insert(session, terminal);
+    attachSftpSessionHandlers(terminal, terminal->connectionId(), QString(),
+                              false);
+    refreshDashboardSessions();
+    return true;
+}
+
+void MainWindow::attachSftpSessionHandlers(TerminalTab *terminal, qint64 id,
+                                           const QString &name,
+                                           bool openBrowserOnConnect) {
+    connect(terminal, &TerminalTab::passphraseRequired, this,
+            [this, terminal](qint64, const QString &keyPath, bool jumpHost) {
+                promptForPassphrase(terminal, keyPath, jumpHost);
+            });
+    connect(terminal, &TerminalTab::notification, this,
+            [this](const QString &message, bool error) {
+                showToast(message, error ? ToastKind::Error : ToastKind::Info);
+            });
+    connect(terminal, &TerminalTab::connectionStateChanged, this,
+            [this, id, name, terminal, openBrowserOnConnect](bool connected) {
+                if (!connected || terminal->sshHandle() == nullptr) {
+                    return;
+                }
+                m_sftpConnecting.remove(id);
+                for (auto it = m_sftpOnlySessions.begin();
+                     it != m_sftpOnlySessions.end();) {
+                    if (it.value() == terminal) {
+                        it = m_sftpOnlySessions.erase(it);
+                    } else {
+                        ++it;
+                    }
+                }
+                m_sftpOnlySessions.insert(terminal->sshHandle(), terminal);
+                recordHostFingerprint(terminal->sshHandle(), id);
+                setConnectionLastError(id, QString());
+                m_sidebar->setConnectionStatus(id, true);
+                if (openBrowserOnConnect) {
+                    showSftpTab(terminal->sshHandle(), name);
+                }
+                syncDashboardReachability();
+                refreshDashboardSessions();
+            });
+    connect(terminal, &TerminalTab::connectionFailed, this,
+            [this, terminal](qint64 failedId, const QString &message) {
+                setConnectionLastError(failedId, message);
+                showToast(message, ToastKind::Error);
+                closeSftpOnlySession(terminal);
+                loadSnapshot();
+            });
+    connect(terminal, &TerminalTab::sessionEnded, this,
+            [this, terminal](const QString &reason) {
+                m_statusLabel->setText(reason);
+                closeSftpOnlySession(terminal);
+            });
+}
+
 void MainWindow::openSftp(qint64 id) {
     const ConnectionRecord *connection = findConnection(id);
     if (connection == nullptr) {
         return;
     }
+    const QString name = connection->name;
+    if (connection->connectionType.compare(QStringLiteral("rdp"),
+                                           Qt::CaseInsensitive) == 0) {
+        showToast(QStringLiteral("SFTP non è disponibile per le connessioni RDP."),
+                  ToastKind::Error);
+        return;
+    }
+
+    // Reuse a terminal that is already connected, as before.
     for (int i = 1; i < m_tabs->count(); ++i) {
         auto *terminal = qobject_cast<TerminalTab *>(m_tabs->widget(i));
         if (terminal != nullptr && terminal->connectionId() == id &&
             terminal->sshHandle() != nullptr && terminal->isConnected()) {
-            const QString title = QStringLiteral("SFTP: %1").arg(connection->name);
-            auto *browser = new SftpBrowserWidget(
-                terminal->sshHandle(), title, m_tabs);
-            connect(browser, &SftpBrowserWidget::statusMessage, this,
-                    [this](const QString &message, bool error) {
-                        showToast(message, error ? ToastKind::Error : ToastKind::Info);
-                    });
-            const int index = m_tabs->addTab(browser, title);
-            m_tabs->setCurrentIndex(index);
+            showSftpTab(terminal->sshHandle(), name);
             return;
         }
     }
-    QMessageBox::information(
-        this, QStringLiteral("SFTP"),
-        QStringLiteral("Connettiti prima a '%1' per aprire SFTP.").arg(connection->name));
+    for (TerminalTab *terminal : m_sftpOnlySessions) {
+        if (terminal->connectionId() == id && terminal->sshHandle() != nullptr &&
+            terminal->isConnected()) {
+            showSftpTab(terminal->sshHandle(), name);
+            return;
+        }
+    }
+    if (m_sftpConnecting.contains(id)) {
+        showToast(QStringLiteral("Connessione SFTP a '%1' in corso…").arg(name),
+                  ToastKind::Info);
+        return;
+    }
+
+    QString password;
+    JumpHostRecord jump;
+    QString passphrase;
+    if (!connectionCredentials(*connection, &password, &jump, &passphrase)) {
+        return;
+    }
+
+    // No terminal tab exists: a hidden TerminalTab owns the SSH session until
+    // the last SFTP browser attached to it is closed.
+    auto *terminal = new TerminalTab(*connection, password, passphrase, jump,
+                                     m_palette, m_tabs);
+    m_sftpConnecting.insert(id, terminal);
+    terminal->setTerminalOptions(terminalOptions(m_settings));
+    attachSftpSessionHandlers(terminal, id, name, true);
+    m_statusLabel->setText(
+        QStringLiteral("Connessione SFTP a %1…").arg(connection->host));
+    terminal->start();
 }
 
 void MainWindow::openBitwardenDialog() {
@@ -1432,6 +1695,20 @@ void MainWindow::closeTabsForConnection(qint64 id) {
             delete rdp;
         }
     }
+    QVector<TerminalTab *> hidden;
+    for (TerminalTab *terminal : m_sftpConnecting) {
+        if (terminal->connectionId() == id) {
+            hidden.append(terminal);
+        }
+    }
+    for (TerminalTab *terminal : m_sftpOnlySessions) {
+        if (terminal->connectionId() == id && !hidden.contains(terminal)) {
+            hidden.append(terminal);
+        }
+    }
+    for (TerminalTab *terminal : hidden) {
+        closeSftpOnlySession(terminal);
+    }
 }
 
 int MainWindow::activeSessionCount() const {
@@ -1445,6 +1722,11 @@ int MainWindow::activeSessionCount() const {
             if (rdp->isRunning()) {
                 count++;
             }
+        }
+    }
+    for (TerminalTab *terminal : m_sftpOnlySessions) {
+        if (terminal->isConnected()) {
+            count++;
         }
     }
     return count;
@@ -1801,6 +2083,8 @@ void MainWindow::closeEvent(QCloseEvent *event) {
             closeSftpForSession(terminal->sshHandle());
         }
     }
+    m_sftpConnecting.clear();
+    m_sftpOnlySessions.clear();
     for (int i = m_tabs->count() - 1; i >= 1; --i) {
         QWidget *widget = m_tabs->widget(i);
         m_tabs->removeTab(i);
