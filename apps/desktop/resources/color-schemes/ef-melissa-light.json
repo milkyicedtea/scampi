@@ -1,0 +1,8 @@
+{
+  "name": "Ef-Melissa-Light",
+  "author": "anhsirk0",
+  "ansi": ["#f5e9cb", "#ba2d2f", "#007a0a", "#a26310", "#375cc6", "#aa3e74", "#3f60af", "#484431", "#c7b7a6", "#c02945", "#008250", "#946830", "#265fbf", "#6448ca", "#0f708a", "#68708a"],
+  "foreground": "#484431",
+  "background": "#fff6d8",
+  "cursor": "#a07f00"
+}

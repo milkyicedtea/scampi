@@ -1,0 +1,8 @@
+{
+  "name": "Atelier Dune Light (base16)",
+  "author": "Bram de Haan (http://atelierbramdehaan.nl)",
+  "ansi": ["#fefbec", "#d73737", "#60ac39", "#ae9513", "#6684e1", "#b854d4", "#1fad83", "#6e6b5e", "#999580", "#d73737", "#60ac39", "#ae9513", "#6684e1", "#b854d4", "#1fad83", "#20201d"],
+  "foreground": "#6e6b5e",
+  "background": "#fefbec",
+  "cursor": "#6e6b5e"
+}

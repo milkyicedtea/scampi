@@ -1,0 +1,8 @@
+{
+  "name": "Vs Code Light+ (Gogh)",
+  "author": "",
+  "ansi": ["#020202", "#cd3232", "#00bc00", "#a5a900", "#0752a8", "#bc05bc", "#0598bc", "#343434", "#5e5e5e", "#cd3333", "#1bce1a", "#adbb5b", "#0752a8", "#c451ce", "#52a8c7", "#a6a3a6"],
+  "foreground": "#020202",
+  "background": "#f9f9f9",
+  "cursor": "#020202"
+}

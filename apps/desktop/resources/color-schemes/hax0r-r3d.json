@@ -1,0 +1,8 @@
+{
+  "name": "HaX0R_R3D",
+  "author": "",
+  "ansi": ["#1f0000", "#b00d0d", "#b00d0d", "#b00d0d", "#b00d0d", "#b00d0d", "#b00d0d", "#fafafa", "#150000", "#ff1111", "#ff1010", "#ff1010", "#ff1010", "#ff1010", "#ff1010", "#fefefe"],
+  "foreground": "#b10e0e",
+  "background": "#200101",
+  "cursor": "#b00d0d"
+}

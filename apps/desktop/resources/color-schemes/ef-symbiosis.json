@@ -1,0 +1,8 @@
+{
+  "name": "Ef-Symbiosis",
+  "author": "anhsirk0",
+  "ansi": ["#221920", "#ef6360", "#0faa26", "#bf9032", "#3f95f6", "#d369af", "#4fbaef", "#d0d0d0", "#4b3f47", "#fe5a7a", "#00a692", "#df8a5a", "#029fff", "#af85ff", "#1dbfcf", "#857f8f"],
+  "foreground": "#d0d0d0",
+  "background": "#130911",
+  "cursor": "#f0af7f"
+}

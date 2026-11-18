@@ -1,0 +1,8 @@
+{
+  "name": "Tomorrow Night",
+  "author": "",
+  "ansi": ["#000000", "#cc6666", "#b5bd68", "#f0c674", "#81a2be", "#b294bb", "#8abeb7", "#ffffff", "#000000", "#cc6666", "#b5bd68", "#f0c674", "#81a2be", "#b294bb", "#8abeb7", "#ffffff"],
+  "foreground": "#c5c8c6",
+  "background": "#1d1f21",
+  "cursor": "#c5c8c6"
+}

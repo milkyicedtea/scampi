@@ -1,0 +1,8 @@
+{
+  "name": "Astrodark (Gogh)",
+  "author": "",
+  "ansi": ["#111317", "#f8747e", "#75ad47", "#d09214", "#50a4e9", "#cc83e3", "#00b298", "#adb0bb", "#576176", "#faa5ab", "#a5cd84", "#efbd58", "#8dc3f1", "#deaeed", "#27ffdf", "#caccd3"],
+  "foreground": "#9b9fa9",
+  "background": "#1a1d23",
+  "cursor": "#caccd3"
+}

@@ -1,0 +1,8 @@
+{
+  "name": "Darktooth (base16)",
+  "author": "Jason Milkins (https://github.com/jasonm23)",
+  "ansi": ["#1d2021", "#fb543f", "#95c085", "#fac03b", "#0d6678", "#8f4673", "#8ba59b", "#a89984", "#665c54", "#fb543f", "#95c085", "#fac03b", "#0d6678", "#8f4673", "#8ba59b", "#fdf4c1"],
+  "foreground": "#a89984",
+  "background": "#1d2021",
+  "cursor": "#a89984"
+}

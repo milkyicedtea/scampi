@@ -1,0 +1,8 @@
+{
+  "name": "Dracula (base16)",
+  "author": "Mike Barkmin (http://github.com/mikebarkmin) based on Dracula Theme (http://github.com/dracula)",
+  "ansi": ["#282936", "#ea51b2", "#ebff87", "#00f769", "#62d6e8", "#b45bcf", "#a1efe4", "#e9e9f4", "#626483", "#ea51b2", "#ebff87", "#00f769", "#62d6e8", "#b45bcf", "#a1efe4", "#f7f7fb"],
+  "foreground": "#e9e9f4",
+  "background": "#282936",
+  "cursor": "#e9e9f4"
+}

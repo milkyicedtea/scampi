@@ -19,6 +19,25 @@ fn theme_ids_roundtrip() {
 }
 
 #[test]
+fn terminal_scheme_settings_roundtrip() {
+    let settings = Settings {
+        terminal_colors: TerminalColors::Scheme,
+        terminal_scheme: "Tokyo Night".to_owned(),
+        ..Settings::default()
+    };
+    let text = toml::to_string_pretty(&settings).unwrap();
+    assert!(text.contains("terminal_colors = \"scheme\""));
+    let parsed: Settings = toml::from_str(&text).unwrap();
+    assert_eq!(parsed.terminal_colors, TerminalColors::Scheme);
+    assert_eq!(parsed.terminal_scheme, "Tokyo Night");
+    assert_eq!(
+        parse_legacy_ini("[General]\nterminal_colors=scheme\nterminal_scheme=Dracula\n")
+            .terminal_colors,
+        TerminalColors::Scheme
+    );
+}
+
+#[test]
 fn legacy_sync_token_is_not_migrated_to_toml() {
     let parsed =
         parse_legacy_ini("[General]\ntheme=light\nsync_token=legacy-secret\nwindow_width=1440\n");

@@ -1,0 +1,8 @@
+{
+  "name": "Breath Light (Gogh)",
+  "author": "",
+  "ansi": ["#e8e8e8", "#ed1515", "#c0392b", "#f67400", "#1d99f3", "#9b59b6", "#1abc9c", "#fcfcfc", "#7f8c8d", "#c0392b", "#55a649", "#fdbc4b", "#3daee9", "#8e44ad", "#16a085", "#ffffff"],
+  "foreground": "#292f34",
+  "background": "#e8e8e8",
+  "cursor": "#292f34"
+}

@@ -1,0 +1,8 @@
+{
+  "name": "Tomorrow Night (Gogh)",
+  "author": "",
+  "ansi": ["#000000", "#cc6666", "#b5bd68", "#f0c674", "#81a2be", "#b293bb", "#8abeb7", "#fffefe", "#808080", "#cc6666", "#b5bd68", "#f0c574", "#80a1bd", "#b294ba", "#8abdb6", "#fffefe"],
+  "foreground": "#c5c8c6",
+  "background": "#1d1f21",
+  "cursor": "#c4c8c5"
+}

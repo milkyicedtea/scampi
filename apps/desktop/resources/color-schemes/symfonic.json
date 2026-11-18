@@ -1,0 +1,8 @@
+{
+  "name": "Symfonic",
+  "author": "",
+  "ansi": ["#000000", "#dc322f", "#56db3a", "#ff8400", "#0084d4", "#b729d9", "#ccccff", "#ffffff", "#1b1d21", "#dc322f", "#56db3a", "#ff8400", "#0084d4", "#b729d9", "#ccccff", "#ffffff"],
+  "foreground": "#ffffff",
+  "background": "#000000",
+  "cursor": "#dc322f"
+}

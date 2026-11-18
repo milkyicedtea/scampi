@@ -1,0 +1,8 @@
+{
+  "name": "Poimandres",
+  "author": "Oliver Cederborg",
+  "ansi": ["#171922", "#d0679d", "#5de4c7", "#fffac2", "#89ddff", "#fcc5e9", "#89ddff", "#ffffff", "#506477", "#d0679d", "#5de4c7", "#fffac2", "#add7ff", "#fcc5e9", "#add7ff", "#ffffff"],
+  "foreground": "#e4f0fb",
+  "background": "#1b1e28",
+  "cursor": "#a6accd"
+}

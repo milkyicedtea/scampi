@@ -1,0 +1,8 @@
+{
+  "name": "Sweet Terminal (Gogh)",
+  "author": "",
+  "ansi": ["#3f3f54", "#f60055", "#06c993", "#9700be", "#f69154", "#ec89cb", "#60adec", "#abb2bf", "#959dcb", "#f60055", "#06c993", "#9700be", "#f69154", "#ec89cb", "#00dded", "#ffffff"],
+  "foreground": "#ffffff",
+  "background": "#222235",
+  "cursor": "#ffffff"
+}

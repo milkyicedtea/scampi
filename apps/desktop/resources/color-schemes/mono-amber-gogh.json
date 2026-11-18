@@ -1,0 +1,8 @@
+{
+  "name": "Mono Amber (Gogh)",
+  "author": "",
+  "ansi": ["#402500", "#ff9400", "#ff9400", "#ff9400", "#ff9400", "#ff9400", "#ff9400", "#ff9400", "#ff9400", "#ff9400", "#ff9400", "#ff9400", "#ff9400", "#ff9400", "#ff9400", "#ff9400"],
+  "foreground": "#ff9400",
+  "background": "#2b1900",
+  "cursor": "#ff9400"
+}

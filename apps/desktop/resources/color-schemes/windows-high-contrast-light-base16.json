@@ -1,0 +1,8 @@
+{
+  "name": "Windows High Contrast Light (base16)",
+  "author": "Fergus Collins (https://github.com/C-Fergus)",
+  "ansi": ["#fcfcfc", "#800000", "#008000", "#808000", "#000080", "#800080", "#008080", "#545454", "#c0c0c0", "#800000", "#008000", "#808000", "#000080", "#800080", "#008080", "#000000"],
+  "foreground": "#545454",
+  "background": "#fcfcfc",
+  "cursor": "#545454"
+}

@@ -1,0 +1,8 @@
+{
+  "name": "Wzoreck (Gogh)",
+  "author": "",
+  "ansi": ["#2e3436", "#fc6386", "#a9dc76", "#fce94f", "#fb976b", "#75507b", "#34e2e2", "#ffffff", "#989595", "#fc6386", "#a9dc76", "#fce94f", "#fb976b", "#ab9df2", "#34e2e2", "#d1d1c0"],
+  "foreground": "#fcfcfa",
+  "background": "#424043",
+  "cursor": "#fcfcfa"
+}

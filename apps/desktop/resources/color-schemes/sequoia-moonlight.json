@@ -1,0 +1,8 @@
+{
+  "name": "Sequoia Moonlight",
+  "author": "Hiroya-W and Michael Andreuzza",
+  "ansi": ["#131317", "#f58ee0", "#8eb5f5", "#9898a6", "#c58fff", "#fdfdfe", "#ffbb88", "#868690", "#575861", "#f58ee0", "#8eb5f5", "#9898a6", "#c58fff", "#fdfdfe", "#ffbb88", "#868690"],
+  "foreground": "#868690",
+  "background": "#0f1014",
+  "cursor": "#c58fff"
+}

@@ -1,0 +1,8 @@
+{
+  "name": "Vice Alt (base16)",
+  "author": "Thomas Leon Highbaugh",
+  "ansi": ["#1c1c1c", "#ff3d81", "#44ffdd", "#ffff73", "#2fb1d4", "#8265ff", "#00caff", "#555555", "#323232", "#ff3d81", "#44ffdd", "#ffff73", "#2fb1d4", "#8265ff", "#00caff", "#d1d1d1"],
+  "foreground": "#555555",
+  "background": "#1c1c1c",
+  "cursor": "#555555"
+}

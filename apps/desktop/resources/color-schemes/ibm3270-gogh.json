@@ -1,0 +1,8 @@
+{
+  "name": "Ibm3270 (Gogh)",
+  "author": "",
+  "ansi": ["#222222", "#f01818", "#24d830", "#f0d824", "#7890f0", "#f078d8", "#54e4e4", "#a5a5a5", "#888888", "#ef8383", "#7ed684", "#efe28b", "#b3bfef", "#efb3e3", "#9ce2e2", "#ffffff"],
+  "foreground": "#fdfdfd",
+  "background": "#000000",
+  "cursor": "#fdfdfd"
+}

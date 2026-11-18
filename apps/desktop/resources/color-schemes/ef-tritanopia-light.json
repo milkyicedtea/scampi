@@ -1,0 +1,8 @@
+{
+  "name": "Ef-Tritanopia-Light",
+  "author": "anhsirk0",
+  "ansi": ["#efecec", "#aa0010", "#217a3c", "#805d00", "#375cd8", "#aa357f", "#2070af", "#1a1a1a", "#bdb9b9", "#c50f4f", "#008058", "#765040", "#065fff", "#af40af", "#007faa", "#756275"],
+  "foreground": "#1a1a1a",
+  "background": "#fff9f9",
+  "cursor": "#bb0000"
+}

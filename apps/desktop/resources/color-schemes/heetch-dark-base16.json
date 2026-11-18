@@ -1,0 +1,8 @@
+{
+  "name": "Heetch Dark (base16)",
+  "author": "Geoffrey Teale (tealeg@gmail.com)",
+  "ansi": ["#190134", "#27d9d5", "#c33678", "#8f6c97", "#bd0152", "#82034c", "#f80059", "#bdb6c5", "#7b6d8b", "#27d9d5", "#c33678", "#8f6c97", "#bd0152", "#82034c", "#f80059", "#feffff"],
+  "foreground": "#bdb6c5",
+  "background": "#190134",
+  "cursor": "#bdb6c5"
+}

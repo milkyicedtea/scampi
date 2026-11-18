@@ -1,5 +1,16 @@
 find_program(CARGO_EXECUTABLE cargo REQUIRED)
 
+# Terminal color schemes are one JSON file per scheme, embedded as
+# :/resources/color-schemes/<file>.json.  CONFIGURE_DEPENDS re-runs CMake when
+# schemes are added or removed; scripts/split-color-schemes.py regenerates them.
+file(GLOB COLOR_SCHEME_FILES CONFIGURE_DEPENDS
+    "${CMAKE_CURRENT_SOURCE_DIR}/resources/color-schemes/*.json")
+if(NOT COLOR_SCHEME_FILES)
+    message(FATAL_ERROR
+        "No terminal color schemes found in resources/color-schemes")
+endif()
+list(SORT COLOR_SCHEME_FILES)
+
 # Packaging builds with CMAKE_BUILD_TYPE=None (makepkg owns CXXFLAGS) but still
 # needs an optimized Rust bridge, hence the explicit override.
 option(SCAMPI_RUST_RELEASE "Build the Rust crates with cargo --release" OFF)
@@ -74,6 +85,11 @@ add_executable(scampi
     theme.cpp
     theme.h)
 
+qt_add_resources(scampi "terminal_color_schemes"
+    PREFIX "/resources/color-schemes"
+    BASE "${CMAKE_CURRENT_SOURCE_DIR}/resources/color-schemes"
+    FILES ${COLOR_SCHEME_FILES})
+
 add_dependencies(scampi scampi_rust_bridge)
 
 add_custom_target(scampi_cli ALL
@@ -136,6 +152,8 @@ install(FILES
         "${CMAKE_SOURCE_DIR}/LICENSE"
         "${CMAKE_CURRENT_SOURCE_DIR}/resources/licenses/OFL-Inter.txt"
         "${CMAKE_CURRENT_SOURCE_DIR}/resources/licenses/OFL-JetBrainsMono.txt"
+        "${CMAKE_CURRENT_SOURCE_DIR}/resources/licenses/LICENSE-NerdFonts.txt"
+        "${CMAKE_CURRENT_SOURCE_DIR}/resources/licenses/COLOR-SCHEMES.txt"
         DESTINATION share/licenses/scampi)
 
 if(BUILD_TESTING)
@@ -186,6 +204,11 @@ if(BUILD_TESTING)
         theme.cpp
         theme.h
         resources.qrc)
+
+    qt_add_resources(scampi_ui_tests "terminal_color_schemes"
+        PREFIX "/resources/color-schemes"
+        BASE "${CMAKE_CURRENT_SOURCE_DIR}/resources/color-schemes"
+        FILES ${COLOR_SCHEME_FILES})
 
     target_include_directories(scampi_ui_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
     if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")

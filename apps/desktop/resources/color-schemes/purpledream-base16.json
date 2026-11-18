@@ -1,0 +1,8 @@
+{
+  "name": "Purpledream (base16)",
+  "author": "malet",
+  "ansi": ["#100510", "#ff1d0d", "#14cc64", "#f000a0", "#00a0f0", "#b000d0", "#0075b0", "#ddd0dd", "#605060", "#ff1d0d", "#14cc64", "#f000a0", "#00a0f0", "#b000d0", "#0075b0", "#fff0ff"],
+  "foreground": "#ddd0dd",
+  "background": "#100510",
+  "cursor": "#ddd0dd"
+}

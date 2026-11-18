@@ -1,0 +1,8 @@
+{
+  "name": "DanQing (base16)",
+  "author": "Wenhan Zhu (Cosmos) (zhuwenhan950913@gmail.com)",
+  "ansi": ["#2d302f", "#f9906f", "#8ab361", "#f0c239", "#b0a4e3", "#cca4e3", "#30dff3", "#e0f0ef", "#9da8a3", "#f9906f", "#8ab361", "#f0c239", "#b0a4e3", "#cca4e3", "#30dff3", "#fcfefd"],
+  "foreground": "#e0f0ef",
+  "background": "#2d302f",
+  "cursor": "#e0f0ef"
+}

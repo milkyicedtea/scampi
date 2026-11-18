@@ -1,0 +1,8 @@
+{
+  "name": "hund (terminal.sexy)",
+  "author": "hund",
+  "ansi": ["#222222", "#e84f4f", "#b7ce42", "#fea63c", "#66aabb", "#b7416e", "#6d878d", "#dddddd", "#666666", "#d23d3d", "#bde077", "#ffe863", "#aaccbb", "#e16a98", "#42717b", "#cccccc"],
+  "foreground": "#ffffff",
+  "background": "#161616",
+  "cursor": "#ffffff"
+}

@@ -1,0 +1,8 @@
+{
+  "name": "Fairy Floss (Gogh)",
+  "author": "",
+  "ansi": ["#42395d", "#a8757b", "#ff857f", "#e6c000", "#ae81ff", "#716799", "#c2ffdf", "#f8f8f2", "#75507b", "#ffb8d1", "#f1568e", "#d5a425", "#c5a3ff", "#8077a8", "#c2ffff", "#f8f8f0"],
+  "foreground": "#c2ffdf",
+  "background": "#5a5475",
+  "cursor": "#ffb8d1"
+}

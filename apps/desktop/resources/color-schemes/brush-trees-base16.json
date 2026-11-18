@@ -1,0 +1,8 @@
+{
+  "name": "Brush Trees (base16)",
+  "author": "Abraham White <abelincoln.white@gmail.com>",
+  "ansi": ["#e3efef", "#b38686", "#87b386", "#aab386", "#868cb3", "#b386b2", "#86b3b3", "#6d828e", "#98afb5", "#b38686", "#87b386", "#aab386", "#868cb3", "#b386b2", "#86b3b3", "#485867"],
+  "foreground": "#6d828e",
+  "background": "#e3efef",
+  "cursor": "#6d828e"
+}

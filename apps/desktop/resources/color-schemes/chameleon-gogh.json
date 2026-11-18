@@ -1,0 +1,8 @@
+{
+  "name": "Chameleon (Gogh)",
+  "author": "",
+  "ansi": ["#2c2c2c", "#cc231c", "#689d69", "#d79922", "#366b71", "#4e5165", "#458587", "#c8bb97", "#777777", "#cc231c", "#689d69", "#d79922", "#366b71", "#4e5165", "#458587", "#c8bb97"],
+  "foreground": "#dedede",
+  "background": "#2c2c2c",
+  "cursor": "#dedede"
+}

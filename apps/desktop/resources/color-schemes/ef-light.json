@@ -1,0 +1,8 @@
+{
+  "name": "Ef-Light",
+  "author": "anhsirk0",
+  "ansi": ["#efefef", "#d3303a", "#217a3c", "#a45f22", "#3740cf", "#ba35af", "#1f6fbf", "#202020", "#b3b3b3", "#d50f7f", "#008858", "#b65050", "#065fff", "#6052cf", "#1f77bb", "#70627f"],
+  "foreground": "#202020",
+  "background": "#ffffff",
+  "cursor": "#0033cc"
+}

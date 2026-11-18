@@ -1,0 +1,8 @@
+{
+  "name": "Mono White (Gogh)",
+  "author": "",
+  "ansi": ["#3b3b3b", "#fafafa", "#fafafa", "#fafafa", "#fafafa", "#fafafa", "#fafafa", "#fafafa", "#fafafa", "#fafafa", "#fafafa", "#fafafa", "#fafafa", "#fafafa", "#fafafa", "#fafafa"],
+  "foreground": "#fafafa",
+  "background": "#262626",
+  "cursor": "#fafafa"
+}

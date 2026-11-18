@@ -1,0 +1,8 @@
+{
+  "name": "Sat (Gogh)",
+  "author": "",
+  "ansi": ["#000000", "#dd0007", "#07dd00", "#ddd600", "#0007dd", "#d600dd", "#00ddd6", "#f2f2f2", "#7d7d7d", "#ff7478", "#78ff74", "#fffa74", "#7478ff", "#fa74ff", "#74fffa", "#ffffff"],
+  "foreground": "#23476a",
+  "background": "#758480",
+  "cursor": "#23476a"
+}

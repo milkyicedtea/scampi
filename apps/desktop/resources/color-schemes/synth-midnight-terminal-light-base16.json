@@ -1,0 +1,8 @@
+{
+  "name": "Synth Midnight Terminal Light (base16)",
+  "author": "Michaël Ball (http://github.com/michael-ball/)",
+  "ansi": ["#dddfe0", "#b53b50", "#06ea61", "#c9d364", "#03aeff", "#ea5ce2", "#42fff9", "#28292a", "#a3a5a6", "#b53b50", "#06ea61", "#c9d364", "#03aeff", "#ea5ce2", "#42fff9", "#050608"],
+  "foreground": "#28292a",
+  "background": "#dddfe0",
+  "cursor": "#28292a"
+}

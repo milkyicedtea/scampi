@@ -1,0 +1,8 @@
+{
+  "name": "Ef-Rosa",
+  "author": "anhsirk0",
+  "ansi": ["#432e32", "#ff707f", "#5fbb5f", "#e4c53f", "#57aff6", "#ffb2d6", "#5fc0dc", "#e4d3e1", "#6a5862", "#f0888f", "#49d081", "#eec26f", "#62cff7", "#cfb1ff", "#80dfbf", "#9d9d9d"],
+  "foreground": "#e4d3e1",
+  "background": "#322023",
+  "cursor": "#ef607a"
+}

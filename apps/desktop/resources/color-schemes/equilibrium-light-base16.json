@@ -1,0 +1,8 @@
+{
+  "name": "Equilibrium Light (base16)",
+  "author": "Carlo Abelli",
+  "ansi": ["#f5f0e7", "#d02023", "#637200", "#9d6f00", "#0073b5", "#4e66b6", "#007a72", "#43474e", "#73777f", "#d02023", "#637200", "#9d6f00", "#0073b5", "#4e66b6", "#007a72", "#181c22"],
+  "foreground": "#43474e",
+  "background": "#f5f0e7",
+  "cursor": "#43474e"
+}

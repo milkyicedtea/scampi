@@ -1,0 +1,8 @@
+{
+  "name": "Dark Violet (base16)",
+  "author": "ruler501 (https://github.com/ruler501/base16-darkviolet)",
+  "ansi": ["#000000", "#a82ee6", "#4595e6", "#f29df2", "#4136d9", "#7e5ce6", "#40dfff", "#b08ae6", "#593380", "#a82ee6", "#4595e6", "#f29df2", "#4136d9", "#7e5ce6", "#40dfff", "#a366ff"],
+  "foreground": "#b08ae6",
+  "background": "#000000",
+  "cursor": "#b08ae6"
+}

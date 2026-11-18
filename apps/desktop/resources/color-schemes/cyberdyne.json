@@ -1,0 +1,8 @@
+{
+  "name": "Cyberdyne",
+  "author": "",
+  "ansi": ["#080808", "#ff8373", "#00c172", "#d2a700", "#0071cf", "#ff90fe", "#6bffdd", "#f1f1f1", "#2e2e2e", "#ffc4be", "#d6fcba", "#fffed5", "#c2e3ff", "#ffb2fe", "#e6e7fe", "#ffffff"],
+  "foreground": "#00ff92",
+  "background": "#151144",
+  "cursor": "#00ff9c"
+}

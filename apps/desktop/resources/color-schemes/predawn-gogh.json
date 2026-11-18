@@ -1,0 +1,8 @@
+{
+  "name": "Predawn (Gogh)",
+  "author": "",
+  "ansi": ["#f18260", "#b51a20", "#a6cc75", "#fed33a", "#81b2b1", "#eb6c4e", "#81b2b1", "#eaeaea", "#666666", "#ff000b", "#c4ee94", "#e8e06d", "#a5ebea", "#ef8a50", "#a5ebea", "#ffffff"],
+  "foreground": "#f1f1f1",
+  "background": "#282828",
+  "cursor": "#f1f1f1"
+}

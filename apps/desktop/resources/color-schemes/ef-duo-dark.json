@@ -1,0 +1,8 @@
+{
+  "name": "Ef-Duo-Dark",
+  "author": "anhsirk0",
+  "ansi": ["#1d1a26", "#ef656a", "#1fa526", "#c48702", "#379cf6", "#d369af", "#5faaef", "#d0d0d0", "#4a4759", "#ef798f", "#00b982", "#df805f", "#029fff", "#af85ff", "#0dafdf", "#857f8f"],
+  "foreground": "#d0d0d0",
+  "background": "#070019",
+  "cursor": "#ef6f11"
+}

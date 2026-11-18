@@ -1,0 +1,8 @@
+{
+  "name": "Purple Rain",
+  "author": "",
+  "ansi": ["#000000", "#ff260e", "#9be205", "#ffc400", "#00a2fa", "#815bb5", "#00deef", "#ffffff", "#565656", "#ff4250", "#b8e36e", "#ffd852", "#00a6ff", "#ac7bf0", "#74fdf3", "#ffffff"],
+  "foreground": "#fffbf6",
+  "background": "#21084a",
+  "cursor": "#ff271d"
+}

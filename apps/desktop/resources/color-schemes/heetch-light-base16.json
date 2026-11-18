@@ -1,0 +1,8 @@
+{
+  "name": "Heetch Light (base16)",
+  "author": "Geoffrey Teale (tealeg@gmail.com)",
+  "ansi": ["#feffff", "#27d9d5", "#f80059", "#5ba2b6", "#47f9f5", "#bd0152", "#c33678", "#5a496e", "#9c92a8", "#27d9d5", "#f80059", "#5ba2b6", "#47f9f5", "#bd0152", "#c33678", "#190134"],
+  "foreground": "#5a496e",
+  "background": "#feffff",
+  "cursor": "#5a496e"
+}

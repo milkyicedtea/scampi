@@ -1,0 +1,8 @@
+{
+  "name": "OneDark (base16)",
+  "author": "Lalit Magant (http://github.com/tilal6991)",
+  "ansi": ["#282c34", "#e06c75", "#98c379", "#e5c07b", "#61afef", "#c678dd", "#56b6c2", "#abb2bf", "#545862", "#e06c75", "#98c379", "#e5c07b", "#61afef", "#c678dd", "#56b6c2", "#c8ccd4"],
+  "foreground": "#abb2bf",
+  "background": "#282c34",
+  "cursor": "#abb2bf"
+}

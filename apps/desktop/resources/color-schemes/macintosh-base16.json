@@ -1,0 +1,8 @@
+{
+  "name": "Macintosh (base16)",
+  "author": "Rebecca Bettencourt (http://www.kreativekorp.com)",
+  "ansi": ["#000000", "#dd0907", "#1fb714", "#fbf305", "#0000d3", "#4700a5", "#02abea", "#c0c0c0", "#808080", "#dd0907", "#1fb714", "#fbf305", "#0000d3", "#4700a5", "#02abea", "#ffffff"],
+  "foreground": "#c0c0c0",
+  "background": "#000000",
+  "cursor": "#c0c0c0"
+}

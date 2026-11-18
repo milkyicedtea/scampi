@@ -1,0 +1,8 @@
+{
+  "name": "Helios (base16)",
+  "author": "Alex Meyer (https://github.com/reyemxela)",
+  "ansi": ["#1d2021", "#d72638", "#88b92d", "#f19d1a", "#1e8bac", "#be4264", "#1ba595", "#d5d5d5", "#6f7579", "#d72638", "#88b92d", "#f19d1a", "#1e8bac", "#be4264", "#1ba595", "#e5e5e5"],
+  "foreground": "#d5d5d5",
+  "background": "#1d2021",
+  "cursor": "#d5d5d5"
+}

@@ -1,0 +1,8 @@
+{
+  "name": "Ef-Dream",
+  "author": "anhsirk0",
+  "ansi": ["#322f34", "#ff6f6f", "#51b04f", "#c0b24f", "#57b0ff", "#ffaacf", "#6fb3c0", "#efd5c5", "#5b595e", "#e47980", "#3fc489", "#deb07a", "#12b4ff", "#d0b0ff", "#65c5a8", "#8f8886"],
+  "foreground": "#efd5c5",
+  "background": "#232025",
+  "cursor": "#f3c09a"
+}

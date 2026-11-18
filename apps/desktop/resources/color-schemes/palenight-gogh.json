@@ -1,0 +1,8 @@
+{
+  "name": "Palenight (Gogh)",
+  "author": "",
+  "ansi": ["#292d3e", "#f07178", "#c3e88d", "#ffcb6b", "#82aaff", "#c792ea", "#60adec", "#abb2bf", "#959dcb", "#f07178", "#c3e88d", "#ff5572", "#82aaff", "#ffcb6b", "#676e95", "#fffefe"],
+  "foreground": "#bfc7d5",
+  "background": "#292d3e",
+  "cursor": "#bfc7d5"
+}

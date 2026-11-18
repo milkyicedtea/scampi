@@ -1,0 +1,8 @@
+{
+  "name": "Eldritch",
+  "author": "jacobrreed",
+  "ansi": ["#212337", "#f16c75", "#37f499", "#f7c67f", "#a48cf2", "#f265b5", "#04d1f9", "#ebfafa", "#323449", "#f9515d", "#37f499", "#e9f941", "#9071f4", "#f265b5", "#66e4fd", "#ffffff"],
+  "foreground": "#ebfafa",
+  "background": "#212337",
+  "cursor": "#37f499"
+}

@@ -1,0 +1,8 @@
+{
+  "name": "Tokyo Night Light (Gogh)",
+  "author": "",
+  "ansi": ["#0f0f14", "#8c4351", "#485e30", "#8f5e15", "#34548a", "#5a4a78", "#0f4b6e", "#343b58", "#9699a3", "#8c4351", "#485e30", "#8f5e15", "#34548a", "#5a4a78", "#0f4b6e", "#343b58"],
+  "foreground": "#565a6e",
+  "background": "#d5d6db",
+  "cursor": "#565a6e"
+}

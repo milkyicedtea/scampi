@@ -1,0 +1,8 @@
+{
+  "name": "Ef-Autumn",
+  "author": "anhsirk0",
+  "ansi": ["#26211d", "#ef656a", "#2fa526", "#c48702", "#379cf6", "#d570af", "#4fb0cf", "#cfbcba", "#56524f", "#ff7a7f", "#00b066", "#df8f6f", "#029fff", "#af8aff", "#3dbbb0", "#887c8a"],
+  "foreground": "#cfbcba",
+  "background": "#0f0e06",
+  "cursor": "#ffaa33"
+}

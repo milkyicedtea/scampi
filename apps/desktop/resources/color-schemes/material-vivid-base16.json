@@ -1,0 +1,8 @@
+{
+  "name": "Material Vivid (base16)",
+  "author": "joshyrobot",
+  "ansi": ["#202124", "#f44336", "#00e676", "#ffeb3b", "#2196f3", "#673ab7", "#00bcd4", "#80868b", "#44464d", "#f44336", "#00e676", "#ffeb3b", "#2196f3", "#673ab7", "#00bcd4", "#ffffff"],
+  "foreground": "#80868b",
+  "background": "#202124",
+  "cursor": "#80868b"
+}

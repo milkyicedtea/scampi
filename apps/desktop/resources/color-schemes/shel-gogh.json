@@ -1,0 +1,8 @@
+{
+  "name": "Shel (Gogh)",
+  "author": "",
+  "ansi": ["#2c2423", "#ab2463", "#6ca323", "#ab6423", "#2c64a2", "#6c24a2", "#2ca363", "#918988", "#918988", "#f588b9", "#c2ee86", "#f5ba86", "#8fbaec", "#c288ec", "#8feeb9", "#f5eeec"],
+  "foreground": "#4882cd",
+  "background": "#2a201f",
+  "cursor": "#4882cd"
+}

@@ -1,0 +1,8 @@
+{
+  "name": "Sparky (Gogh)",
+  "author": "",
+  "ansi": ["#212322", "#ff585d", "#78d64b", "#fbdd40", "#4698cb", "#d59ed7", "#2dccd3", "#dee6de", "#4b4f54", "#ff7276", "#8edd65", "#f6eb61", "#69b3e7", "#f99fc9", "#00c1d5", "#d9e1e2"],
+  "foreground": "#f4f5f0",
+  "background": "#072b31",
+  "cursor": "#f4f5f0"
+}

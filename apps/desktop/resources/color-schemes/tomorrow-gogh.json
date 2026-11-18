@@ -1,0 +1,8 @@
+{
+  "name": "Tomorrow (Gogh)",
+  "author": "",
+  "ansi": ["#000000", "#c82828", "#718c00", "#eab700", "#4171ae", "#8959a8", "#3e999f", "#fffefe", "#000000", "#c82828", "#708b00", "#e9b600", "#4170ae", "#8958a7", "#3d999f", "#fffefe"],
+  "foreground": "#4d4d4c",
+  "background": "#ffffff",
+  "cursor": "#4c4c4c"
+}

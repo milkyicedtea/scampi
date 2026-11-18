@@ -1,0 +1,8 @@
+{
+  "name": "nord-light",
+  "author": "",
+  "ansi": ["#3b4252", "#bf616a", "#a3be8c", "#ebcb8b", "#81a1c1", "#b48ead", "#88c0d0", "#d8dee9", "#4c566a", "#bf616a", "#a3be8c", "#ebcb8b", "#81a1c1", "#b48ead", "#8fbcbb", "#eceff4"],
+  "foreground": "#414858",
+  "background": "#e5e9f0",
+  "cursor": "#88c0d0"
+}

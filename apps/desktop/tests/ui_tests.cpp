@@ -40,6 +40,8 @@
 #include "connection_list.h"
 #include "dashboard.h"
 #include "sftp_browser.h"
+#include "terminal_scheme_dialog.h"
+#include "terminal_schemes.h"
 #include "terminal_tab.h"
 #include "terminal_widget.h"
 #include "theme.h"
@@ -116,6 +118,8 @@ private slots:
     void crashDialogShowsReportAndCopies();
     void themePalettesAreDistinct();
     void bundledNerdFontCoversIcons();
+    void terminalSchemeRegistryLoads();
+    void terminalSchemeDialogSelectsCurrent();
 };
 
 void UiTests::dialogRoundTripsSshData() {
@@ -861,6 +865,25 @@ void UiTests::themePalettesAreDistinct() {
              QStringLiteral("catppuccin-latte"));
     QVERIFY(themeIsLight(UiTheme::Light));
     QVERIFY(!themeIsLight(UiTheme::CatppuccinMocha));
+}
+
+void UiTests::terminalSchemeRegistryLoads() {
+    const QVector<TerminalScheme> &schemes = terminalSchemes();
+    QVERIFY2(schemes.size() > 500, "bundled color schemes are missing");
+    for (int i = 1; i < schemes.size(); ++i) {
+        QVERIFY(schemes.at(i - 1).name.compare(schemes.at(i).name,
+                                               Qt::CaseInsensitive) <= 0);
+    }
+    const TerminalScheme *tokyo = findTerminalScheme(QStringLiteral("Tokyo Night"));
+    QVERIFY(tokyo != nullptr);
+    QVERIFY(tokyo->background != tokyo->foreground);
+    QVERIFY(tokyo->ansi[0] != tokyo->ansi[9]);
+    QVERIFY(findTerminalScheme(QStringLiteral("no such scheme")) == nullptr);
+}
+
+void UiTests::terminalSchemeDialogSelectsCurrent() {
+    TerminalSchemeDialog dialog(mochaPalette(), QStringLiteral("Tokyo Night"));
+    QCOMPARE(dialog.selectedScheme(), QStringLiteral("Tokyo Night"));
 }
 
 void UiTests::bundledNerdFontCoversIcons() {

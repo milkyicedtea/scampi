@@ -1,0 +1,8 @@
+{
+  "name": "Google Light (base16)",
+  "author": "Seth Wright (http://sethawright.com)",
+  "ansi": ["#ffffff", "#cc342b", "#198844", "#fba922", "#3971ed", "#a36ac7", "#3971ed", "#373b41", "#b4b7b4", "#cc342b", "#198844", "#fba922", "#3971ed", "#a36ac7", "#3971ed", "#1d1f21"],
+  "foreground": "#373b41",
+  "background": "#ffffff",
+  "cursor": "#373b41"
+}

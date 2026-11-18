@@ -1,0 +1,8 @@
+{
+  "name": "Summerfruit Dark (base16)",
+  "author": "Christopher Corley (http://christop.club/)",
+  "ansi": ["#151515", "#ff0086", "#00c918", "#aba800", "#3777e6", "#ad00a1", "#1faaaa", "#d0d0d0", "#505050", "#ff0086", "#00c918", "#aba800", "#3777e6", "#ad00a1", "#1faaaa", "#ffffff"],
+  "foreground": "#d0d0d0",
+  "background": "#151515",
+  "cursor": "#d0d0d0"
+}

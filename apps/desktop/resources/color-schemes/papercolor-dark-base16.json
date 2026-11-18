@@ -1,0 +1,8 @@
+{
+  "name": "PaperColor Dark (base16)",
+  "author": "Jon Leopard (http://github.com/jonleopard) based on PaperColor Theme (https://github.com/NLKNguyen/papercolor-theme)",
+  "ansi": ["#1c1c1c", "#585858", "#af87d7", "#afd700", "#ff5faf", "#00afaf", "#ffaf00", "#808080", "#d7af5f", "#585858", "#af87d7", "#afd700", "#ff5faf", "#00afaf", "#ffaf00", "#d0d0d0"],
+  "foreground": "#808080",
+  "background": "#1c1c1c",
+  "cursor": "#808080"
+}

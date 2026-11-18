@@ -1,0 +1,8 @@
+{
+  "name": "Atelier Forest (base16)",
+  "author": "Bram de Haan (http://atelierbramdehaan.nl)",
+  "ansi": ["#1b1918", "#f22c40", "#7b9726", "#c38418", "#407ee7", "#6666ea", "#3d97b8", "#a8a19f", "#766e6b", "#f22c40", "#7b9726", "#c38418", "#407ee7", "#6666ea", "#3d97b8", "#f1efee"],
+  "foreground": "#a8a19f",
+  "background": "#1b1918",
+  "cursor": "#a8a19f"
+}

@@ -1,0 +1,8 @@
+{
+  "name": "Ef-Kassio",
+  "author": "anhsirk0",
+  "ansi": ["#efe7e7", "#b00234", "#217a3c", "#9a6012", "#3c3bbe", "#a01f64", "#2f5f9f", "#201f36", "#c0bbbb", "#d5305f", "#008358", "#a04646", "#065fff", "#7022bf", "#1077ab", "#776f79"],
+  "foreground": "#201f36",
+  "background": "#fff7f7",
+  "cursor": "#d06f30"
+}

@@ -1,0 +1,8 @@
+{
+  "name": "Pop (base16)",
+  "author": "Chris Kempson (http://chriskempson.com)",
+  "ansi": ["#000000", "#eb008a", "#37b349", "#f8ca12", "#0e5a94", "#b31e8d", "#00aabb", "#d0d0d0", "#505050", "#eb008a", "#37b349", "#f8ca12", "#0e5a94", "#b31e8d", "#00aabb", "#ffffff"],
+  "foreground": "#d0d0d0",
+  "background": "#000000",
+  "cursor": "#d0d0d0"
+}

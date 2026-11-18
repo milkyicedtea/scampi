@@ -1,0 +1,8 @@
+{
+  "name": "Sequoia Monochrome",
+  "author": "Hiroya-W and Michael Andreuzza",
+  "ansi": ["#131317", "#999eb2", "#626983", "#d3d5de", "#7c829d", "#e2e4ed", "#b6bac8", "#868690", "#575861", "#999eb2", "#626983", "#d3d5de", "#7c829d", "#e2e4ed", "#b6bac8", "#868690"],
+  "foreground": "#868690",
+  "background": "#0f1014",
+  "cursor": "#7c829d"
+}

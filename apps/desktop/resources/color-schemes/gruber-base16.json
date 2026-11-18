@@ -1,0 +1,8 @@
+{
+  "name": "Gruber (base16)",
+  "author": "Patel, Nimai <nimai.m.patel@gmail.com>, colors from www.github.com/rexim/gruber-darker-theme",
+  "ansi": ["#181818", "#f43841", "#73c936", "#ffdd33", "#96a6c8", "#9e95c7", "#95a99f", "#f4f4ff", "#9dae93", "#f43841", "#73c936", "#ffdd33", "#96a6c8", "#9e95c7", "#95a99f", "#e4e4ef"],
+  "foreground": "#f4f4ff",
+  "background": "#181818",
+  "cursor": "#f4f4ff"
+}

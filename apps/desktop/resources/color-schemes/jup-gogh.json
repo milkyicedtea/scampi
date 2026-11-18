@@ -1,0 +1,8 @@
+{
+  "name": "Jup (Gogh)",
+  "author": "",
+  "ansi": ["#000000", "#dd006f", "#6fdd00", "#dd6f00", "#006fdd", "#6f00dd", "#00dd6f", "#f2f2f2", "#7d7d7d", "#ff74b9", "#b9ff74", "#ffb974", "#74b9ff", "#b974ff", "#74ffb9", "#ffffff"],
+  "foreground": "#23476a",
+  "background": "#758480",
+  "cursor": "#23476a"
+}

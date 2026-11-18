@@ -1,0 +1,8 @@
+{
+  "name": "Modus-Vivendi",
+  "author": "anhsirk0",
+  "ansi": ["#1e1e1e", "#ff5f59", "#44bc44", "#d0bc00", "#2fafff", "#feacd0", "#00d3d0", "#ffffff", "#535353", "#ff7f9f", "#00c06f", "#dfaf7a", "#00bcff", "#b6a0ff", "#6ae4b9", "#989898"],
+  "foreground": "#ffffff",
+  "background": "#000000",
+  "cursor": "#ffffff"
+}

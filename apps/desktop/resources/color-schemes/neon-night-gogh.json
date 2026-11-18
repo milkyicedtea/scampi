@@ -1,0 +1,8 @@
+{
+  "name": "Neon Night (Gogh)",
+  "author": "",
+  "ansi": ["#20242d", "#ff8e8e", "#7efdd0", "#fcad3f", "#69b4f9", "#dd92f6", "#8ce8ff", "#c9cccd", "#20242d", "#ff8e8e", "#7efdd0", "#fcad3f", "#69b4f9", "#dd92f6", "#8ce8ff", "#c9cccd"],
+  "foreground": "#c7c8ff",
+  "background": "#20242d",
+  "cursor": "#c7c8ff"
+}

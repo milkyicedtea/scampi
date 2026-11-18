@@ -1,0 +1,8 @@
+{
+  "name": "Ef-Tritanopia-Dark",
+  "author": "anhsirk0",
+  "ansi": ["#282026", "#cf4f5f", "#2fa526", "#c48702", "#379cf6", "#b0648f", "#3fafcf", "#dfd0d5", "#554f4f", "#d24f7f", "#00b066", "#df8f6f", "#029fff", "#a6699f", "#4fafaf", "#908890"],
+  "foreground": "#dfd0d5",
+  "background": "#15050f",
+  "cursor": "#fd3333"
+}

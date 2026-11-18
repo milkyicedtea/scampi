@@ -1,0 +1,8 @@
+{
+  "name": "Qualia (base16)",
+  "author": "isaacwhanson",
+  "ansi": ["#101010", "#efa6a2", "#80c990", "#e6a3dc", "#50cacd", "#e0af85", "#c8c874", "#c0c0c0", "#454545", "#efa6a2", "#80c990", "#e6a3dc", "#50cacd", "#e0af85", "#c8c874", "#454545"],
+  "foreground": "#c0c0c0",
+  "background": "#101010",
+  "cursor": "#c0c0c0"
+}

@@ -1,0 +1,8 @@
+{
+  "name": "Ef-Cherie",
+  "author": "anhsirk0",
+  "ansi": ["#291f26", "#ff7359", "#60b444", "#e5b76f", "#8fa5f6", "#ef80bf", "#8fbaef", "#d3cfcf", "#594a4f", "#ff78aa", "#60bf88", "#f59280", "#7fa5ff", "#df7fff", "#8fcfdf", "#808898"],
+  "foreground": "#d3cfcf",
+  "background": "#190a0f",
+  "cursor": "#ff5aaf"
+}
