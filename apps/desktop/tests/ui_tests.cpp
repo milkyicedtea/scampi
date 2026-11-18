@@ -11,6 +11,7 @@
 #include <QCoreApplication>
 #include <QEvent>
 #include <QFile>
+#include <QFontDatabase>
 #include <QFrame>
 #include <QJsonArray>
 #include <QJsonObject>
@@ -22,6 +23,7 @@
 #include <QPlainTextEdit>
 #include <QPointer>
 #include <QPushButton>
+#include <QRawFont>
 #include <QSet>
 #include <QSignalSpy>
 #include <QStatusBar>
@@ -112,6 +114,8 @@ private slots:
     void terminalKeepsTabForTheShell();
     void toastSitsAboveStatusBarOnOneLine();
     void crashDialogShowsReportAndCopies();
+    void themePalettesAreDistinct();
+    void bundledNerdFontCoversIcons();
 };
 
 void UiTests::dialogRoundTripsSshData() {
@@ -677,7 +681,8 @@ void UiTests::mainWindowMenuActionsHaveIcons() {
         QStringLiteral("Gestione tunnel"),
         QStringLiteral("Chiavi SSH…"),
         QStringLiteral("Mostra/nascondi barra laterale"),
-        QStringLiteral("Tema chiaro"),
+        QStringLiteral("Tema"),
+        QStringLiteral("Terminale"),
         QStringLiteral("Sincronizza Bitwarden…"),
         QStringLiteral("Informazioni su Scampi"),
     };
@@ -847,6 +852,29 @@ void UiTests::crashDialogShowsReportAndCopies() {
     QVERIFY(errorSummary != nullptr);
     QCOMPARE(errorSummary->text(),
              QStringLiteral("qFatal: impostazioni non valide"));
+}
+
+void UiTests::themePalettesAreDistinct() {
+    QVERIFY(darkPalette().base != lightPalette().base);
+    QVERIFY(mochaPalette().base != darkPalette().base);
+    QCOMPARE(themeId(themeFromId(QStringLiteral("catppuccin-latte"))),
+             QStringLiteral("catppuccin-latte"));
+    QVERIFY(themeIsLight(UiTheme::Light));
+    QVERIFY(!themeIsLight(UiTheme::CatppuccinMocha));
+}
+
+void UiTests::bundledNerdFontCoversIcons() {
+    const int id = QFontDatabase::addApplicationFont(
+        QStringLiteral(":/resources/fonts/JetBrainsMonoNerdFontMono-Regular.ttf"));
+    QVERIFY2(id >= 0, "bundled Nerd Font Mono is missing from the resources");
+    const QStringList families = QFontDatabase::applicationFontFamilies(id);
+    QVERIFY(families.contains(QStringLiteral("JetBrainsMono Nerd Font Mono")));
+    QFont font(families.first());
+    font.setPointSize(11);
+    const QRawFont raw = QRawFont::fromFont(font);
+    QVERIFY(raw.supportsCharacter(uint(0xE0B0)));
+    QVERIFY(raw.supportsCharacter(uint(0xF015)));
+    QVERIFY(raw.supportsCharacter(uint(0xF0001)));
 }
 
 QTEST_MAIN(UiTests)

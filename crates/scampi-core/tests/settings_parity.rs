@@ -1,4 +1,22 @@
-use scampi_core::settings::{SavedTunnel, Settings, Theme, load, parse_legacy_ini, save};
+use scampi_core::settings::{
+    SavedTunnel, Settings, TerminalColors, Theme, load, parse_legacy_ini, save,
+};
+
+#[test]
+fn theme_ids_roundtrip() {
+    assert_eq!(Theme::parse("light"), Theme::Light);
+    assert_eq!(Theme::parse("catppuccin-mocha"), Theme::CatppuccinMocha);
+    assert_eq!(Theme::parse("catppuccin-latte"), Theme::CatppuccinLatte);
+    let settings = Settings {
+        theme: Theme::CatppuccinMocha,
+        ..Settings::default()
+    };
+    let text = toml::to_string_pretty(&settings).unwrap();
+    assert!(text.contains("theme = \"catppuccin-mocha\""));
+    let parsed: Settings = toml::from_str(&text).unwrap();
+    assert_eq!(parsed.theme, Theme::CatppuccinMocha);
+    assert_eq!(parsed.terminal_colors, TerminalColors::Standard);
+}
 
 #[test]
 fn legacy_sync_token_is_not_migrated_to_toml() {

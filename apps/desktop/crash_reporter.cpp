@@ -471,9 +471,8 @@ QString crashReportDirectory() {
     return QDir(base).filePath(QStringLiteral("Scampi/crashes"));
 }
 
-void setCrashReporterTheme(bool light) {
-    qputenv("SCAMPI_CRASH_THEME",
-            light ? QByteArrayLiteral("light") : QByteArrayLiteral("dark"));
+void setCrashReporterTheme(UiTheme theme) {
+    qputenv("SCAMPI_CRASH_THEME", themeId(theme).toUtf8());
 }
 
 void installCrashReporter() {
@@ -576,9 +575,8 @@ CrashDialogInvocation parseCrashDialogInvocation(int argc, char *argv[]) {
 }
 
 int runCrashDialog(const CrashDialogInvocation &invocation) {
-    const bool light =
-        qEnvironmentVariable("SCAMPI_CRASH_THEME") == QLatin1String("light");
-    const Palette &palette = light ? lattePalette() : mochaPalette();
+    const UiTheme theme = themeFromId(qEnvironmentVariable("SCAMPI_CRASH_THEME"));
+    const Palette &palette = paletteForTheme(theme);
     qApp->setStyleSheet(themeStylesheet(palette));
     CrashDialog dialog(invocation.reportPath, invocation.restartArgs, palette);
     dialog.exec();

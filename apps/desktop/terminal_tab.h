@@ -6,13 +6,13 @@
 #include <functional>
 
 #include "rust_bridge.h"
+#include "terminal_widget.h"
 #include "theme.h"
 
 class QFutureWatcherBase;
 class QTimer;
 class TerminalInfoBar;
 class TerminalStatsBar;
-class TerminalWidget;
 
 class TerminalTab : public QWidget {
     Q_OBJECT
@@ -32,6 +32,10 @@ public:
     ScampiSsh *sshHandle() const;
     // Group shown in the info bar as "group  /  name  (host)".
     void setConnectionGroup(const QString &group);
+    void setTerminalOptions(const TerminalOptions &options);
+    void setTerminalFont(const QFont &font);
+    void setColorSource(TerminalColorSource source, const QString &scheme = {});
+    void applyPalette(const Palette &palette);
 
 signals:
     void sessionEnded(const QString &reason);
@@ -50,7 +54,6 @@ private:
     // output and whether the call succeeded. False when there is no session.
     bool runRemote(const QString &command,
                    std::function<void(const QString &, bool)> done);
-    void applyPalette(const Palette &palette);
 
     TerminalWidget *m_terminal = nullptr;
     TerminalInfoBar *m_infoBar = nullptr;

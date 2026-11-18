@@ -10,8 +10,71 @@
 
 namespace {
 
+Palette makeDark() {
+    return Palette{
+        .name = QStringLiteral("Scuro"),
+        .base = QStringLiteral("#121212"),
+        .mantle = QStringLiteral("#1a1a1a"),
+        .crust = QStringLiteral("#0d0d0d"),
+        .text = QStringLiteral("#e8e8e8"),
+        .subtext0 = QStringLiteral("#a8a8a8"),
+        .overlay0 = QStringLiteral("#757575"),
+        .surface0 = QStringLiteral("#262626"),
+        .surface1 = QStringLiteral("#333333"),
+        .surface2 = QStringLiteral("#454545"),
+        .blue = QStringLiteral("#f0f0f0"),
+        .green = QStringLiteral("#6cc070"),
+        .red = QStringLiteral("#e05c5c"),
+        .yellow = QStringLiteral("#d0a840"),
+        .peach = QStringLiteral("#d08a50"),
+        .mauve = QStringLiteral("#a8a8a8"),
+        .lavender = QStringLiteral("#c0c0c0"),
+        .sky = QStringLiteral("#a0a0a0"),
+        .sapphire = QStringLiteral("#909090"),
+        .rosewater = QStringLiteral("#d8d8d8"),
+        .successBg = QStringLiteral("#1d2b1d"),
+        .hoverRow = QStringLiteral("#202020"),
+        .ansi = StandardAnsiColors,
+        .terminalForeground = 0xe8e8e8,
+        .terminalBackground = 0x121212,
+        .terminalCursor = 0xffffff,
+    };
+}
+
+Palette makeLight() {
+    return Palette{
+        .name = QStringLiteral("Chiaro"),
+        .base = QStringLiteral("#ffffff"),
+        .mantle = QStringLiteral("#f7f7f7"),
+        .crust = QStringLiteral("#ececec"),
+        .text = QStringLiteral("#1a1a1a"),
+        .subtext0 = QStringLiteral("#4a4a4a"),
+        .overlay0 = QStringLiteral("#808080"),
+        .surface0 = QStringLiteral("#e4e4e4"),
+        .surface1 = QStringLiteral("#d0d0d0"),
+        .surface2 = QStringLiteral("#bcbcbc"),
+        .blue = QStringLiteral("#111111"),
+        .green = QStringLiteral("#1a7f37"),
+        .red = QStringLiteral("#c62828"),
+        .yellow = QStringLiteral("#9a6700"),
+        .peach = QStringLiteral("#b35c00"),
+        .mauve = QStringLiteral("#444444"),
+        .lavender = QStringLiteral("#555555"),
+        .sky = QStringLiteral("#666666"),
+        .sapphire = QStringLiteral("#555555"),
+        .rosewater = QStringLiteral("#333333"),
+        .successBg = QStringLiteral("#e3f2e3"),
+        .hoverRow = QStringLiteral("#efefef"),
+        .ansi = StandardAnsiColors,
+        .terminalForeground = 0x1a1a1a,
+        .terminalBackground = 0xffffff,
+        .terminalCursor = 0x111111,
+    };
+}
+
 Palette makeMocha() {
     return Palette{
+        .name = QStringLiteral("Catppuccin Mocha"),
         .base = QStringLiteral("#1e1e2e"),
         .mantle = QStringLiteral("#181825"),
         .crust = QStringLiteral("#11111b"),
@@ -33,11 +96,20 @@ Palette makeMocha() {
         .rosewater = QStringLiteral("#f5e0dc"),
         .successBg = QStringLiteral("#1e3a2f"),
         .hoverRow = QStringLiteral("#2a2a3e"),
+        .ansi = {
+            0x45475a, 0xf38ba8, 0xa6e3a1, 0xf9e2af, 0x89b4fa, 0xcba6f7,
+            0x89dceb, 0xcdd6f4, 0x585b70, 0xf38ba8, 0xa6e3a1, 0xf9e2af,
+            0x89b4fa, 0xcba6f7, 0x89dceb, 0xcdd6f4,
+        },
+        .terminalForeground = 0xcdd6f4,
+        .terminalBackground = 0x11111b,
+        .terminalCursor = 0xf5e0dc,
     };
 }
 
 Palette makeLatte() {
     return Palette{
+        .name = QStringLiteral("Catppuccin Latte"),
         .base = QStringLiteral("#eff1f5"),
         .mantle = QStringLiteral("#e6e9ef"),
         .crust = QStringLiteral("#dce0e8"),
@@ -59,6 +131,14 @@ Palette makeLatte() {
         .rosewater = QStringLiteral("#dc8a78"),
         .successBg = QStringLiteral("#d5eadc"),
         .hoverRow = QStringLiteral("#e4e6ec"),
+        .ansi = {
+            0x5c5f77, 0xd20f39, 0x40a02b, 0xdf8e1d, 0x1e66f5, 0x8839ef,
+            0x179299, 0xacb0be, 0x6c6f85, 0xd20f39, 0x40a02b, 0xdf8e1d,
+            0x1e66f5, 0x8839ef, 0x179299, 0xbcc0cc,
+        },
+        .terminalForeground = 0x4c4f69,
+        .terminalBackground = 0xeff1f5,
+        .terminalCursor = 0xdc8a78,
     };
 }
 
@@ -119,6 +199,58 @@ QTreeWidget::item:hover:!selected {
 QTreeWidget::item:selected {
     background-color: @blue;
     color: @base;
+}
+QListWidget {
+    background-color: @mantle;
+    color: @text;
+    border: 1px solid @surface1;
+    border-radius: 6px;
+    outline: none;
+}
+QListWidget::item {
+    padding: 3px 8px;
+}
+QListWidget::item:hover:!selected {
+    background-color: @hoverRow;
+}
+QListWidget::item:selected {
+    background-color: @blue;
+    color: @base;
+}
+QScrollBar:vertical {
+    background: transparent;
+    width: 10px;
+    margin: 0;
+}
+QScrollBar::handle:vertical {
+    background-color: @surface2;
+    border-radius: 5px;
+    min-height: 24px;
+}
+QScrollBar::handle:vertical:hover {
+    background-color: @overlay0;
+}
+QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {
+    height: 0;
+}
+QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical {
+    background: transparent;
+}
+QScrollBar:horizontal {
+    background: transparent;
+    height: 10px;
+    margin: 0;
+}
+QScrollBar::handle:horizontal {
+    background-color: @surface2;
+    border-radius: 5px;
+    min-width: 24px;
+}
+QScrollBar::add-line:horizontal, QScrollBar::sub-line:horizontal {
+    width: 0;
+}
+QScrollBar::add-page:horizontal, QScrollBar::sub-page:horizontal {
+    background: transparent;
 }
 QLineEdit {
     background-color: @surface0;
@@ -244,6 +376,61 @@ const Palette &mochaPalette() {
 const Palette &lattePalette() {
     static const Palette palette = makeLatte();
     return palette;
+}
+
+const Palette &darkPalette() {
+    static const Palette palette = makeDark();
+    return palette;
+}
+
+const Palette &lightPalette() {
+    static const Palette palette = makeLight();
+    return palette;
+}
+
+const Palette &paletteForTheme(UiTheme theme) {
+    switch (theme) {
+    case UiTheme::Light:
+        return lightPalette();
+    case UiTheme::CatppuccinMocha:
+        return mochaPalette();
+    case UiTheme::CatppuccinLatte:
+        return lattePalette();
+    case UiTheme::Dark:
+        break;
+    }
+    return darkPalette();
+}
+
+QString themeId(UiTheme theme) {
+    switch (theme) {
+    case UiTheme::Light:
+        return QStringLiteral("light");
+    case UiTheme::CatppuccinMocha:
+        return QStringLiteral("catppuccin-mocha");
+    case UiTheme::CatppuccinLatte:
+        return QStringLiteral("catppuccin-latte");
+    case UiTheme::Dark:
+        break;
+    }
+    return QStringLiteral("dark");
+}
+
+UiTheme themeFromId(const QString &id) {
+    if (id.compare(QStringLiteral("light"), Qt::CaseInsensitive) == 0) {
+        return UiTheme::Light;
+    }
+    if (id.compare(QStringLiteral("catppuccin-mocha"), Qt::CaseInsensitive) == 0) {
+        return UiTheme::CatppuccinMocha;
+    }
+    if (id.compare(QStringLiteral("catppuccin-latte"), Qt::CaseInsensitive) == 0) {
+        return UiTheme::CatppuccinLatte;
+    }
+    return UiTheme::Dark;
+}
+
+bool themeIsLight(UiTheme theme) {
+    return theme == UiTheme::Light || theme == UiTheme::CatppuccinLatte;
 }
 
 QString themeStylesheet(const Palette &palette) {

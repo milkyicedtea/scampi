@@ -29,5 +29,6 @@
         <file alias="icons/wifi.svg">../../assets/icons/wifi.svg</file>
         <file>resources/fonts/Inter-Variable.ttf</file>
         <file>resources/fonts/JetBrainsMono-Variable.ttf</file>
+        <file>resources/fonts/JetBrainsMonoNerdFontMono-Regular.ttf</file>
     </qresource>
 </RCC>

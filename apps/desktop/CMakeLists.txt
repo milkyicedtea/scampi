@@ -41,6 +41,10 @@ add_executable(scampi
     terminal_widget.h
     terminal_tab.cpp
     terminal_tab.h
+    terminal_schemes.cpp
+    terminal_schemes.h
+    terminal_scheme_dialog.cpp
+    terminal_scheme_dialog.h
     crash_dialog.cpp
     crash_dialog.h
     crash_reporter.cpp
@@ -167,6 +171,10 @@ if(BUILD_TESTING)
         terminal_widget.h
         terminal_tab.cpp
         terminal_tab.h
+        terminal_schemes.cpp
+        terminal_schemes.h
+        terminal_scheme_dialog.cpp
+        terminal_scheme_dialog.h
         crash_dialog.cpp
         crash_dialog.h
         crash_reporter.cpp

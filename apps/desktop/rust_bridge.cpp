@@ -220,6 +220,14 @@ SettingsRecord loadSettings() {
     if (record.theme.isEmpty()) {
         record.theme = QStringLiteral("dark");
     }
+    record.terminalColors = text(settings, "terminal_colors");
+    if (record.terminalColors.isEmpty()) {
+        record.terminalColors = QStringLiteral("standard");
+    }
+    record.terminalScheme = text(settings, "terminal_scheme");
+    record.terminalFont = text(settings, "terminal_font");
+    record.terminalFontSize =
+        static_cast<int>(integer(settings, "terminal_font_size", 11));
     record.windowWidth = static_cast<int>(integer(settings, "window_width", 1200));
     record.windowHeight = static_cast<int>(integer(settings, "window_height", 800));
     record.confirmDelete = boolean(settings, "confirm_delete");

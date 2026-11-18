@@ -17,6 +17,18 @@ class QFutureWatcherBase;
 class QInputMethodEvent;
 class QTimer;
 
+enum class TerminalColorSource {
+    Standard,
+    Theme,
+    Scheme,
+};
+
+struct TerminalOptions {
+    QFont font;
+    TerminalColorSource colors = TerminalColorSource::Standard;
+    QString scheme;
+};
+
 class TerminalWidget : public QWidget {
     Q_OBJECT
 
@@ -33,6 +45,10 @@ public:
     bool isConnected() const;
     qint64 sessionStartedAt() const;
     ScampiSsh *sshHandle() const;
+    void setTerminalOptions(const TerminalOptions &options);
+    void setTerminalFont(const QFont &font);
+    void setColorSource(TerminalColorSource source, const QString &scheme = {});
+    void applyPalette(const Palette &palette);
 
 signals:
     void sessionEnded(const QString &reason);
@@ -100,6 +116,8 @@ private:
     JumpHostRecord m_jump;
     Palette m_palette;
     QFont m_font;
+    TerminalColorSource m_colorSource = TerminalColorSource::Standard;
+    QString m_scheme;
     QTimer *m_timer = nullptr;
     ScampiTerminal *m_terminal = nullptr;
     ScampiSsh *m_ssh = nullptr;

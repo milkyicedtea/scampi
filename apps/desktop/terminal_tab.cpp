@@ -575,10 +575,24 @@ void TerminalTab::setConnectionGroup(const QString &group) {
     m_infoBar->setGroup(group);
 }
 
+void TerminalTab::setTerminalOptions(const TerminalOptions &options) {
+    m_terminal->setTerminalOptions(options);
+}
+
+void TerminalTab::setTerminalFont(const QFont &font) {
+    m_terminal->setTerminalFont(font);
+}
+
+void TerminalTab::setColorSource(TerminalColorSource source,
+                                 const QString &scheme) {
+    m_terminal->setColorSource(source, scheme);
+}
+
 void TerminalTab::applyPalette(const Palette &palette) {
     m_palette = palette;
     m_infoBar->applyTheme(palette);
     m_statsBar->applyTheme(palette);
+    m_terminal->applyPalette(palette);
 }
 
 void TerminalTab::startPolling() {

@@ -102,6 +102,10 @@ struct SavedTunnelRecord {
 
 struct SettingsRecord {
     QString theme = QStringLiteral("dark");
+    QString terminalColors = QStringLiteral("standard");
+    QString terminalScheme;
+    QString terminalFont;
+    int terminalFontSize = 11;
     int windowWidth = 1200;
     int windowHeight = 800;
     QVector<int> splitterSizes{280, 920};

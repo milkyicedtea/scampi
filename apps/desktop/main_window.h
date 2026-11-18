@@ -10,6 +10,7 @@
 #include "toast.h"
 
 class QAction;
+class QActionGroup;
 class QLabel;
 class QProcess;
 class QPushButton;
@@ -37,6 +38,12 @@ private:
     void setupMenus();
     void setupStatusBar();
     void applyTheme();
+    void setThemeId(UiTheme theme);
+    void toggleLightDark();
+    void chooseTerminalFont();
+    void chooseTerminalScheme();
+    void applyTerminalColors();
+    void syncColorActions();
     void openConnection(qint64 id, bool restoring = false);
     void promptForPassphrase(TerminalTab *terminal, const QString &keyPath,
                              bool jumpHost);
@@ -93,12 +100,15 @@ private:
     QLabel *m_sessionLabel = nullptr;
     QPushButton *m_themeButton = nullptr;
     QPushButton *m_tailscaleButton = nullptr;
-    QAction *m_lightThemeAction = nullptr;
+    UiTheme m_theme = UiTheme::Dark;
+    QActionGroup *m_themeActions = nullptr;
+    QAction *m_standardColorsAction = nullptr;
+    QAction *m_themeColorsAction = nullptr;
+    QAction *m_schemeColorsAction = nullptr;
     Snapshot m_snapshot;
     SettingsRecord m_settings;
     QString m_databasePath;
     Palette m_palette;
-    bool m_light = false;
     ScampiReachability *m_reachability = nullptr;
     QTimer *m_reachabilityTimer = nullptr;
     QTimer *m_networkTimer = nullptr;
