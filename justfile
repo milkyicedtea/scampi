@@ -1,25 +1,34 @@
 # Scampi developer tasks (Rust workspace + Qt desktop).
 #
 # `just` lists the recipes: fmt, lint, test, build, run, everything, loc,
-# duplicates. Only the Rust workspace is formatted/linted: the C++ sources have
-# no .clang-format, so there is no formatter to run on them.
+# duplicates.
 
 set shell := ["bash", "-euo", "pipefail", "-c"]
 
 build_dir := "build"
+clang_dir := "build-clang"
 
 # List the recipes.
 [private]
 default:
     @just --list
 
-# Format the Rust workspace in place.
+# Format the Rust workspace and the Qt sources in place.
 fmt:
     cargo fmt --all
+    clang-format -i apps/desktop/*.cpp apps/desktop/*.h
 
-# Lint every workspace target; warnings are errors.
-lint:
+# Lint Rust (warnings are errors) and the Qt sources.
+lint: configure-clang
     cargo clippy --workspace --all-targets -- -D warnings
+    run-clang-tidy -p {{clang_dir}} -j"$(nproc)" -quiet '/apps/desktop/[^/]+\.cpp$'
+
+# Compile database for clang-tidy. It needs a clang configure because Qt's CMake
+# adds GCC-only flags (-mno-direct-extern-access) that clang-tidy rejects; the
+# real build keeps using GCC.
+configure-clang:
+    cmake -S . -B {{clang_dir}} -DCMAKE_CXX_COMPILER=clang++ \
+        -DCMAKE_EXPORT_COMPILE_COMMANDS=ON -DCMAKE_BUILD_TYPE=Debug
 
 # Run the Rust tests and the Qt UI tests (offscreen via CTest).
 test: build

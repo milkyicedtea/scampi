@@ -57,6 +57,7 @@ protected:
         const QFontMetricsF metrics(mono);
         const auto drawRun = [&](qreal &x, qreal baseline, const QString &text,
                                  const QColor &color) {
+        const auto drawRun = [&](qreal &x, qreal baseline, const QString &text, const QColor &color) {
             painter.setPen(color);
             painter.drawText(QPointF(x, baseline), text);
             x += metrics.horizontalAdvance(text);
@@ -72,6 +73,7 @@ protected:
         const qreal secondBaseline = firstBaseline + metrics.height();
         drawRun(x, secondBaseline, QStringLiteral("drwxr-xr-x"),
                 colorOf(m_scheme->ansi[4]));
+        drawRun(x, secondBaseline, QStringLiteral("drwxr-xr-x"), colorOf(m_scheme->ansi[4]));
         drawRun(x, secondBaseline, QStringLiteral("  "), foreground);
         drawRun(x, secondBaseline, QStringLiteral("projects"), colorOf(m_scheme->ansi[2]));
         drawRun(x, secondBaseline, QStringLiteral("  notes.txt"), foreground);
@@ -90,10 +92,9 @@ private:
     const TerminalScheme *m_scheme = nullptr;
 };
 
-TerminalSchemeDialog::TerminalSchemeDialog(const Palette &palette,
-                                           const QString &current,
-                                           QWidget *parent)
-    : QDialog(parent), m_palette(palette) {
+TerminalSchemeDialog::TerminalSchemeDialog(const Palette &palette, const QString &current, QWidget *parent)
+    : QDialog(parent)
+    , m_palette(palette) {
     setWindowTitle(QStringLiteral("Schema colori del terminale"));
     resize(640, 480);
 
@@ -186,7 +187,9 @@ void TerminalSchemeDialog::updatePreview() {
     } else {
         m_schemeLabel->setText(
             QStringLiteral("%1 — %2").arg(scheme->name, scheme->author));
+        m_schemeLabel->setText(QStringLiteral("%1 — %2").arg(scheme->name, scheme->author));
     }
     m_schemeLabel->setStyleSheet(
         QStringLiteral("color: %1; font-size: 11px;").arg(m_palette.overlay0));
+    m_schemeLabel->setStyleSheet(QStringLiteral("color: %1; font-size: 11px;").arg(m_palette.overlay0));
 }

@@ -1,0 +1,16 @@
+# Style used by Scampi's Qt sources: 4-space indents, 80 columns, attached
+# braces, `Type *name` / `Type &name`, includes kept in their manual grouping.
+# Based on WebKit with the options that differ from the existing code.
+BasedOnStyle: WebKit
+IndentWidth: 4
+ColumnLimit: 120
+BreakBeforeBraces: Attach
+PointerAlignment: Right
+Cpp11BracedListStyle: true
+BreakBeforeBinaryOperators: None
+AlignAfterOpenBracket: Align
+BinPackArguments: true
+BinPackParameters: true
+SpaceBeforeCpp11BracedList: false
+IncludeBlocks: Preserve
+SortIncludes: Never

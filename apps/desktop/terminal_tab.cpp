@@ -585,6 +585,7 @@ void TerminalTab::setTerminalFont(const QFont &font) {
 
 void TerminalTab::setColorSource(TerminalColorSource source,
                                  const QString &scheme) {
+void TerminalTab::setColorSource(TerminalColorSource source, const QString &scheme) {
     m_terminal->setColorSource(source, scheme);
 }
 

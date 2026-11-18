@@ -118,10 +118,10 @@ struct TerminalPaletteSpec {
 TerminalPaletteSpec terminalPaletteSpec(TerminalColorSource source,
                                         const QString &schemeName,
                                         const Palette &palette) {
+TerminalPaletteSpec terminalPaletteSpec(TerminalColorSource source, const QString &schemeName, const Palette &palette) {
     switch (source) {
     case TerminalColorSource::Theme:
-        return TerminalPaletteSpec{palette.ansi, palette.terminalForeground,
-                                   palette.terminalBackground,
+        return TerminalPaletteSpec{palette.ansi, palette.terminalForeground, palette.terminalBackground,
                                    palette.terminalCursor};
     case TerminalColorSource::Scheme:
         if (const TerminalScheme *scheme = findTerminalScheme(schemeName)) {
@@ -356,6 +356,7 @@ TerminalWidget::TerminalWidget(const ConnectionRecord &connection,
 
     const TerminalPaletteSpec colors =
         terminalPaletteSpec(TerminalColorSource::Standard, QString(), m_palette);
+    const TerminalPaletteSpec colors = terminalPaletteSpec(TerminalColorSource::Standard, QString(), m_palette);
     m_terminalBackground = colors.background;
     m_terminalCursor = colors.cursor;
     m_terminal = scampi_terminal_new_with_palette(
@@ -596,10 +597,12 @@ void TerminalWidget::setTerminalFont(const QFont &font) {
 
 void TerminalWidget::setColorSource(TerminalColorSource source,
                                     const QString &scheme) {
+void TerminalWidget::setColorSource(TerminalColorSource source, const QString &scheme) {
     m_colorSource = source;
     m_scheme = source == TerminalColorSource::Scheme ? scheme : QString();
     const TerminalPaletteSpec palette =
         terminalPaletteSpec(m_colorSource, m_scheme, m_palette);
+    const TerminalPaletteSpec palette = terminalPaletteSpec(m_colorSource, m_scheme, m_palette);
     m_terminalBackground = palette.background;
     m_terminalCursor = palette.cursor;
     if (m_terminal != nullptr) {
