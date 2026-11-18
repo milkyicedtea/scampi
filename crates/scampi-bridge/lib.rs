@@ -88,6 +88,10 @@ struct SettingsDto {
 #[derive(Debug, Deserialize)]
 struct SettingsPatch {
     theme: Option<String>,
+    terminal_colors: Option<String>,
+    terminal_scheme: Option<String>,
+    terminal_font: Option<String>,
+    terminal_font_size: Option<u32>,
     window_width: Option<u32>,
     window_height: Option<u32>,
     splitter_sizes: Option<Vec<u32>>,
@@ -374,11 +378,23 @@ pub extern "C" fn scampi_settings_patch(patch_json: *const c_char) -> i32 {
         }
     };
     if let Some(theme) = patch.theme {
-        settings.theme = if theme.eq_ignore_ascii_case("light") {
-            scampi_core::settings::Theme::Light
-        } else {
-            scampi_core::settings::Theme::Dark
+        settings.theme = scampi_core::settings::Theme::parse(&theme);
+    }
+    if let Some(colors) = patch.terminal_colors {
+        settings.terminal_colors = match colors.trim().to_ascii_lowercase().as_str() {
+            "theme" => scampi_core::settings::TerminalColors::Theme,
+            "scheme" => scampi_core::settings::TerminalColors::Scheme,
+            _ => scampi_core::settings::TerminalColors::Standard,
         };
+    }
+    if let Some(scheme) = patch.terminal_scheme {
+        settings.terminal_scheme = scheme;
+    }
+    if let Some(font) = patch.terminal_font {
+        settings.terminal_font = font;
+    }
+    if let Some(size) = patch.terminal_font_size {
+        settings.terminal_font_size = size.clamp(6, 48);
     }
     if let Some(value) = patch.window_width {
         settings.window_width = value;
@@ -1490,6 +1506,31 @@ pub unsafe extern "C" fn scampi_terminal_new_with_palette(
     Box::into_raw(Box::new(ScampiTerminal {
         session: TerminalSession::with_palette(cols as usize, rows as usize, palette),
     }))
+}
+
+/// Replace the fallback palette of a live terminal.
+///
+/// # Safety
+/// `ansi` must point to at least 16 readable `u32` values, or be null.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn scampi_terminal_set_palette(
+    handle: *mut ScampiTerminal,
+    ansi: *const u32,
+    foreground: u32,
+    background: u32,
+    cursor: u32,
+) {
+    if handle.is_null() || ansi.is_null() {
+        return;
+    }
+    let colors = unsafe { slice::from_raw_parts(ansi, 16) };
+    let terminal = unsafe { &mut *handle };
+    let mut palette = terminal.session.palette();
+    palette.ansi.copy_from_slice(colors);
+    palette.foreground = foreground;
+    palette.background = background;
+    palette.cursor = cursor;
+    terminal.session.set_palette(palette);
 }
 
 #[unsafe(no_mangle)]

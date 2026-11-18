@@ -1,0 +1,8 @@
+{
+  "name": "cyberpunk",
+  "author": "",
+  "ansi": ["#000000", "#ff7092", "#00fbac", "#fffa6a", "#00bfff", "#df95ff", "#86cbfe", "#ffffff", "#000000", "#ff8aa4", "#21f6bc", "#fff787", "#1bccfd", "#e6aefe", "#99d6fc", "#ffffff"],
+  "foreground": "#e6e6e6",
+  "background": "#332a57",
+  "cursor": "#21f6bc"
+}

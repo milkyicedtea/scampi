@@ -1,0 +1,8 @@
+{
+  "name": "Atelier Cave Light (base16)",
+  "author": "Bram de Haan (http://atelierbramdehaan.nl)",
+  "ansi": ["#efecf4", "#be4678", "#2a9292", "#a06e3b", "#576ddb", "#955ae7", "#398bc6", "#585260", "#7e7887", "#be4678", "#2a9292", "#a06e3b", "#576ddb", "#955ae7", "#398bc6", "#19171c"],
+  "foreground": "#585260",
+  "background": "#efecf4",
+  "cursor": "#585260"
+}

@@ -1,0 +1,8 @@
+{
+  "name": "Dracula (Gogh)",
+  "author": "",
+  "ansi": ["#44475a", "#ff5555", "#50fa7b", "#ffb86c", "#8be9fd", "#bd93f9", "#ff79c6", "#f8f8f2", "#000000", "#ff5555", "#50fa7b", "#ffb86c", "#8be9fd", "#bd93f9", "#ff79c6", "#ffffff"],
+  "foreground": "#f8f8f2",
+  "background": "#282a36",
+  "cursor": "#f8f8f2"
+}

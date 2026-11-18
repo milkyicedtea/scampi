@@ -1,0 +1,8 @@
+{
+  "name": "midnight-in-mojave",
+  "author": "",
+  "ansi": ["#1e1e1e", "#ff453a", "#32d74b", "#ffd60a", "#0a84ff", "#bf5af2", "#5ac8fa", "#ffffff", "#1e1e1e", "#ff453a", "#32d74b", "#ffd60a", "#0a84ff", "#bf5af2", "#5ac8fa", "#ffffff"],
+  "foreground": "#ffffff",
+  "background": "#1e1e1e",
+  "cursor": "#32d74b"
+}

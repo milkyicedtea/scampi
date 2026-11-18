@@ -1,0 +1,8 @@
+{
+  "name": "One Dark (Gogh)",
+  "author": "",
+  "ansi": ["#000000", "#e06c75", "#98c379", "#d19a66", "#61afef", "#c678dd", "#56b6c2", "#abb2bf", "#5c6370", "#e06c75", "#98c379", "#d19a66", "#61afef", "#c678dd", "#56b6c2", "#fffefe"],
+  "foreground": "#5c6370",
+  "background": "#1e2127",
+  "cursor": "#5c6370"
+}

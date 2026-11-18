@@ -1,0 +1,8 @@
+{
+  "name": "Horizon Light (base16)",
+  "author": "Michaël Ball (http://github.com/michael-ball/)",
+  "ansi": ["#fdf0ed", "#e95678", "#29d398", "#fadad1", "#26bbd9", "#ee64ac", "#59e1e3", "#403c3d", "#bdb3b1", "#e95678", "#29d398", "#fadad1", "#26bbd9", "#ee64ac", "#59e1e3", "#201c1d"],
+  "foreground": "#403c3d",
+  "background": "#fdf0ed",
+  "cursor": "#403c3d"
+}

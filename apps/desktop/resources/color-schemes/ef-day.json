@@ -1,0 +1,8 @@
+{
+  "name": "Ef-Day",
+  "author": "anhsirk0",
+  "ansi": ["#f2e9db", "#ba2d2f", "#007a0a", "#a45a22", "#375cc6", "#ca3e54", "#3f60af", "#584141", "#c9c0b8", "#cf2f4f", "#0f7f5f", "#aa4f30", "#265fbf", "#8448aa", "#0f7b8f", "#63728f"],
+  "foreground": "#584141",
+  "background": "#fff5ea",
+  "cursor": "#cf1f00"
+}

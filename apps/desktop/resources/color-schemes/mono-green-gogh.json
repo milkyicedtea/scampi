@@ -1,0 +1,8 @@
+{
+  "name": "Mono Green (Gogh)",
+  "author": "",
+  "ansi": ["#034000", "#0bff00", "#0bff00", "#0bff00", "#0bff00", "#0bff00", "#0bff00", "#0bff00", "#0bff00", "#0bff00", "#0bff00", "#0bff00", "#0bff00", "#0bff00", "#0bff00", "#0bff00"],
+  "foreground": "#0bff00",
+  "background": "#022b00",
+  "cursor": "#0bff00"
+}

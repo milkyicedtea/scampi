@@ -1,0 +1,8 @@
+{
+  "name": "Atelier Savanna (base16)",
+  "author": "Bram de Haan (http://atelierbramdehaan.nl)",
+  "ansi": ["#171c19", "#b16139", "#489963", "#a07e3b", "#478c90", "#55859b", "#1c9aa0", "#87928a", "#5f6d64", "#b16139", "#489963", "#a07e3b", "#478c90", "#55859b", "#1c9aa0", "#ecf4ee"],
+  "foreground": "#87928a",
+  "background": "#171c19",
+  "cursor": "#87928a"
+}

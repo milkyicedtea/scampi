@@ -1,0 +1,8 @@
+{
+  "name": "Materia (base16)",
+  "author": "Defman21",
+  "ansi": ["#263238", "#ec5f67", "#8bd649", "#ffcc00", "#89ddff", "#82aaff", "#80cbc4", "#cdd3de", "#707880", "#ec5f67", "#8bd649", "#ffcc00", "#89ddff", "#82aaff", "#80cbc4", "#ffffff"],
+  "foreground": "#cdd3de",
+  "background": "#263238",
+  "cursor": "#cdd3de"
+}

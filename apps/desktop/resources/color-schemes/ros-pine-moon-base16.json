@@ -1,0 +1,8 @@
+{
+  "name": "Rosé Pine Moon (base16)",
+  "author": "Emilia Dunfelt <edun@dunfelt.se>",
+  "ansi": ["#232136", "#eb6f92", "#3e8fb0", "#ea9a97", "#c4a7e7", "#f6c177", "#9ccfd8", "#e0def4", "#6e6a86", "#eb6f92", "#3e8fb0", "#ea9a97", "#c4a7e7", "#f6c177", "#9ccfd8", "#56526e"],
+  "foreground": "#e0def4",
+  "background": "#232136",
+  "cursor": "#e0def4"
+}

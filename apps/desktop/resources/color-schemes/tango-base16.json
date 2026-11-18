@@ -1,0 +1,8 @@
+{
+  "name": "Tango (base16)",
+  "author": "@Schnouki, based on the Tango Desktop Project",
+  "ansi": ["#2e3436", "#cc0000", "#4e9a06", "#c4a000", "#3465a4", "#75507b", "#06989a", "#d3d7cf", "#555753", "#cc0000", "#4e9a06", "#c4a000", "#3465a4", "#75507b", "#06989a", "#eeeeec"],
+  "foreground": "#d3d7cf",
+  "background": "#2e3436",
+  "cursor": "#d3d7cf"
+}

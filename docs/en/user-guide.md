@@ -175,7 +175,14 @@ Supported terminal behaviour includes:
 - drag-and-drop upload to the current SFTP directory, with the configured size
   and filename limits
 - optional tmux session creation and reconnect
-- terminal themes applied to new sessions
+- ANSI colors from the standard xterm palette by default, from the active UI
+  theme, or from one of the ~1000 bundled terminal schemes
+  (View > Terminale > Colori > Schema colori…); colors set by the remote
+  through OSC 4/10/11 always take precedence
+- terminal font chosen from View > Terminale > Carattere; Nerd Font icons,
+  Powerline separators and Material Design glyphs render out of the box through
+  the bundled JetBrainsMono Nerd Font Mono fallback (no font installation
+  needed)
 
 The terminal engine is native (`alacritty_terminal`), not an embedded browser.
 
@@ -258,9 +265,10 @@ scampi-cli settings
 scampi-cli paths
 ```
 
-Settings include theme, window size, splitter sizes, delete confirmation,
-Bitwarden URL/email/SSL verification, SSH keepalive and legacy algorithm
-options, collapsed groups, managed keys, and saved tunnels.
+Settings include theme, terminal color source and scheme, terminal font family
+and size, window size, splitter sizes, delete confirmation, Bitwarden URL/email/SSL
+verification, SSH keepalive and legacy algorithm options, collapsed groups,
+managed keys, and saved tunnels.
 
 Logs are written under the Scampi data directory. Secrets are never logged.
 

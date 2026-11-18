@@ -1,0 +1,8 @@
+{
+  "name": "Edge Light (base16)",
+  "author": "cjayross (https://github.com/cjayross)",
+  "ansi": ["#fafafa", "#db7070", "#7c9f4b", "#d69822", "#6587bf", "#b870ce", "#509c93", "#5e646f", "#5e646f", "#db7070", "#7c9f4b", "#d69822", "#6587bf", "#b870ce", "#509c93", "#5e646f"],
+  "foreground": "#5e646f",
+  "background": "#fafafa",
+  "cursor": "#5e646f"
+}

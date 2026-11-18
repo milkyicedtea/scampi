@@ -1,0 +1,8 @@
+{
+  "name": "Laserwave (Gogh)",
+  "author": "",
+  "ansi": ["#39243a", "#eb64b9", "#afd686", "#feae87", "#40b4c4", "#b381c5", "#215969", "#91889b", "#716485", "#fc2377", "#50fa7b", "#ffe261", "#74dfc4", "#6d75e0", "#b4dce7", "#ffffff"],
+  "foreground": "#e0e0e0",
+  "background": "#1f1926",
+  "cursor": "#c7c7c7"
+}

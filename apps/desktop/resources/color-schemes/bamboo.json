@@ -1,0 +1,8 @@
+{
+  "name": "Bamboo",
+  "author": "Riley Bruins",
+  "ansi": ["#1c1e1b", "#e75a7c", "#8fb573", "#dbb651", "#57a5e5", "#aaaaff", "#70c2be", "#f1e9d2", "#5b5e5a", "#e75a7c", "#8fb573", "#dbb651", "#57a5e5", "#aaaaff", "#70c2be", "#fff8f0"],
+  "foreground": "#f1e9d2",
+  "background": "#252623",
+  "cursor": "#fff8f0"
+}

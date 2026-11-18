@@ -1,0 +1,8 @@
+{
+  "name": "Shades of Purple (base16)",
+  "author": "Iolar Demartini Junior (http://github.com/demartini) based on Shades of Purple Theme (https://github.com/ahmadawais/shades-of-purple-vscode).",
+  "ansi": ["#1e1e3f", "#d90429", "#3ad900", "#ffe700", "#6943ff", "#ff2c70", "#00c5c7", "#c7c7c7", "#808080", "#d90429", "#3ad900", "#ffe700", "#6943ff", "#ff2c70", "#00c5c7", "#ffffff"],
+  "foreground": "#c7c7c7",
+  "background": "#1e1e3f",
+  "cursor": "#c7c7c7"
+}

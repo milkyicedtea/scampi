@@ -1,0 +1,8 @@
+{
+  "name": "Summer Pop (Gogh)",
+  "author": "",
+  "ansi": ["#666666", "#ff1e8e", "#8eff1e", "#fffb00", "#1e8eff", "#e500e5", "#00e5e5", "#e5e5e5", "#666666", "#ff1e8e", "#8eff1e", "#fffb00", "#1e8eff", "#e500e5", "#00e5e5", "#e5e5e5"],
+  "foreground": "#ffffff",
+  "background": "#272822",
+  "cursor": "#ffffff"
+}

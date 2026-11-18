@@ -1,0 +1,8 @@
+{
+  "name": "Butrin (Gogh)",
+  "author": "",
+  "ansi": ["#8c7e78", "#e68a8a", "#99cc99", "#fad7a0", "#6699cc", "#c8a2c8", "#6fc3b2", "#e2cebe", "#bfaca4", "#f2b1b1", "#b2d8b2", "#f7dcb4", "#87cefa", "#d8bfd8", "#64dbdb", "#f2f2f2"],
+  "foreground": "#f2f2f2",
+  "background": "#4b3b3c",
+  "cursor": "#e39d93"
+}

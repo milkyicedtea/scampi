@@ -11,11 +11,33 @@ use crate::error::Result;
 use crate::paths::backup_file;
 
 #[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "lowercase")]
+#[serde(rename_all = "kebab-case")]
 pub enum Theme {
     #[default]
     Dark,
     Light,
+    CatppuccinMocha,
+    CatppuccinLatte,
+}
+
+impl Theme {
+    pub fn parse(value: &str) -> Self {
+        match value.trim().to_ascii_lowercase().as_str() {
+            "light" => Self::Light,
+            "catppuccin-mocha" | "mocha" => Self::CatppuccinMocha,
+            "catppuccin-latte" | "latte" => Self::CatppuccinLatte,
+            _ => Self::Dark,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum TerminalColors {
+    #[default]
+    Standard,
+    Theme,
+    Scheme,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
@@ -31,6 +53,10 @@ pub struct SavedTunnel {
 #[serde(default)]
 pub struct Settings {
     pub theme: Theme,
+    pub terminal_colors: TerminalColors,
+    pub terminal_scheme: String,
+    pub terminal_font: String,
+    pub terminal_font_size: u32,
     pub window_width: u32,
     pub window_height: u32,
     pub splitter_sizes: Vec<u32>,
@@ -51,6 +77,10 @@ impl Default for Settings {
     fn default() -> Self {
         Self {
             theme: Theme::Dark,
+            terminal_colors: TerminalColors::Standard,
+            terminal_scheme: String::new(),
+            terminal_font: String::new(),
+            terminal_font_size: 11,
             window_width: 1200,
             window_height: 800,
             splitter_sizes: vec![280, 920],
@@ -152,12 +182,19 @@ pub fn parse_legacy_ini(text: &str) -> Settings {
         let value = value.as_ref();
 
         match key {
-            "theme" => {
-                settings.theme = if value.eq_ignore_ascii_case("light") {
-                    Theme::Light
-                } else {
-                    Theme::Dark
+            "theme" => settings.theme = Theme::parse(value),
+            "terminal_colors" => {
+                settings.terminal_colors = match value.trim().to_ascii_lowercase().as_str() {
+                    "theme" => TerminalColors::Theme,
+                    "scheme" => TerminalColors::Scheme,
+                    _ => TerminalColors::Standard,
                 };
+            }
+            "terminal_scheme" => settings.terminal_scheme = value.to_owned(),
+            "terminal_font" => settings.terminal_font = value.to_owned(),
+            "terminal_font_size" => {
+                set_u32(&mut settings.terminal_font_size, key, value);
+                settings.terminal_font_size = settings.terminal_font_size.clamp(6, 48);
             }
             "window_width" => set_u32(&mut settings.window_width, key, value),
             "window_height" => set_u32(&mut settings.window_height, key, value),

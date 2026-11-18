@@ -1,0 +1,8 @@
+{
+  "name": "Foxnightly (Gogh)",
+  "author": "",
+  "ansi": ["#2a2a2e", "#b98eff", "#ff7de9", "#729fcf", "#66a05b", "#75507b", "#acacae", "#ffffff", "#a40000", "#bf4040", "#66a05b", "#ffb86c", "#729fcf", "#8f5902", "#c4a000", "#5c3566"],
+  "foreground": "#d7d7db",
+  "background": "#2a2a2e",
+  "cursor": "#d7d7db"
+}

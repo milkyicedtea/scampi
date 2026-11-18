@@ -1,0 +1,8 @@
+{
+  "name": "Windows 10 Light (base16)",
+  "author": "Fergus Collins (https://github.com/C-Fergus)",
+  "ansi": ["#f2f2f2", "#c50f1f", "#13a10e", "#c19c00", "#0037da", "#881798", "#3a96dd", "#767676", "#cccccc", "#c50f1f", "#13a10e", "#c19c00", "#0037da", "#881798", "#3a96dd", "#0c0c0c"],
+  "foreground": "#767676",
+  "background": "#f2f2f2",
+  "cursor": "#767676"
+}

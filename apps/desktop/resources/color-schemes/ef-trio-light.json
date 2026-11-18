@@ -1,0 +1,8 @@
+{
+  "name": "Ef-Trio-Light",
+  "author": "anhsirk0",
+  "ansi": ["#ebe7f1", "#c3303a", "#057800", "#a45f22", "#375cd6", "#ad45ba", "#1f6fbf", "#4f3363", "#c3c0c9", "#c01f5f", "#007f6f", "#b65050", "#065fbf", "#705ae3", "#0f7a9d", "#786e74"],
+  "foreground": "#4f3363",
+  "background": "#f8f5ff",
+  "cursor": "#4f45ff"
+}

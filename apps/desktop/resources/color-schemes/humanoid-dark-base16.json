@@ -1,0 +1,8 @@
+{
+  "name": "Humanoid dark (base16)",
+  "author": "Thomas (tasmo) Friese",
+  "ansi": ["#232629", "#f11235", "#02d849", "#ffb627", "#00a6fb", "#f15ee3", "#0dd9d6", "#f8f8f2", "#60615d", "#f11235", "#02d849", "#ffb627", "#00a6fb", "#f15ee3", "#0dd9d6", "#fcfcfc"],
+  "foreground": "#f8f8f2",
+  "background": "#232629",
+  "cursor": "#f8f8f2"
+}

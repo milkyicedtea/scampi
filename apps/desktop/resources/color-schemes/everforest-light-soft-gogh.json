@@ -1,0 +1,8 @@
+{
+  "name": "Everforest Light Soft (Gogh)",
+  "author": "",
+  "ansi": ["#5c6a72", "#f85552", "#8da101", "#dfa000", "#3a94c5", "#df69ba", "#35a77c", "#dfddc8", "#3a464c", "#e67e80", "#a7c080", "#dbbc7f", "#7fbbb3", "#d699b6", "#83c092", "#d3c6aa"],
+  "foreground": "#5c6a72",
+  "background": "#f3ead3",
+  "cursor": "#5c6a72"
+}

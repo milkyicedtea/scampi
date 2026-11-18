@@ -1,0 +1,8 @@
+{
+  "name": "Material Palenight (base16)",
+  "author": "Nate Peterson",
+  "ansi": ["#292d3e", "#f07178", "#c3e88d", "#ffcb6b", "#82aaff", "#c792ea", "#89ddff", "#959dcb", "#676e95", "#f07178", "#c3e88d", "#ffcb6b", "#82aaff", "#c792ea", "#89ddff", "#ffffff"],
+  "foreground": "#959dcb",
+  "background": "#292d3e",
+  "cursor": "#959dcb"
+}

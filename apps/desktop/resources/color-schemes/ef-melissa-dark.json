@@ -1,0 +1,8 @@
+{
+  "name": "Ef-Melissa-Dark",
+  "author": "anhsirk0",
+  "ansi": ["#483426", "#ff7f7f", "#6fd560", "#e4b53f", "#57aff6", "#f0aac5", "#6fcad0", "#e8e4b1", "#79665f", "#ff8f98", "#65d590", "#e7a06f", "#62cfef", "#c6a2fe", "#70e0cf", "#90918a"],
+  "foreground": "#e8e4b1",
+  "background": "#352718",
+  "cursor": "#f9cf7a"
+}

@@ -1,0 +1,8 @@
+{
+  "name": "Synthwave (Gogh)",
+  "author": "",
+  "ansi": ["#011627", "#fe4450", "#72f1b8", "#fede5d", "#03edf9", "#ff7edb", "#03edf9", "#ffffff", "#575656", "#fe4450", "#72f1b8", "#fede5d", "#03edf9", "#ff7edb", "#03edf9", "#ffffff"],
+  "foreground": "#ffffff",
+  "background": "#262335",
+  "cursor": "#03edf9"
+}

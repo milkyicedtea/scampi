@@ -1,0 +1,8 @@
+{
+  "name": "Ef-Deuteranopia-Dark",
+  "author": "anhsirk0",
+  "ansi": ["#121f34", "#cf8560", "#3faa26", "#aa9f32", "#3f90f0", "#b379bf", "#5faaef", "#ddddee", "#445165", "#cf7a7a", "#3fa672", "#bfaf7a", "#009fff", "#9f95ff", "#0db0ff", "#7f8797"],
+  "foreground": "#ddddee",
+  "background": "#000a1f",
+  "cursor": "#ffff00"
+}

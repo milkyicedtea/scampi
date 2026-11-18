@@ -1,0 +1,8 @@
+{
+  "name": "Kimber (base16)",
+  "author": "Mishka Nguyen (https://github.com/akhsiM)",
+  "ansi": ["#222222", "#c88c8c", "#99c899", "#d8b56d", "#537c9c", "#86cacd", "#78b4b4", "#dedee7", "#644646", "#c88c8c", "#99c899", "#d8b56d", "#537c9c", "#86cacd", "#78b4b4", "#ffffe6"],
+  "foreground": "#dedee7",
+  "background": "#222222",
+  "cursor": "#dedee7"
+}

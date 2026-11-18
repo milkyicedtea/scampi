@@ -1,0 +1,8 @@
+{
+  "name": "Horizon Dark (base16)",
+  "author": "Michaël Ball (http://github.com/michael-ball/)",
+  "ansi": ["#1c1e26", "#e95678", "#29d398", "#fac29a", "#26bbd9", "#ee64ac", "#59e1e3", "#cbced0", "#6f6f70", "#e95678", "#29d398", "#fac29a", "#26bbd9", "#ee64ac", "#59e1e3", "#e3e6ee"],
+  "foreground": "#cbced0",
+  "background": "#1c1e26",
+  "cursor": "#cbced0"
+}

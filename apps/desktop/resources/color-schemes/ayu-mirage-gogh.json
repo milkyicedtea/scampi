@@ -1,0 +1,8 @@
+{
+  "name": "Ayu Mirage (Gogh)",
+  "author": "",
+  "ansi": ["#1f2430", "#ff3333", "#bae67e", "#ffa759", "#73d0ff", "#d4bfff", "#95e6cb", "#cbccc6", "#707a8c", "#ff3333", "#bae67e", "#ffa759", "#73d0ff", "#d4bfff", "#95e6cb", "#cbccc6"],
+  "foreground": "#cbccc6",
+  "background": "#1f2430",
+  "cursor": "#ffcc66"
+}

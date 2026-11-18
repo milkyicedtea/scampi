@@ -3,6 +3,8 @@
 #include <QString>
 #include <QStringList>
 
+#include "theme.h"
+
 // Parsed form of the internal `--crash-dialog <report> -- <original args…>`
 // command line used when a fresh Scampi process shows the crash window.
 struct CrashDialogInvocation {
@@ -26,7 +28,7 @@ void installCrashReporter();
 
 // Keeps the crash dialog in the theme of the main window. Called from
 // MainWindow::applyTheme; affects the environment inherited by the dialog.
-void setCrashReporterTheme(bool light);
+void setCrashReporterTheme(UiTheme theme);
 
 // Directory where this run's crash report is written
 // (`<GenericDataLocation>/Scampi/crashes`, matching the Rust core).

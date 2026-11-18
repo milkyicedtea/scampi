@@ -1,0 +1,8 @@
+{
+  "name": "Modus-Vivendi-Tinted",
+  "author": "anhsirk0",
+  "ansi": ["#1d2235", "#ff5f59", "#44bc44", "#d0bc00", "#2fafff", "#feacd0", "#00d3d0", "#ffffff", "#4a4f69", "#ff7f9f", "#00c06f", "#dfaf7a", "#00bcff", "#b6a0ff", "#6ae4b9", "#989898"],
+  "foreground": "#ffffff",
+  "background": "#0d0e1c",
+  "cursor": "#ffffff"
+}

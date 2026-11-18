@@ -1,0 +1,8 @@
+{
+  "name": "Ibm 3270 (High Contrast) (Gogh)",
+  "author": "",
+  "ansi": ["#000000", "#ff0000", "#00ff00", "#ffff00", "#00bfff", "#ffc0cb", "#40e0d0", "#bebebe", "#414141", "#ffa500", "#98fb98", "#ffff00", "#0000cd", "#a020f0", "#aeeeee", "#ffffff"],
+  "foreground": "#fdfdfd",
+  "background": "#000000",
+  "cursor": "#fdfdfd"
+}

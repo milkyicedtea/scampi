@@ -1,0 +1,8 @@
+{
+  "name": "Peppermint (Gogh)",
+  "author": "",
+  "ansi": ["#353535", "#e64569", "#89d287", "#dab752", "#439ecf", "#d961dc", "#64aaaf", "#b3b3b3", "#535353", "#e4859a", "#a2cca1", "#e1e387", "#6fbbe2", "#e586e7", "#96dcda", "#dedede"],
+  "foreground": "#c7c7c7",
+  "background": "#000000",
+  "cursor": "#bbbbbb"
+}

@@ -1,0 +1,8 @@
+{
+  "name": "Windows NT Light (base16)",
+  "author": "Fergus Collins (https://github.com/C-Fergus)",
+  "ansi": ["#ffffff", "#800000", "#008000", "#808000", "#000080", "#800080", "#008080", "#808080", "#c0c0c0", "#800000", "#008000", "#808000", "#000080", "#800080", "#008080", "#000000"],
+  "foreground": "#808080",
+  "background": "#ffffff",
+  "cursor": "#808080"
+}

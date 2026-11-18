@@ -1,0 +1,8 @@
+{
+  "name": "Bamboo Multiplex",
+  "author": "Riley Bruins",
+  "ansi": ["#171f17", "#dc4f62", "#81af58", "#ceba49", "#409cdc", "#a09af8", "#68baae", "#ece1c0", "#5a5e5a", "#dc4f62", "#81af58", "#ceba49", "#409cdc", "#a09af8", "#68baae", "#fff8f0"],
+  "foreground": "#ece1c0",
+  "background": "#232923",
+  "cursor": "#fff8f0"
+}

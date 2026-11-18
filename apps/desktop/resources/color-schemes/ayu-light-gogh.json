@@ -1,0 +1,8 @@
+{
+  "name": "Ayu Light (Gogh)",
+  "author": "",
+  "ansi": ["#575f66", "#f51818", "#86b300", "#f2ae49", "#399ee6", "#a37acc", "#4cbf99", "#fafafa", "#8a9199", "#f51818", "#86b300", "#f2ae49", "#399ee6", "#a37acc", "#4cbf99", "#fafafa"],
+  "foreground": "#575f66",
+  "background": "#fafafa",
+  "cursor": "#ff9940"
+}

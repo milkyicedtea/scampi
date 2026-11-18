@@ -1,0 +1,8 @@
+{
+  "name": "Apprentice (base16)",
+  "author": "romainl",
+  "ansi": ["#262626", "#444444", "#ffffaf", "#87af87", "#8787af", "#5fafaf", "#87afd7", "#5f5f87", "#87875f", "#444444", "#ffffaf", "#87af87", "#8787af", "#5fafaf", "#87afd7", "#6c6c6c"],
+  "foreground": "#5f5f87",
+  "background": "#262626",
+  "cursor": "#5f5f87"
+}

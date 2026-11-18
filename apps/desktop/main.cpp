@@ -31,6 +31,8 @@ int main(int argc, char *argv[]) {
     QFontDatabase::addApplicationFont(QStringLiteral(":/resources/fonts/Inter-Variable.ttf"));
     QFontDatabase::addApplicationFont(
         QStringLiteral(":/resources/fonts/JetBrainsMono-Variable.ttf"));
+    QFontDatabase::addApplicationFont(
+        QStringLiteral(":/resources/fonts/JetBrainsMonoNerdFontMono-Regular.ttf"));
     app.setStyle(QStringLiteral("Fusion"));
 
     // A crashed process re-executes Scampi with `--crash-dialog <report> -- …`

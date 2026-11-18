@@ -107,6 +107,20 @@ impl TerminalPalette {
             cursor: 0xdc8a78,
         }
     }
+
+    /// Classic xterm colors, used when the terminal should not follow the UI
+    /// theme.
+    pub fn standard() -> Self {
+        Self {
+            ansi: [
+                0x000000, 0xcd0000, 0x00cd00, 0xcdcd00, 0x0000ee, 0xcd00cd, 0x00cdcd, 0xe5e5e5,
+                0x7f7f7f, 0xff0000, 0x00ff00, 0xffff00, 0x5c5cff, 0xff00ff, 0x00ffff, 0xffffff,
+            ],
+            foreground: 0xe5e5e5,
+            background: 0x000000,
+            cursor: 0xffffff,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -177,6 +191,12 @@ impl TerminalSession {
 
     pub fn palette(&self) -> TerminalPalette {
         self.palette
+    }
+
+    /// Replace the fallback palette. Colors already overridden by the remote
+    /// through OSC 4/10/11 stay in effect.
+    pub fn set_palette(&mut self, palette: TerminalPalette) {
+        self.palette = palette;
     }
 
     pub fn mode_bits(&self) -> u32 {
@@ -324,9 +344,12 @@ fn resolve_color(
         Color::Spec(rgb) => rgb_to_u32(rgb),
         Color::Named(named) => resolve_named(named, colors, palette),
         Color::Indexed(index) => {
+            // OSC 4 can override every palette entry, including 16-255.
+            if let Some(rgb) = colors[usize::from(index)] {
+                return rgb_to_u32(rgb);
+            }
             if index < ANSI_COLORS as u8 {
-                let named = named_from_index(index);
-                resolve_named(named, colors, palette)
+                resolve_named(named_from_index(index), colors, palette)
             } else {
                 indexed_to_u32(index)
             }
@@ -343,14 +366,22 @@ fn resolve_named(
         return rgb_to_u32(rgb);
     }
     match named {
-        NamedColor::Black | NamedColor::BrightBlack | NamedColor::DimBlack => palette.ansi[0],
-        NamedColor::Red | NamedColor::BrightRed | NamedColor::DimRed => palette.ansi[1],
-        NamedColor::Green | NamedColor::BrightGreen | NamedColor::DimGreen => palette.ansi[2],
-        NamedColor::Yellow | NamedColor::BrightYellow | NamedColor::DimYellow => palette.ansi[3],
-        NamedColor::Blue | NamedColor::BrightBlue | NamedColor::DimBlue => palette.ansi[4],
-        NamedColor::Magenta | NamedColor::BrightMagenta | NamedColor::DimMagenta => palette.ansi[5],
-        NamedColor::Cyan | NamedColor::BrightCyan | NamedColor::DimCyan => palette.ansi[6],
-        NamedColor::White | NamedColor::BrightWhite | NamedColor::DimWhite => palette.ansi[7],
+        NamedColor::Black | NamedColor::DimBlack => palette.ansi[0],
+        NamedColor::Red | NamedColor::DimRed => palette.ansi[1],
+        NamedColor::Green | NamedColor::DimGreen => palette.ansi[2],
+        NamedColor::Yellow | NamedColor::DimYellow => palette.ansi[3],
+        NamedColor::Blue | NamedColor::DimBlue => palette.ansi[4],
+        NamedColor::Magenta | NamedColor::DimMagenta => palette.ansi[5],
+        NamedColor::Cyan | NamedColor::DimCyan => palette.ansi[6],
+        NamedColor::White | NamedColor::DimWhite => palette.ansi[7],
+        NamedColor::BrightBlack => palette.ansi[8],
+        NamedColor::BrightRed => palette.ansi[9],
+        NamedColor::BrightGreen => palette.ansi[10],
+        NamedColor::BrightYellow => palette.ansi[11],
+        NamedColor::BrightBlue => palette.ansi[12],
+        NamedColor::BrightMagenta => palette.ansi[13],
+        NamedColor::BrightCyan => palette.ansi[14],
+        NamedColor::BrightWhite => palette.ansi[15],
         NamedColor::Foreground | NamedColor::BrightForeground | NamedColor::DimForeground => {
             palette.foreground
         }
@@ -471,6 +502,47 @@ mod tests {
         assert_eq!(palette.background, 0xeff1f5);
         assert_eq!(palette.foreground, 0x4c4f69);
         assert_eq!(palette.ansi[1], 0xd20f39);
+    }
+
+    #[test]
+    fn bright_named_colors_use_the_high_half() {
+        let mut session = TerminalSession::new(10, 2);
+        session.feed(b"\x1b[1;31mA\x1b[1;91mB");
+        let frame = session.frame();
+        let palette = TerminalPalette::mocha();
+        assert_eq!(frame.cells[0].fg, palette.ansi[1]);
+        assert_eq!(frame.cells[1].fg, palette.ansi[9]);
+    }
+
+    #[test]
+    fn osc_palette_overrides_indexed_colors() {
+        let mut session = TerminalSession::new(10, 2);
+        session.feed(b"\x1b]4;200;#123456\x07\x1b[38;5;200mX");
+        let frame = session.frame();
+        assert_eq!(frame.cells[0].fg, 0x123456);
+    }
+
+    #[test]
+    fn standard_palette_is_not_catppuccin() {
+        let palette = TerminalPalette::standard();
+        assert_eq!(palette.background, 0x000000);
+        assert_eq!(palette.ansi[1], 0xcd0000);
+    }
+
+    #[test]
+    fn set_palette_recolors_without_losing_osc_overrides() {
+        let mut session = TerminalSession::new(10, 2);
+        session.feed(b"\x1b[31mR");
+        assert_eq!(session.frame().cells[0].fg, TerminalPalette::mocha().ansi[1]);
+        session.set_palette(TerminalPalette::standard());
+        assert_eq!(
+            session.frame().cells[0].fg,
+            TerminalPalette::standard().ansi[1]
+        );
+
+        session.feed(b"\x1b]4;1;#123456\x07");
+        session.set_palette(TerminalPalette::latte());
+        assert_eq!(session.frame().cells[0].fg, 0x123456);
     }
 
     #[test]

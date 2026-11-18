@@ -1,0 +1,8 @@
+{
+  "name": "One Light (Gogh)",
+  "author": "",
+  "ansi": ["#000000", "#da3e39", "#41933e", "#855504", "#315eee", "#930092", "#0e6fad", "#8e8f96", "#2a2b32", "#da3e39", "#41933e", "#855504", "#315eee", "#930092", "#0e6fad", "#fffefe"],
+  "foreground": "#2a2b32",
+  "background": "#f8f8f8",
+  "cursor": "#2a2b32"
+}

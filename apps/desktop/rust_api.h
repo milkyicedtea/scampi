@@ -79,6 +79,9 @@ ScampiTerminal *scampi_terminal_new_with_palette(uint32_t cols, uint32_t rows,
                                                  uint32_t background,
                                                  uint32_t cursor);
 void scampi_terminal_free(ScampiTerminal *handle);
+void scampi_terminal_set_palette(ScampiTerminal *terminal, const uint32_t *ansi,
+                                 uint32_t foreground, uint32_t background,
+                                 uint32_t cursor);
 int32_t scampi_terminal_feed(ScampiTerminal *handle, const uint8_t *data, size_t len);
 void scampi_terminal_resize(ScampiTerminal *handle, uint32_t cols, uint32_t rows);
 void scampi_terminal_scroll(ScampiTerminal *handle, int32_t lines);

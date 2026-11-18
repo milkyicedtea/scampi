@@ -1,0 +1,8 @@
+{
+  "name": "Quiet (Gogh)",
+  "author": "",
+  "ansi": ["#141414", "#c16262", "#49b685", "#c5b76d", "#4992b6", "#815bbe", "#41a4a4", "#c5c5c5", "#505050", "#ed5e7a", "#7ece7e", "#dbdb70", "#4dbfff", "#c067e4", "#70dbd8", "#f0f0f0"],
+  "foreground": "#b9b9b9",
+  "background": "#141414",
+  "cursor": "#a0a0a0"
+}

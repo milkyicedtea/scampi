@@ -1,0 +1,8 @@
+{
+  "name": "Pali (Gogh)",
+  "author": "",
+  "ansi": ["#0a0a0a", "#ab8f74", "#74ab8f", "#8fab74", "#8f74ab", "#ab748f", "#748fab", "#f2f2f2", "#5d5d5d", "#ff1d62", "#9cc3af", "#ffd00a", "#af9cc3", "#ff1d62", "#4bb8fd", "#a020f0"],
+  "foreground": "#d9e6f2",
+  "background": "#232e37",
+  "cursor": "#d9e6f2"
+}

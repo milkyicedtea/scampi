@@ -1,0 +1,8 @@
+{
+  "name": "Papercolor Light (Gogh)",
+  "author": "",
+  "ansi": ["#eeeeee", "#af0000", "#008700", "#5f8700", "#0087af", "#878787", "#005f87", "#444444", "#bcbcbc", "#d70000", "#d70087", "#8700af", "#d75f00", "#d75f00", "#005faf", "#005f87"],
+  "foreground": "#444444",
+  "background": "#eeeeee",
+  "cursor": "#444444"
+}

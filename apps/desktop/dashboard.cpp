@@ -702,12 +702,9 @@ void DashboardWidget::updateMetaLabel() {
     if (m_metaLabel == nullptr) {
         return;
     }
-    const QString theme =
-        QColor(m_palette.base).lightnessF() > 0.5 ? QStringLiteral("Latte")
-                                                  : QStringLiteral("Mocha");
     m_metaLabel->setText(
         QStringLiteral("Versione %1  ·  Tema %2")
-            .arg(QApplication::applicationVersion(), theme));
+            .arg(QApplication::applicationVersion(), m_palette.name));
     m_metaLabel->setStyleSheet(
         QStringLiteral("color: %1; font-size: 11px;").arg(m_palette.overlay0));
 }

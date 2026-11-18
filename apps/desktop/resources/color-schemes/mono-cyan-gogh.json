@@ -1,0 +1,8 @@
+{
+  "name": "Mono Cyan (Gogh)",
+  "author": "",
+  "ansi": ["#003340", "#00ccff", "#00ccff", "#00ccff", "#00ccff", "#00ccff", "#00ccff", "#00ccff", "#00ccff", "#00ccff", "#00ccff", "#00ccff", "#00ccff", "#00ccff", "#00ccff", "#00ccff"],
+  "foreground": "#00ccff",
+  "background": "#00222b",
+  "cursor": "#00ccff"
+}

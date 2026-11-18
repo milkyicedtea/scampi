@@ -1,0 +1,8 @@
+{
+  "name": "Morada (Gogh)",
+  "author": "",
+  "ansi": ["#040404", "#0f49c4", "#48b117", "#e87324", "#bc0116", "#665b93", "#70a699", "#f5dcbe", "#4f7cbf", "#1c96c7", "#3bff6f", "#efc31c", "#fb605b", "#975b5a", "#1eff8e", "#f6f5fb"],
+  "foreground": "#ffffff",
+  "background": "#211f46",
+  "cursor": "#ffffff"
+}

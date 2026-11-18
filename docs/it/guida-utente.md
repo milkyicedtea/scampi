@@ -173,7 +173,13 @@ Comportamento supportato:
 - upload drag-and-drop nella directory SFTP corrente, con limiti di dimensione
   e nome
 - creazione e riconnessione opzionale a sessioni tmux
-- temi terminale applicati alle nuove sessioni
+- colori ANSI della palette xterm standard, del tema attivo oppure di uno dei
+  ~1000 schemi inclusi (Vista > Terminale > Colori > Schema colori…); i colori
+  impostati dal remoto via OSC 4/10/11 hanno sempre la precedenza
+- carattere del terminale scelto da Vista > Terminale > Carattere; le icone
+  Nerd Font, i separatori Powerline e i glifi Material Design funzionano subito
+  grazie al fallback JetBrainsMono Nerd Font Mono incluso nell'app (nessun font
+  da installare)
 
 Il motore terminale è nativo (`alacritty_terminal`), non un browser incorporato.
 
@@ -255,7 +261,8 @@ scampi-cli settings
 scampi-cli paths
 ```
 
-Le impostazioni includono tema, dimensione finestra, splitter, conferma
+Le impostazioni includono tema, sorgente e schema dei colori, famiglia e
+dimensione del carattere del terminale, dimensione finestra, splitter, conferma
 eliminazione, URL/email/SSL Bitwarden, keepalive e algoritmi SSH legacy, gruppi
 compressi, chiavi gestite e tunnel salvati.
 

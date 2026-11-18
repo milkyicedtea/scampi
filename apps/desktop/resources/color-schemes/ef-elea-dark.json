@@ -1,0 +1,8 @@
+{
+  "name": "Ef-Elea-Dark",
+  "author": "anhsirk0",
+  "ansi": ["#303332", "#ff656a", "#7fc87f", "#cac85f", "#57aff6", "#f59acf", "#6fcfd2", "#eaf2ef", "#5e6160", "#fa7f88", "#50cf89", "#cfb27f", "#62cfef", "#cfaaff", "#60d5c2", "#969faf"],
+  "foreground": "#eaf2ef",
+  "background": "#222524",
+  "cursor": "#ef7fa8"
+}

@@ -1,0 +1,8 @@
+{
+  "name": "Vs Code Dark+ (Gogh)",
+  "author": "",
+  "ansi": ["#6a787a", "#e9653b", "#39e9a8", "#e5b684", "#44aae6", "#e17599", "#3dd5e7", "#c3dde1", "#598489", "#e65029", "#00ff9a", "#e89440", "#009afb", "#ff578f", "#5fffff", "#d9fbff"],
+  "foreground": "#cccccc",
+  "background": "#1e1e1e",
+  "cursor": "#cccccc"
+}

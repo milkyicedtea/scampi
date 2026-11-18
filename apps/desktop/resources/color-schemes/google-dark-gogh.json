@@ -1,0 +1,8 @@
+{
+  "name": "Google Dark (Gogh)",
+  "author": "",
+  "ansi": ["#202124", "#ea4335", "#34a853", "#fbbc04", "#4285f4", "#a142f4", "#24c1e0", "#e8eaed", "#5f6368", "#ea4335", "#34a853", "#fbbc05", "#4285f4", "#a142f4", "#24c1e0", "#ffffff"],
+  "foreground": "#e8eaed",
+  "background": "#202124",
+  "cursor": "#e8eaed"
+}

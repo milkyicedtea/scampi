@@ -1,0 +1,8 @@
+{
+  "name": "Material Lighter (base16)",
+  "author": "Nate Peterson",
+  "ansi": ["#fafafa", "#ff5370", "#91b859", "#ffb62c", "#6182b8", "#7c4dff", "#39adb5", "#80cbc4", "#ccd7da", "#ff5370", "#91b859", "#ffb62c", "#6182b8", "#7c4dff", "#39adb5", "#ffffff"],
+  "foreground": "#80cbc4",
+  "background": "#fafafa",
+  "cursor": "#80cbc4"
+}

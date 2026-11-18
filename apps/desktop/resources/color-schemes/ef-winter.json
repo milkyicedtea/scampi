@@ -1,0 +1,8 @@
+{
+  "name": "Ef-Winter",
+  "author": "anhsirk0",
+  "ansi": ["#1d202f", "#f47359", "#29a444", "#b58a52", "#3f95f6", "#d369af", "#4fbaef", "#b8c6d5", "#4a4f62", "#ff6a7a", "#00a392", "#df9080", "#029fff", "#af85ea", "#35afbf", "#807c9f"],
+  "foreground": "#b8c6d5",
+  "background": "#0f0b15",
+  "cursor": "#ff6ff0"
+}

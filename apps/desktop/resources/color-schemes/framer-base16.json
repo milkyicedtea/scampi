@@ -1,0 +1,8 @@
+{
+  "name": "Framer (base16)",
+  "author": "Framer (Maintained by Jesse Hoyos)",
+  "ansi": ["#181818", "#fd886b", "#32ccdc", "#fecb6e", "#20bcfc", "#ba8cfc", "#acddfd", "#d0d0d0", "#747474", "#fd886b", "#32ccdc", "#fecb6e", "#20bcfc", "#ba8cfc", "#acddfd", "#eeeeee"],
+  "foreground": "#d0d0d0",
+  "background": "#181818",
+  "cursor": "#d0d0d0"
+}

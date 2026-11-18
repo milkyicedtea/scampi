@@ -1,0 +1,8 @@
+{
+  "name": "Humanoid light (base16)",
+  "author": "Thomas (tasmo) Friese",
+  "ansi": ["#f8f8f2", "#b0151a", "#388e3c", "#ffb627", "#0082c9", "#700f98", "#008e8e", "#232629", "#c0c0bd", "#b0151a", "#388e3c", "#ffb627", "#0082c9", "#700f98", "#008e8e", "#070708"],
+  "foreground": "#232629",
+  "background": "#f8f8f2",
+  "cursor": "#232629"
+}

@@ -1,0 +1,8 @@
+{
+  "name": "Omni (Gogh)",
+  "author": "",
+  "ansi": ["#191622", "#e96379", "#67e480", "#e89e64", "#78d1e1", "#988bc7", "#ff79c6", "#abb2bf", "#000000", "#e96379", "#67e480", "#e89e64", "#78d1e1", "#988bc7", "#ff79c6", "#ffffff"],
+  "foreground": "#abb2bf",
+  "background": "#191622",
+  "cursor": "#abb2bf"
+}

@@ -1,0 +1,8 @@
+{
+  "name": "City Lights (Gogh)",
+  "author": "",
+  "ansi": ["#41505e", "#d95468", "#8bd49c", "#ebbf83", "#539afc", "#b62d65", "#70e1e8", "#ffffff", "#41505e", "#d95468", "#8bd49c", "#ebbf83", "#539afc", "#b62d65", "#70e1e8", "#ffffff"],
+  "foreground": "#ffffff",
+  "background": "#171d23",
+  "cursor": "#008b94"
+}

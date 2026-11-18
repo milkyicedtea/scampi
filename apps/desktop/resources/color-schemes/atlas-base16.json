@@ -1,0 +1,8 @@
+{
+  "name": "Atlas (base16)",
+  "author": "Alex Lende (https://ajlende.com)",
+  "ansi": ["#002635", "#ff5a67", "#7fc06e", "#ffcc1b", "#14747e", "#9a70a4", "#5dd7b9", "#a1a19a", "#6c8b91", "#ff5a67", "#7fc06e", "#ffcc1b", "#14747e", "#9a70a4", "#5dd7b9", "#fafaf8"],
+  "foreground": "#a1a19a",
+  "background": "#002635",
+  "cursor": "#a1a19a"
+}

@@ -1,0 +1,8 @@
+{
+  "name": "Horizon Bright (Gogh)",
+  "author": "",
+  "ansi": ["#16161c", "#da103f", "#1eb980", "#f6661e", "#26bbd9", "#ee64ae", "#1d8991", "#fadad1", "#1a1c23", "#f43e5c", "#07da8c", "#f77d26", "#3fc6de", "#f075b7", "#1eaeae", "#fdf0ed"],
+  "foreground": "#1c1e26",
+  "background": "#fdf0ed",
+  "cursor": "#1c1e26"
+}

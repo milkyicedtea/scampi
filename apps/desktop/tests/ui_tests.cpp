@@ -11,6 +11,7 @@
 #include <QCoreApplication>
 #include <QEvent>
 #include <QFile>
+#include <QFontDatabase>
 #include <QFrame>
 #include <QJsonArray>
 #include <QJsonObject>
@@ -22,6 +23,7 @@
 #include <QPlainTextEdit>
 #include <QPointer>
 #include <QPushButton>
+#include <QRawFont>
 #include <QSet>
 #include <QSignalSpy>
 #include <QStatusBar>
@@ -38,6 +40,8 @@
 #include "connection_list.h"
 #include "dashboard.h"
 #include "sftp_browser.h"
+#include "terminal_scheme_dialog.h"
+#include "terminal_schemes.h"
 #include "terminal_tab.h"
 #include "terminal_widget.h"
 #include "theme.h"
@@ -112,6 +116,10 @@ private slots:
     void terminalKeepsTabForTheShell();
     void toastSitsAboveStatusBarOnOneLine();
     void crashDialogShowsReportAndCopies();
+    void themePalettesAreDistinct();
+    void bundledNerdFontCoversIcons();
+    void terminalSchemeRegistryLoads();
+    void terminalSchemeDialogSelectsCurrent();
 };
 
 void UiTests::dialogRoundTripsSshData() {
@@ -677,7 +685,8 @@ void UiTests::mainWindowMenuActionsHaveIcons() {
         QStringLiteral("Gestione tunnel"),
         QStringLiteral("Chiavi SSH…"),
         QStringLiteral("Mostra/nascondi barra laterale"),
-        QStringLiteral("Tema chiaro"),
+        QStringLiteral("Tema"),
+        QStringLiteral("Terminale"),
         QStringLiteral("Sincronizza Bitwarden…"),
         QStringLiteral("Informazioni su Scampi"),
     };
@@ -847,6 +856,48 @@ void UiTests::crashDialogShowsReportAndCopies() {
     QVERIFY(errorSummary != nullptr);
     QCOMPARE(errorSummary->text(),
              QStringLiteral("qFatal: impostazioni non valide"));
+}
+
+void UiTests::themePalettesAreDistinct() {
+    QVERIFY(darkPalette().base != lightPalette().base);
+    QVERIFY(mochaPalette().base != darkPalette().base);
+    QCOMPARE(themeId(themeFromId(QStringLiteral("catppuccin-latte"))),
+             QStringLiteral("catppuccin-latte"));
+    QVERIFY(themeIsLight(UiTheme::Light));
+    QVERIFY(!themeIsLight(UiTheme::CatppuccinMocha));
+}
+
+void UiTests::terminalSchemeRegistryLoads() {
+    const QVector<TerminalScheme> &schemes = terminalSchemes();
+    QVERIFY2(schemes.size() > 500, "bundled color schemes are missing");
+    for (int i = 1; i < schemes.size(); ++i) {
+        QVERIFY(schemes.at(i - 1).name.compare(schemes.at(i).name,
+                                               Qt::CaseInsensitive) <= 0);
+    }
+    const TerminalScheme *tokyo = findTerminalScheme(QStringLiteral("Tokyo Night"));
+    QVERIFY(tokyo != nullptr);
+    QVERIFY(tokyo->background != tokyo->foreground);
+    QVERIFY(tokyo->ansi[0] != tokyo->ansi[9]);
+    QVERIFY(findTerminalScheme(QStringLiteral("no such scheme")) == nullptr);
+}
+
+void UiTests::terminalSchemeDialogSelectsCurrent() {
+    TerminalSchemeDialog dialog(mochaPalette(), QStringLiteral("Tokyo Night"));
+    QCOMPARE(dialog.selectedScheme(), QStringLiteral("Tokyo Night"));
+}
+
+void UiTests::bundledNerdFontCoversIcons() {
+    const int id = QFontDatabase::addApplicationFont(
+        QStringLiteral(":/resources/fonts/JetBrainsMonoNerdFontMono-Regular.ttf"));
+    QVERIFY2(id >= 0, "bundled Nerd Font Mono is missing from the resources");
+    const QStringList families = QFontDatabase::applicationFontFamilies(id);
+    QVERIFY(families.contains(QStringLiteral("JetBrainsMono Nerd Font Mono")));
+    QFont font(families.first());
+    font.setPointSize(11);
+    const QRawFont raw = QRawFont::fromFont(font);
+    QVERIFY(raw.supportsCharacter(uint(0xE0B0)));
+    QVERIFY(raw.supportsCharacter(uint(0xF015)));
+    QVERIFY(raw.supportsCharacter(uint(0xF0001)));
 }
 
 QTEST_MAIN(UiTests)

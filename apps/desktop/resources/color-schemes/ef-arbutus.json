@@ -1,0 +1,8 @@
+{
+  "name": "Ef-Arbutus",
+  "author": "anhsirk0",
+  "ansi": ["#f0d8cf", "#b0000f", "#007000", "#906200", "#375cc6", "#a23ea4", "#3f69af", "#393330", "#c7b2ab", "#aa184f", "#00704f", "#8a6340", "#265fbf", "#6448ca", "#0f7688", "#6e678f"],
+  "foreground": "#393330",
+  "background": "#ffead8",
+  "cursor": "#208f10"
+}

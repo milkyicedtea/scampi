@@ -1,0 +1,8 @@
+{
+  "name": "Lunaria Dark (Gogh)",
+  "author": "",
+  "ansi": ["#36464e", "#846560", "#809984", "#a79a79", "#555673", "#866c83", "#7e98b4", "#caced8", "#404f56", "#bb928b", "#bfdcc2", "#f1dfb6", "#777798", "#bf9db9", "#bddcff", "#dfe2ed"],
+  "foreground": "#caced8",
+  "background": "#36464e",
+  "cursor": "#caced8"
+}

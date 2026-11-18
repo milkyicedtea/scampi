@@ -10,16 +10,22 @@
 #include "passphrase_dialog.h"
 #include "rdp_widget.h"
 #include "sftp_browser.h"
+#include "terminal_scheme_dialog.h"
+#include "terminal_schemes.h"
 #include "terminal_tab.h"
 #include "tunnel_dialog.h"
 #include "xpipe_import_dialog.h"
 
 #include <QAction>
+#include <QActionGroup>
 #include <QApplication>
 #include <QCloseEvent>
+#include <QDialog>
 #include <QDir>
 #include <QFile>
 #include <QFileDialog>
+#include <QFontDatabase>
+#include <QFontDialog>
 #include <QFutureWatcher>
 #include <QInputDialog>
 #include <QJsonArray>
@@ -206,6 +212,30 @@ public:
     }
 };
 
+TerminalOptions terminalOptions(const SettingsRecord &settings) {
+    TerminalOptions options;
+    options.font = QFontDatabase::systemFont(QFontDatabase::FixedFont);
+    if (!settings.terminalFont.isEmpty()) {
+        options.font.setFamily(settings.terminalFont);
+    }
+    options.font.setPointSize(settings.terminalFontSize > 0
+                                  ? settings.terminalFontSize
+                                  : 11);
+    options.font.setStyleHint(QFont::Monospace);
+    if (settings.terminalColors.compare(QStringLiteral("theme"),
+                                        Qt::CaseInsensitive) == 0) {
+        options.colors = TerminalColorSource::Theme;
+    } else if (settings.terminalColors.compare(QStringLiteral("scheme"),
+                                               Qt::CaseInsensitive) == 0 &&
+               findTerminalScheme(settings.terminalScheme) != nullptr) {
+        options.colors = TerminalColorSource::Scheme;
+        options.scheme = settings.terminalScheme;
+    } else {
+        options.colors = TerminalColorSource::Standard;
+    }
+    return options;
+}
+
 } // namespace
 
 MainWindow::MainWindow(const QString &databasePath, QWidget *parent)
@@ -213,7 +243,7 @@ MainWindow::MainWindow(const QString &databasePath, QWidget *parent)
       m_databasePath(databasePath),
       m_palette(mochaPalette()) {
     m_settings = loadSettings();
-    m_light = m_settings.theme == QStringLiteral("light");
+    m_theme = themeFromId(m_settings.theme);
     setWindowTitle(QStringLiteral("Scampi"));
     setMinimumSize(900, 600);
     resize(m_settings.windowWidth, m_settings.windowHeight);
@@ -510,16 +540,60 @@ void MainWindow::setupMenus() {
             &MainWindow::openBitwardenDialog);
 
     QMenu *viewMenu = menuBar()->addMenu(QStringLiteral("&Vista"));
-    m_lightThemeAction = viewMenu->addAction(QStringLiteral("Tema c&hiaro"));
-    m_lightThemeAction->setCheckable(true);
-    m_lightThemeAction->setChecked(m_light);
-    connect(m_lightThemeAction, &QAction::toggled, this, [this](bool checked) {
-        m_light = checked;
-        applyTheme();
-        saveSettings(QJsonObject{{QStringLiteral("theme"),
-                                  m_light ? QStringLiteral("light")
-                                          : QStringLiteral("dark")}});
-    });
+    QMenu *themeMenu = viewMenu->addMenu(QStringLiteral("&Tema"));
+    m_themeActions = new QActionGroup(this);
+    const struct {
+        UiTheme theme;
+        QString label;
+    } themeChoices[] = {
+        {UiTheme::Dark, QStringLiteral("Scuro")},
+        {UiTheme::Light, QStringLiteral("Chiaro")},
+        {UiTheme::CatppuccinMocha, QStringLiteral("Catppuccin Mocha")},
+        {UiTheme::CatppuccinLatte, QStringLiteral("Catppuccin Latte")},
+    };
+    for (const auto &choice : themeChoices) {
+        QAction *action = themeMenu->addAction(choice.label);
+        action->setCheckable(true);
+        action->setActionGroup(m_themeActions);
+        action->setData(themeId(choice.theme));
+        action->setChecked(choice.theme == m_theme);
+        connect(action, &QAction::triggered, this,
+                [this, theme = choice.theme]() { setThemeId(theme); });
+    }
+
+    QMenu *terminalMenu = viewMenu->addMenu(QStringLiteral("&Terminale"));
+    QAction *fontAction = terminalMenu->addAction(QStringLiteral("&Carattere..."));
+    connect(fontAction, &QAction::triggered, this, &MainWindow::chooseTerminalFont);
+
+    QMenu *colorMenu = terminalMenu->addMenu(QStringLiteral("&Colori"));
+    auto *colorGroup = new QActionGroup(this);
+    const auto addColorChoice = [&](const QString &label,
+                                    TerminalColorSource source) {
+        QAction *action = colorMenu->addAction(label);
+        action->setCheckable(true);
+        action->setActionGroup(colorGroup);
+        connect(action, &QAction::triggered, this, [this, source]() {
+            m_settings.terminalColors =
+                source == TerminalColorSource::Theme
+                    ? QStringLiteral("theme")
+                    : QStringLiteral("standard");
+            saveSettings(QJsonObject{{QStringLiteral("terminal_colors"),
+                                      m_settings.terminalColors}});
+            applyTerminalColors();
+        });
+        return action;
+    };
+    m_standardColorsAction = addColorChoice(
+        QStringLiteral("Standard (remoto)"), TerminalColorSource::Standard);
+    m_themeColorsAction =
+        addColorChoice(QStringLiteral("Segui il tema"), TerminalColorSource::Theme);
+    colorMenu->addSeparator();
+    m_schemeColorsAction = colorMenu->addAction(QString());
+    m_schemeColorsAction->setCheckable(true);
+    m_schemeColorsAction->setActionGroup(colorGroup);
+    connect(m_schemeColorsAction, &QAction::triggered, this,
+            &MainWindow::chooseTerminalScheme);
+    syncColorActions();
     QAction *toggleSidebarAction =
         viewMenu->addAction(QStringLiteral("Mostra/nascondi &barra laterale"));
     toggleSidebarAction->setCheckable(true);
@@ -586,7 +660,8 @@ void MainWindow::setupMenus() {
     m_menuIcons.insert(tunnels, QStringLiteral("tunnel"));
     m_menuIcons.insert(keys, QStringLiteral("key"));
     m_menuIcons.insert(toggleSidebarAction, QStringLiteral("panel-left"));
-    m_menuIcons.insert(m_lightThemeAction, QStringLiteral("sun"));
+    m_menuIcons.insert(themeMenu->menuAction(), QStringLiteral("sun"));
+    m_menuIcons.insert(terminalMenu->menuAction(), QStringLiteral("terminal"));
     m_menuIcons.insert(bitwarden, QStringLiteral("refresh"));
     m_menuIcons.insert(about, QStringLiteral("info"));
 
@@ -625,11 +700,9 @@ void MainWindow::setupStatusBar() {
     m_themeButton->setFlat(true);
     m_themeButton->setCursor(Qt::PointingHandCursor);
     m_themeButton->setFixedWidth(36);
-    m_themeButton->setToolTip(QStringLiteral("Cambia tema chiaro/scuro"));
+    m_themeButton->setToolTip(QStringLiteral("Passa al tema chiaro/scuro"));
     m_themeButton->setIconSize(QSize(16, 16));
-    connect(m_themeButton, &QPushButton::clicked, this, [this]() {
-        m_lightThemeAction->setChecked(!m_light);
-    });
+    connect(m_themeButton, &QPushButton::clicked, this, &MainWindow::toggleLightDark);
     statusBar()->addPermanentWidget(m_themeButton);
     auto *version = new QLabel(QStringLiteral("v%1").arg(bridgeVersion()), this);
     statusBar()->addPermanentWidget(version);
@@ -671,7 +744,7 @@ QString MainWindow::databasePath() const {
 }
 
 bool MainWindow::isLightTheme() const {
-    return m_light;
+    return themeIsLight(m_theme);
 }
 
 void MainWindow::openConnection(qint64 id, bool restoring) {
@@ -778,6 +851,7 @@ void MainWindow::openConnection(qint64 id, bool restoring) {
     const int index = m_tabs->addTab(terminal, title);
     m_tabs->tabBar()->setTabData(index, false);
     m_tabs->setCurrentIndex(index);
+    terminal->setTerminalOptions(terminalOptions(m_settings));
     terminal->start();
     connect(terminal, &TerminalTab::sessionEnded, this,
             [this](const QString &reason) { m_statusLabel->setText(reason); });
@@ -1430,22 +1504,127 @@ void MainWindow::applyMenuIcons() {
     }
     if (m_themeButton != nullptr) {
         m_themeButton->setIcon(
-            themedIcon(m_light ? QStringLiteral("moon") : QStringLiteral("sun"),
+            themedIcon(themeIsLight(m_theme) ? QStringLiteral("moon")
+                                             : QStringLiteral("sun"),
                        m_palette.subtext0, 16));
     }
 }
 
 void MainWindow::applyTheme() {
-    m_palette = m_light ? lattePalette() : mochaPalette();
-    setCrashReporterTheme(m_light);
+    m_palette = paletteForTheme(m_theme);
+    setCrashReporterTheme(m_theme);
     qApp->setStyleSheet(themeStylesheet(m_palette));
     m_sidebar->applyPalette(m_palette);
     m_dashboard->applyPalette(m_palette);
     if (auto *bar = dynamic_cast<ScampiTabBar *>(m_tabs->tabBar())) {
         bar->setColors(m_palette);
     }
+    for (int i = 0; i < m_tabs->count(); ++i) {
+        if (auto *tab = qobject_cast<TerminalTab *>(m_tabs->widget(i))) {
+            tab->applyPalette(m_palette);
+        }
+    }
     applyMenuIcons();
     updateTailscaleButton();
+}
+
+void MainWindow::setThemeId(UiTheme theme) {
+    if (m_theme == theme) {
+        return;
+    }
+    m_theme = theme;
+    if (m_themeActions != nullptr) {
+        for (QAction *action : m_themeActions->actions()) {
+            if (action->data().toString() == themeId(theme)) {
+                action->setChecked(true);
+                break;
+            }
+        }
+    }
+    applyTheme();
+    saveSettings(QJsonObject{{QStringLiteral("theme"), themeId(theme)}});
+}
+
+void MainWindow::toggleLightDark() {
+    setThemeId(themeIsLight(m_theme) ? UiTheme::Dark : UiTheme::Light);
+}
+
+void MainWindow::applyTerminalColors() {
+    const TerminalOptions options = terminalOptions(m_settings);
+    for (int i = 0; i < m_tabs->count(); ++i) {
+        if (auto *tab = qobject_cast<TerminalTab *>(m_tabs->widget(i))) {
+            tab->setColorSource(options.colors, options.scheme);
+        }
+    }
+}
+
+void MainWindow::chooseTerminalScheme() {
+    TerminalSchemeDialog dialog(m_palette, m_settings.terminalScheme, this);
+    if (dialog.exec() != QDialog::Accepted) {
+        syncColorActions();
+        return;
+    }
+    const QString name = dialog.selectedScheme();
+    if (name.isEmpty()) {
+        syncColorActions();
+        return;
+    }
+    m_settings.terminalColors = QStringLiteral("scheme");
+    m_settings.terminalScheme = name;
+    saveSettings(QJsonObject{
+        {QStringLiteral("terminal_colors"), m_settings.terminalColors},
+        {QStringLiteral("terminal_scheme"), m_settings.terminalScheme},
+    });
+    applyTerminalColors();
+    syncColorActions();
+    showToast(QStringLiteral("Schema terminale: %1").arg(name));
+}
+
+void MainWindow::syncColorActions() {
+    const bool scheme =
+        m_settings.terminalColors.compare(QStringLiteral("scheme"),
+                                          Qt::CaseInsensitive) == 0;
+    const bool theme =
+        m_settings.terminalColors.compare(QStringLiteral("theme"),
+                                          Qt::CaseInsensitive) == 0;
+    if (m_standardColorsAction != nullptr) {
+        m_standardColorsAction->setChecked(!scheme && !theme);
+    }
+    if (m_themeColorsAction != nullptr) {
+        m_themeColorsAction->setChecked(theme);
+    }
+    if (m_schemeColorsAction != nullptr) {
+        m_schemeColorsAction->setChecked(scheme);
+        m_schemeColorsAction->setText(
+            m_settings.terminalScheme.isEmpty()
+                ? QStringLiteral("Schema colori…")
+                : QStringLiteral("Schema: %1…").arg(m_settings.terminalScheme));
+    }
+}
+
+void MainWindow::chooseTerminalFont() {
+    bool accepted = false;
+    const QFont chosen = QFontDialog::getFont(
+        &accepted, terminalOptions(m_settings).font, this,
+        QStringLiteral("Carattere del terminale"), QFontDialog::MonospacedFonts);
+    if (!accepted) {
+        return;
+    }
+    m_settings.terminalFont = chosen.family();
+    m_settings.terminalFontSize = chosen.pointSize() > 0 ? chosen.pointSize() : 11;
+    saveSettings(QJsonObject{
+        {QStringLiteral("terminal_font"), m_settings.terminalFont},
+        {QStringLiteral("terminal_font_size"), m_settings.terminalFontSize},
+    });
+    const QFont font = terminalOptions(m_settings).font;
+    for (int i = 0; i < m_tabs->count(); ++i) {
+        if (auto *tab = qobject_cast<TerminalTab *>(m_tabs->widget(i))) {
+            tab->setTerminalFont(font);
+        }
+    }
+    showToast(QStringLiteral("Carattere terminale: %1 %2pt")
+                  .arg(font.family())
+                  .arg(font.pointSize()));
 }
 
 void MainWindow::pollReachability() {

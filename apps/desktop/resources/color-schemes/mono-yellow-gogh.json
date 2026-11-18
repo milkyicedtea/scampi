@@ -1,0 +1,8 @@
+{
+  "name": "Mono Yellow (Gogh)",
+  "author": "",
+  "ansi": ["#403500", "#ffd300", "#ffd300", "#ffd300", "#ffd300", "#ffd300", "#ffd300", "#ffd300", "#ffd300", "#ffd300", "#ffd300", "#ffd300", "#ffd300", "#ffd300", "#ffd300", "#ffd300"],
+  "foreground": "#ffd300",
+  "background": "#2b2400",
+  "cursor": "#ffd300"
+}

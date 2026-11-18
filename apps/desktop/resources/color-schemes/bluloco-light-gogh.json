@@ -1,0 +1,8 @@
+{
+  "name": "Bluloco Light (Gogh)",
+  "author": "",
+  "ansi": ["#d5d6dd", "#d52753", "#23974a", "#df631c", "#275fe4", "#823ff1", "#27618d", "#000000", "#e4e5ed", "#ff6480", "#3cbc66", "#c5a332", "#0099e1", "#ce33c0", "#6d93bb", "#26272d"],
+  "foreground": "#383a42",
+  "background": "#f9f9f9",
+  "cursor": "#383a42"
+}

@@ -1,0 +1,8 @@
+{
+  "name": "Black Metal (Nile) (base16)",
+  "author": "metalelf0 (https://github.com/metalelf0)",
+  "ansi": ["#000000", "#5f8787", "#aa9988", "#777755", "#888888", "#999999", "#aaaaaa", "#c1c1c1", "#333333", "#5f8787", "#aa9988", "#777755", "#888888", "#999999", "#aaaaaa", "#c1c1c1"],
+  "foreground": "#c1c1c1",
+  "background": "#000000",
+  "cursor": "#c1c1c1"
+}

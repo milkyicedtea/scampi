@@ -1,0 +1,8 @@
+{
+  "name": "Harmonic16 Light (base16)",
+  "author": "Jannik Siebert (https://github.com/janniks)",
+  "ansi": ["#f7f9fb", "#bf8b56", "#56bf8b", "#8bbf56", "#8b56bf", "#bf568b", "#568bbf", "#405c79", "#aabcce", "#bf8b56", "#56bf8b", "#8bbf56", "#8b56bf", "#bf568b", "#568bbf", "#0b1c2c"],
+  "foreground": "#405c79",
+  "background": "#f7f9fb",
+  "cursor": "#405c79"
+}

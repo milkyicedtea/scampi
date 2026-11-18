@@ -1,0 +1,8 @@
+{
+  "name": "Colors (base16)",
+  "author": "mrmrs (http://clrs.cc)",
+  "ansi": ["#111111", "#ff4136", "#2ecc40", "#ffdc00", "#0074d9", "#b10dc9", "#7fdbff", "#bbbbbb", "#777777", "#ff4136", "#2ecc40", "#ffdc00", "#0074d9", "#b10dc9", "#7fdbff", "#ffffff"],
+  "foreground": "#bbbbbb",
+  "background": "#111111",
+  "cursor": "#bbbbbb"
+}

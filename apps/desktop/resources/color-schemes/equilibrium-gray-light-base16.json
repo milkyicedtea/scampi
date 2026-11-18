@@ -1,0 +1,8 @@
+{
+  "name": "Equilibrium Gray Light (base16)",
+  "author": "Carlo Abelli",
+  "ansi": ["#f1f1f1", "#d02023", "#637200", "#9d6f00", "#0073b5", "#4e66b6", "#007a72", "#474747", "#777777", "#d02023", "#637200", "#9d6f00", "#0073b5", "#4e66b6", "#007a72", "#1b1b1b"],
+  "foreground": "#474747",
+  "background": "#f1f1f1",
+  "cursor": "#474747"
+}

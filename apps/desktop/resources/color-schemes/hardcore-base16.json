@@ -1,0 +1,8 @@
+{
+  "name": "Hardcore (base16)",
+  "author": "Chris Caller",
+  "ansi": ["#212121", "#f92672", "#a6e22e", "#e6db74", "#66d9ef", "#9e6ffe", "#708387", "#cdcdcd", "#4a4a4a", "#f92672", "#a6e22e", "#e6db74", "#66d9ef", "#9e6ffe", "#708387", "#ffffff"],
+  "foreground": "#cdcdcd",
+  "background": "#212121",
+  "cursor": "#cdcdcd"
+}

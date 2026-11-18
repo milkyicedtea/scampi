@@ -1,0 +1,8 @@
+{
+  "name": "Nova (base16)",
+  "author": "George Essig (https://github.com/gessig), Trevor D. Miller (https://trevordmiller.com)",
+  "ansi": ["#3c4c55", "#83afe5", "#7fc1ca", "#a8ce93", "#83afe5", "#9a93e1", "#f2c38f", "#c5d4dd", "#899ba6", "#83afe5", "#7fc1ca", "#a8ce93", "#83afe5", "#9a93e1", "#f2c38f", "#556873"],
+  "foreground": "#c5d4dd",
+  "background": "#3c4c55",
+  "cursor": "#c5d4dd"
+}

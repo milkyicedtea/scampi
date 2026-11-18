@@ -1,0 +1,8 @@
+{
+  "name": "Vice Dark (base16)",
+  "author": "Thomas Leon Highbaugh",
+  "ansi": ["#181818", "#ff29a8", "#0badff", "#f0ffaa", "#00eaff", "#00f6d9", "#8265ff", "#818181", "#3f3f3f", "#ff29a8", "#0badff", "#f0ffaa", "#00eaff", "#00f6d9", "#8265ff", "#e9e9e9"],
+  "foreground": "#818181",
+  "background": "#181818",
+  "cursor": "#818181"
+}

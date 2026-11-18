@@ -1,0 +1,8 @@
+{
+  "name": "Material Darker (base16)",
+  "author": "Nate Peterson",
+  "ansi": ["#212121", "#f07178", "#c3e88d", "#ffcb6b", "#82aaff", "#c792ea", "#89ddff", "#eeffff", "#4a4a4a", "#f07178", "#c3e88d", "#ffcb6b", "#82aaff", "#c792ea", "#89ddff", "#ffffff"],
+  "foreground": "#eeffff",
+  "background": "#212121",
+  "cursor": "#eeffff"
+}

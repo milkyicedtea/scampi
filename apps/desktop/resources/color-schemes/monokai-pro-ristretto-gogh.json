@@ -1,0 +1,8 @@
+{
+  "name": "Monokai Pro Ristretto (Gogh)",
+  "author": "",
+  "ansi": ["#3e3838", "#df7484", "#bbd87e", "#edce73", "#dc9373", "#a9aae9", "#a4d7cc", "#fbf2f3", "#70696a", "#df7484", "#bbd87e", "#edce73", "#dc9373", "#a9aae9", "#a4d7cc", "#fbf2f3"],
+  "foreground": "#fbf2f3",
+  "background": "#3e3838",
+  "cursor": "#fbf2f3"
+}

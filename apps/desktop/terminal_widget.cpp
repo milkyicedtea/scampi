@@ -1,5 +1,7 @@
 #include "terminal_widget.h"
 
+#include "terminal_schemes.h"
+
 #include <QBuffer>
 #include <QClipboard>
 #include <QContextMenuEvent>
@@ -26,6 +28,7 @@
 #include <QPainter>
 #include <QPixmap>
 #include <QRandomGenerator>
+#include <QRawFont>
 #include <QRegularExpression>
 #include <QSet>
 #include <QStringList>
@@ -35,6 +38,7 @@
 #include <QtConcurrent/QtConcurrentRun>
 
 #include <algorithm>
+#include <array>
 #include <utility>
 
 namespace {
@@ -68,6 +72,69 @@ struct PasteResult {
     QVector<QString> paths;
     QString error;
 };
+
+constexpr auto NerdFontFamily = QLatin1String("JetBrainsMono Nerd Font Mono");
+
+// Nerd Fonts, Powerline and Material Design icons live in the Private Use
+// Areas: E000-F8FF in the BMP, F0000-FFFFD in planes 15 and 16.
+bool isNerdFontCodepoint(uint32_t codepoint) {
+    return (codepoint >= 0xe000 && codepoint <= 0xf8ff) || codepoint >= 0xf0000;
+}
+
+// Font for one cell. Private-use icons missing from the terminal font are drawn
+// with the bundled Nerd Font Mono: it advances 0.6 em, matching a mono text
+// font, so icons fill the cell. A symbols-only font advances 1 em and its
+// glyphs would be clipped by the cell.
+QFont glyphFont(const QFont &terminalFont, uint32_t codepoint, quint16 flags) {
+    QFont font = terminalFont;
+    if (isNerdFontCodepoint(codepoint) &&
+        !QRawFont::fromFont(terminalFont).supportsCharacter(codepoint)) {
+        QFont nerd(NerdFontFamily);
+        const qreal pointSize =
+            terminalFont.pointSizeF() > 0 ? terminalFont.pointSizeF() : 11.0;
+        nerd.setPointSizeF(pointSize);
+        nerd.setStyleHint(QFont::Monospace);
+        if (QRawFont::fromFont(nerd).supportsCharacter(codepoint)) {
+            font = nerd;
+        }
+    }
+    font.setBold((flags & FlagBold) != 0);
+    font.setItalic((flags & FlagItalic) != 0);
+    return font;
+}
+
+QFont normalizedTerminalFont(QFont font) {
+    font.setStyleHint(QFont::Monospace);
+    return font;
+}
+
+struct TerminalPaletteSpec {
+    std::array<uint32_t, 16> ansi{};
+    uint32_t foreground = 0;
+    uint32_t background = 0;
+    uint32_t cursor = 0;
+};
+
+TerminalPaletteSpec terminalPaletteSpec(TerminalColorSource source,
+                                        const QString &schemeName,
+                                        const Palette &palette) {
+    switch (source) {
+    case TerminalColorSource::Theme:
+        return TerminalPaletteSpec{palette.ansi, palette.terminalForeground,
+                                   palette.terminalBackground,
+                                   palette.terminalCursor};
+    case TerminalColorSource::Scheme:
+        if (const TerminalScheme *scheme = findTerminalScheme(schemeName)) {
+            return TerminalPaletteSpec{scheme->ansi, scheme->foreground,
+                                       scheme->background, scheme->cursor};
+        }
+        break;
+    case TerminalColorSource::Standard:
+        break;
+    }
+    return TerminalPaletteSpec{StandardAnsiColors, 0xe5e5e5, 0x000000,
+                               0xffffff};
+}
 
 QString sanitizePasteName(const QString &name) {
     QString base = name;
@@ -285,25 +352,15 @@ TerminalWidget::TerminalWidget(const ConnectionRecord &connection,
 
     m_font = QFontDatabase::systemFont(QFontDatabase::FixedFont);
     m_font.setPointSize(11);
-    m_font.setStyleHint(QFont::Monospace);
+    m_font = normalizedTerminalFont(m_font);
 
-    const bool light = QColor(m_palette.base).lightness() > 128;
-    static constexpr uint32_t latteAnsi[16] = {
-        0x5c5f77, 0xd20f39, 0x40a02b, 0xdf8e1d, 0x1e66f5, 0x8839ef,
-        0x179299, 0xacb0be, 0x6c6f85, 0xd20f39, 0x40a02b, 0xdf8e1d,
-        0x1e66f5, 0x8839ef, 0x179299, 0xbcc0cc,
-    };
-    static constexpr uint32_t mochaAnsi[16] = {
-        0x45475a, 0xf38ba8, 0xa6e3a1, 0xf9e2af, 0x89b4fa, 0xcba6f7,
-        0x89dceb, 0xcdd6f4, 0x585b70, 0xf38ba8, 0xa6e3a1, 0xf9e2af,
-        0x89b4fa, 0xcba6f7, 0x89dceb, 0xcdd6f4,
-    };
-    const uint32_t *ansi = light ? latteAnsi : mochaAnsi;
-    m_terminalBackground = light ? 0xeff1f5 : 0x11111b;
-    m_terminalCursor = light ? 0xdc8a78 : 0xf5e0dc;
+    const TerminalPaletteSpec colors =
+        terminalPaletteSpec(TerminalColorSource::Standard, QString(), m_palette);
+    m_terminalBackground = colors.background;
+    m_terminalCursor = colors.cursor;
     m_terminal = scampi_terminal_new_with_palette(
-        80, 24, ansi, light ? 0x4c4f69 : 0xcdd6f4, m_terminalBackground,
-        m_terminalCursor);
+        80, 24, colors.ansi.data(), colors.foreground, colors.background,
+        colors.cursor);
     m_terminalSize = QSize(80, 24);
 
     m_timer = new QTimer(this);
@@ -519,6 +576,48 @@ void TerminalWidget::poll() {
     }
 
     refreshFrame();
+}
+
+void TerminalWidget::setTerminalOptions(const TerminalOptions &options) {
+    if (!options.font.family().isEmpty()) {
+        setTerminalFont(options.font);
+    }
+    setColorSource(options.colors, options.scheme);
+}
+
+void TerminalWidget::setTerminalFont(const QFont &font) {
+    m_font = normalizedTerminalFont(font);
+    m_glyphCache.clear();
+    // Cell metrics changed: resizeTerminal() reflows the grid only when the
+    // column/row count actually changes, so no spurious PTY resize.
+    resizeTerminal();
+    update();
+}
+
+void TerminalWidget::setColorSource(TerminalColorSource source,
+                                    const QString &scheme) {
+    m_colorSource = source;
+    m_scheme = source == TerminalColorSource::Scheme ? scheme : QString();
+    const TerminalPaletteSpec palette =
+        terminalPaletteSpec(m_colorSource, m_scheme, m_palette);
+    m_terminalBackground = palette.background;
+    m_terminalCursor = palette.cursor;
+    if (m_terminal != nullptr) {
+        scampi_terminal_set_palette(m_terminal, palette.ansi.data(),
+                                    palette.foreground, palette.background,
+                                    palette.cursor);
+        refreshFrame();
+    }
+    update();
+}
+
+void TerminalWidget::applyPalette(const Palette &palette) {
+    m_palette = palette;
+    if (m_colorSource == TerminalColorSource::Theme) {
+        setColorSource(m_colorSource, m_scheme);
+    } else {
+        update();
+    }
 }
 
 void TerminalWidget::refreshFrame() {
@@ -934,14 +1033,24 @@ QPixmap TerminalWidget::glyphPixmap(uint32_t codepoint, const QColor &foreground
                          static_cast<int>(height * ratio)));
     pixmap.setDevicePixelRatio(ratio);
     pixmap.fill(Qt::transparent);
-    QFont font = m_font;
-    font.setBold((flags & FlagBold) != 0);
-    font.setItalic((flags & FlagItalic) != 0);
+    QFont font = glyphFont(m_font, codepoint, flags);
+    const QString text = cellText(codepoint);
     QPainter painter(&pixmap);
     painter.setFont(font);
     painter.setPen(foreground);
-    painter.drawText(QRect(0, 0, width, height),
-                     Qt::AlignLeft | Qt::AlignVCenter, cellText(codepoint));
+    const qreal advance = QFontMetricsF(font).horizontalAdvance(text);
+    if (advance > width + 0.5) {
+        // A fallback glyph wider than the cell is scaled instead of clipped.
+        const qreal scale = width / advance;
+        painter.save();
+        painter.scale(scale, scale);
+        painter.drawText(QRectF(0, 0, width / scale, height / scale),
+                         Qt::AlignLeft | Qt::AlignVCenter, text);
+        painter.restore();
+    } else {
+        painter.drawText(QRect(0, 0, width, height),
+                         Qt::AlignLeft | Qt::AlignVCenter, text);
+    }
     if ((flags & FlagAllUnderlines) != 0) {
         const qreal thickness = (flags & FlagDoubleUnderline) != 0 ? 2.0 : 1.0;
         painter.fillRect(QRectF(0, height - thickness, width, thickness),
