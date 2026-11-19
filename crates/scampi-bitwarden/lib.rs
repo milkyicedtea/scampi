@@ -361,17 +361,17 @@ pub fn sync_connections(
             .map_err(|error| error.to_string())?
             .into_iter()
             .find(|connection| connection.bitwarden_id.as_deref() == Some(id));
-        if let Some(existing) = &existing {
-            if local_is_newer(
+        if let Some(existing) = &existing
+            && local_is_newer(
                 existing.updated_at.as_deref(),
                 payload.get("updated_at").and_then(Value::as_str),
-            ) {
-                report.conflicts += 1;
-                report
-                    .errors
-                    .push(format!("{name}: modifica locale più recente, pull saltato"));
-                continue;
-            }
+            )
+        {
+            report.conflicts += 1;
+            report
+                .errors
+                .push(format!("{name}: modifica locale più recente, pull saltato"));
+            continue;
         }
         match pull_item(storage, id, &payload) {
             Ok(()) => report.pulled += 1,
@@ -384,12 +384,12 @@ pub fn sync_connections(
         .map_err(|error| error.to_string())?;
     for connection in &local {
         // A remote item deleted elsewhere should not make every later edit fail.
-        if let Some(bw_id) = connection.bitwarden_id.as_deref() {
-            if !remote_ids.contains(bw_id) {
-                storage
-                    .set_bitwarden_id(connection.id, None)
-                    .map_err(|error| error.to_string())?;
-            }
+        if let Some(bw_id) = connection.bitwarden_id.as_deref()
+            && !remote_ids.contains(bw_id)
+        {
+            storage
+                .set_bitwarden_id(connection.id, None)
+                .map_err(|error| error.to_string())?;
         }
         match push_connection(client, storage, connection.id) {
             Ok(()) => report.pushed += 1,
@@ -645,13 +645,13 @@ fn run(
         command.env("BW_SESSION", session);
     }
     let mut child = command.spawn().map_err(|error| error.to_string())?;
-    if let Some(text) = stdin_text {
-        if let Some(mut stdin) = child.stdin.take() {
-            stdin
-                .write_all(text.as_bytes())
-                .and_then(|_| stdin.write_all(b"\n"))
-                .map_err(|error| error.to_string())?;
-        }
+    if let Some(text) = stdin_text
+        && let Some(mut stdin) = child.stdin.take()
+    {
+        stdin
+            .write_all(text.as_bytes())
+            .and_then(|_| stdin.write_all(b"\n"))
+            .map_err(|error| error.to_string())?;
     }
     child.wait_with_output().map_err(|error| error.to_string())
 }

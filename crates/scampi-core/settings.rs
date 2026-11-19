@@ -132,11 +132,12 @@ pub fn load(path: &Path) -> Result<Settings> {
 }
 
 pub fn save(path: &Path, settings: &Settings) -> Result<()> {
-    if let Some(parent) = path.parent() {
-        if !parent.as_os_str().is_empty() {
-            fs::create_dir_all(parent)?;
-        }
+    if let Some(parent) = path.parent()
+        && !parent.as_os_str().is_empty()
+    {
+        fs::create_dir_all(parent)?;
     }
+
     let text = toml::to_string_pretty(settings)?;
     fs::write(path, text)?;
     set_file_permissions(path)?;

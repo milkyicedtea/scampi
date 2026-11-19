@@ -403,10 +403,10 @@ pub extern "C" fn scampi_settings_patch(patch_json: *const c_char) -> i32 {
     if let Some(value) = patch.window_height {
         settings.window_height = value;
     }
-    if let Some(value) = patch.splitter_sizes {
-        if !value.is_empty() {
-            settings.splitter_sizes = value;
-        }
+    if let Some(value) = patch.splitter_sizes
+        && !value.is_empty()
+    {
+        settings.splitter_sizes = value;
     }
     if let Some(value) = patch.confirm_delete {
         settings.confirm_delete = value;
@@ -714,11 +714,11 @@ pub extern "C" fn scampi_last_session_save(ids_json: *const c_char) -> i32 {
         Ok(path) => path,
         Err(_) => return -1,
     };
-    if let Some(parent) = path.parent() {
-        if let Err(error) = std::fs::create_dir_all(parent) {
-            log::warn!("last-session directory: {error}");
-            return -1;
-        }
+    if let Some(parent) = path.parent()
+        && let Err(error) = std::fs::create_dir_all(parent)
+    {
+        log::warn!("last-session directory: {error}");
+        return -1;
     }
     let payload = serde_json::json!({ "open_connections": ids });
     match std::fs::write(
@@ -986,17 +986,16 @@ pub extern "C" fn scampi_import_xpipe(
                     .add_tag_to_connection(id, tag_id)
                     .map_err(|error| error.to_string())?;
             }
-            if let Some(password) = &connection.password {
-                if !CredentialManager::set_password(id, password) {
-                    result.credentials_failed += 1;
-                }
+            if let Some(password) = &connection.password
+                && !CredentialManager::set_password(id, password)
+            {
+                result.credentials_failed += 1;
             }
             if let (Some(key_path), Some(passphrase)) =
                 (&input.key_path, &connection.key_passphrase)
+                && !CredentialManager::set_passphrase(key_path, passphrase)
             {
-                if !CredentialManager::set_passphrase(key_path, passphrase) {
-                    result.credentials_failed += 1;
-                }
+                result.credentials_failed += 1;
             }
             match connection.gateway {
                 Some(gateway) => gateways.push((id, input, gateway, connection.review_marks)),

@@ -53,6 +53,33 @@ impl server::Handler for EchoServer {
         Ok(())
     }
 
+    async fn channel_open_direct_tcpip(
+        &mut self,
+        _channel: Channel<Msg>,
+        _host: &str,
+        _port: u32,
+        _originator_address: &str,
+        _originator_port: u32,
+        reply: server::ChannelOpenHandle,
+        _session: &mut Session,
+    ) -> Result<(), Self::Error> {
+        self.echo_channels.lock().await.insert(_channel.id());
+        reply.accept().await;
+        Ok(())
+    }
+
+    async fn data(
+        &mut self,
+        channel: ChannelId,
+        data: &[u8],
+        session: &mut Session,
+    ) -> Result<(), Self::Error> {
+        if self.echo_channels.lock().await.contains(&channel) {
+            session.data(channel, data.to_vec())?;
+        }
+        Ok(())
+    }
+
     async fn pty_request(
         &mut self,
         channel: ChannelId,
@@ -99,21 +126,6 @@ impl server::Handler for EchoServer {
         Ok(())
     }
 
-    async fn channel_open_direct_tcpip(
-        &mut self,
-        _channel: Channel<Msg>,
-        _host: &str,
-        _port: u32,
-        _originator_address: &str,
-        _originator_port: u32,
-        reply: server::ChannelOpenHandle,
-        _session: &mut Session,
-    ) -> Result<(), Self::Error> {
-        self.echo_channels.lock().await.insert(_channel.id());
-        reply.accept().await;
-        Ok(())
-    }
-
     async fn subsystem_request(
         &mut self,
         channel: ChannelId,
@@ -135,18 +147,6 @@ impl server::Handler for EchoServer {
             ..FakeSftp::default()
         };
         russh_sftp::server::run(channel.into_stream(), handler).await;
-        Ok(())
-    }
-
-    async fn data(
-        &mut self,
-        channel: ChannelId,
-        data: &[u8],
-        session: &mut Session,
-    ) -> Result<(), Self::Error> {
-        if self.echo_channels.lock().await.contains(&channel) {
-            session.data(channel, data.to_vec())?;
-        }
         Ok(())
     }
 }
@@ -429,11 +429,47 @@ impl russh_sftp::server::Handler for FakeSftp {
         Ok(Version::new())
     }
 
-    async fn realpath(&mut self, id: u32, _path: String) -> Result<Name, Self::Error> {
-        Ok(Name {
+    async fn open(
+        &mut self,
+        id: u32,
+        filename: String,
+        pflags: OpenFlags,
+        _attrs: FileAttributes,
+    ) -> Result<Handle, Self::Error> {
+        self.record(SftpCall::Open {
+            path: filename.clone(),
+            flags: pflags.bits(),
+        });
+        Ok(Handle {
             id,
-            files: vec![File::dummy("/")],
+            handle: format!("file:{filename}"),
         })
+    }
+
+    async fn close(&mut self, id: u32, handle: String) -> Result<Status, Self::Error> {
+        self.record(SftpCall::Close { handle });
+        Ok(ok_status(id))
+    }
+
+    async fn setstat(
+        &mut self,
+        id: u32,
+        path: String,
+        attrs: FileAttributes,
+    ) -> Result<Status, Self::Error> {
+        let other_fields = attrs.size.is_some()
+            || attrs.uid.is_some()
+            || attrs.user.is_some()
+            || attrs.gid.is_some()
+            || attrs.group.is_some()
+            || attrs.atime.is_some()
+            || attrs.mtime.is_some();
+        self.record(SftpCall::Setstat {
+            path,
+            permissions: attrs.permissions,
+            other_fields,
+        });
+        Ok(ok_status(id))
     }
 
     async fn opendir(&mut self, id: u32, path: String) -> Result<Handle, Self::Error> {
@@ -468,39 +504,11 @@ impl russh_sftp::server::Handler for FakeSftp {
         })
     }
 
-    async fn close(&mut self, id: u32, handle: String) -> Result<Status, Self::Error> {
-        self.record(SftpCall::Close { handle });
-        Ok(ok_status(id))
-    }
-
-    async fn open(
-        &mut self,
-        id: u32,
-        filename: String,
-        pflags: OpenFlags,
-        _attrs: FileAttributes,
-    ) -> Result<Handle, Self::Error> {
-        self.record(SftpCall::Open {
-            path: filename.clone(),
-            flags: pflags.bits(),
-        });
-        Ok(Handle {
+    async fn realpath(&mut self, id: u32, _path: String) -> Result<Name, Self::Error> {
+        Ok(Name {
             id,
-            handle: format!("file:{filename}"),
+            files: vec![File::dummy("/")],
         })
-    }
-
-    async fn symlink(
-        &mut self,
-        id: u32,
-        linkpath: String,
-        targetpath: String,
-    ) -> Result<Status, Self::Error> {
-        self.record(SftpCall::Symlink {
-            linkpath,
-            targetpath,
-        });
-        Ok(ok_status(id))
     }
 
     async fn rename(
@@ -516,23 +524,15 @@ impl russh_sftp::server::Handler for FakeSftp {
         Ok(ok_status(id))
     }
 
-    async fn setstat(
+    async fn symlink(
         &mut self,
         id: u32,
-        path: String,
-        attrs: FileAttributes,
+        linkpath: String,
+        targetpath: String,
     ) -> Result<Status, Self::Error> {
-        let other_fields = attrs.size.is_some()
-            || attrs.uid.is_some()
-            || attrs.user.is_some()
-            || attrs.gid.is_some()
-            || attrs.group.is_some()
-            || attrs.atime.is_some()
-            || attrs.mtime.is_some();
-        self.record(SftpCall::Setstat {
-            path,
-            permissions: attrs.permissions,
-            other_fields,
+        self.record(SftpCall::Symlink {
+            linkpath,
+            targetpath,
         });
         Ok(ok_status(id))
     }

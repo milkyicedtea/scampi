@@ -741,15 +741,15 @@ impl SshSession {
         if buffer.is_empty() {
             return 0;
         }
-        let mut pending = match self.pending.lock() {
-            Ok(value) => value,
-            Err(poisoned) => poisoned.into_inner(),
-        };
-        if pending.is_empty() {
-            if let Ok(receiver) = self.output.lock() {
-                while let Ok(chunk) = receiver.try_recv() {
-                    pending.extend(chunk);
-                }
+        let mut pending = self
+            .pending
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if pending.is_empty()
+            && let Ok(receiver) = self.output.lock()
+        {
+            while let Ok(chunk) = receiver.try_recv() {
+                pending.extend(chunk);
             }
         }
         let count = buffer.len().min(pending.len());
@@ -1247,16 +1247,14 @@ async fn run_async(
                             .context("SSH resize failed")?;
                     }
                     Some(Command::Scroll { lines }) => {
-                        if let Some(session_name) = config.tmux_session.as_deref() {
-                            if let Some(command) =
+                        if let Some(session_name) = config.tmux_session.as_deref()
+                            && let Some(command) =
                                 tmux_scroll_command(session_name, config.legacy_tmux, lines)
-                            {
-                                if let Ok(extra) = session.channel_open_session().await {
+                                && let Ok(extra) = session.channel_open_session().await {
                                     let _ = extra.exec(true, command).await;
                                     let _ = extra.close().await;
                                 }
-                            }
-                        }
+
                     }
                     Some(Command::Exec { command, reply }) => {
                         match session.channel_open_session().await {
@@ -1722,14 +1720,14 @@ pub fn tmux_supports_copy_mode_wheel(version_output: Option<&str>) -> bool {
                 while index < bytes.len() && bytes[index].is_ascii_digit() {
                     index += 1;
                 }
-                if let Some(major) = major {
-                    if index > minor_start {
-                        let minor = std::str::from_utf8(&bytes[minor_start..index])
-                            .ok()
-                            .and_then(|value| value.parse::<u32>().ok());
-                        if let Some(minor) = minor {
-                            return (major, minor) >= (2, 4);
-                        }
+                if let Some(major) = major
+                    && index > minor_start
+                {
+                    let minor = std::str::from_utf8(&bytes[minor_start..index])
+                        .ok()
+                        .and_then(|value| value.parse::<u32>().ok());
+                    if let Some(minor) = minor {
+                        return (major, minor) >= (2, 4);
                     }
                 }
             }
@@ -2849,8 +2847,8 @@ mod tests {
             [tmux_scroll_simple("remmona-1", -5).unwrap()]
         );
 
-        let first_started = Arc::new(std::sync::atomic::AtomicBool::new(false));
-        let release = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let first_started = Arc::new(AtomicBool::new(false));
+        let release = Arc::new(AtomicBool::new(false));
         let commands = Arc::new(Mutex::new(Vec::<String>::new()));
         let recorded = Arc::clone(&commands);
         let started = Arc::clone(&first_started);
@@ -2882,8 +2880,8 @@ mod tests {
 
     #[test]
     fn tmux_pump_opposite_directions_cancel_and_stop_discards() {
-        let first_started = Arc::new(std::sync::atomic::AtomicBool::new(false));
-        let release = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let first_started = Arc::new(AtomicBool::new(false));
+        let release = Arc::new(AtomicBool::new(false));
         let commands = Arc::new(Mutex::new(Vec::<String>::new()));
         let recorded = Arc::clone(&commands);
         let started = Arc::clone(&first_started);
@@ -2960,9 +2958,7 @@ mod tests {
     fn host_key_path_classification() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("known_hosts");
-        let key =
-            russh::keys::PrivateKey::random(&mut rand::rng(), russh::keys::Algorithm::Ed25519)
-                .unwrap();
+        let key = PrivateKey::random(&mut rand::rng(), russh::keys::Algorithm::Ed25519).unwrap();
         let public = key.public_key().clone();
         assert_eq!(
             evaluate_host_key_path("example.com", 22, &public, &path),
@@ -2973,11 +2969,10 @@ mod tests {
             evaluate_host_key_path("example.com", 22, &public, &path),
             HostKeyStatus::Trusted
         );
-        let other =
-            russh::keys::PrivateKey::random(&mut rand::rng(), russh::keys::Algorithm::Ed25519)
-                .unwrap()
-                .public_key()
-                .clone();
+        let other = PrivateKey::random(&mut rand::rng(), russh::keys::Algorithm::Ed25519)
+            .unwrap()
+            .public_key()
+            .clone();
         assert_eq!(
             evaluate_host_key_path("example.com", 22, &other, &path),
             HostKeyStatus::Changed
@@ -3071,7 +3066,7 @@ mod tests {
             if session.status() != STATUS_CONNECTING {
                 break;
             }
-            std::thread::sleep(Duration::from_millis(10));
+            thread::sleep(Duration::from_millis(10));
         }
         assert_eq!(session.status(), STATUS_ERROR);
         assert!(session.error().is_some());

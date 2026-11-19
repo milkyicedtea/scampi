@@ -2632,7 +2632,6 @@ dependencies = [
 name = "scampi-network"
 version = "0.1.0"
 dependencies = [
- "log",
  "serde",
  "serde_json",
  "tailscale-localapi",

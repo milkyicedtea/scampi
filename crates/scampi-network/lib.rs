@@ -89,7 +89,7 @@ pub fn is_tailscale_iface(name: &str) -> bool {
 }
 
 pub fn parse_ip_addr(json_text: &str) -> Vec<Iface> {
-    let Ok(value) = serde_json::from_str::<serde_json::Value>(json_text) else {
+    let Ok(value) = serde_json::from_str::<Value>(json_text) else {
         return Vec::new();
     };
     let Some(items) = value.as_array() else {
@@ -117,7 +117,7 @@ pub fn parse_ip_addr(json_text: &str) -> Vec<Iface> {
         let Some(addresses) = object.get("addr_info").and_then(|v| v.as_array()) else {
             continue;
         };
-        let mut ipv4: Vec<&serde_json::Map<String, serde_json::Value>> = addresses
+        let mut ipv4: Vec<&serde_json::Map<String, Value>> = addresses
             .iter()
             .filter_map(|address| address.as_object())
             .filter(|address| {
@@ -163,7 +163,7 @@ pub struct DefaultRoute {
 }
 
 pub fn parse_default_routes(json_text: &str) -> Vec<DefaultRoute> {
-    let Ok(value) = serde_json::from_str::<serde_json::Value>(json_text) else {
+    let Ok(value) = serde_json::from_str::<Value>(json_text) else {
         return Vec::new();
     };
     let Some(items) = value.as_array() else {
@@ -429,10 +429,10 @@ pub fn tailscale_status() -> TailscaleStatus {
     #[cfg(unix)]
     let socket = tailscale_socket_path();
     #[cfg(unix)]
-    if let Some(path) = socket.as_deref() {
-        if let Some(status) = localapi_tailscale_status(path) {
-            return status;
-        }
+    if let Some(path) = socket.as_deref()
+        && let Some(status) = localapi_tailscale_status(path)
+    {
+        return status;
     }
 
     if let Some(status) = cli_tailscale_status() {

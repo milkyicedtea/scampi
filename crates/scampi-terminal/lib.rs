@@ -554,7 +554,7 @@ mod tests {
         session.feed(b"main");
         session.feed(b"\x1b[?1049h\x1b[HALT");
         let alt = session.frame();
-        assert!(alt.modes & TermMode::ALT_SCREEN.bits() != 0);
+        assert_ne!(alt.modes & TermMode::ALT_SCREEN.bits(), 0);
         assert_eq!(text(&alt, 0, 0), 'A');
 
         session.feed(b"\x1b[?1049l");

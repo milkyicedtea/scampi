@@ -59,7 +59,7 @@ pub struct RdpSession {
 }
 
 impl RdpSession {
-    pub fn start(config: RdpConfig) -> std::result::Result<Self, String> {
+    pub fn start(config: RdpConfig) -> Result<Self, String> {
         validate(&config)?;
         let log_dir = AppPaths::discover()
             .map_err(|error| error.to_string())?
@@ -187,7 +187,7 @@ impl Drop for RdpSession {
     }
 }
 
-pub fn validate(config: &RdpConfig) -> std::result::Result<(), String> {
+pub fn validate(config: &RdpConfig) -> Result<(), String> {
     if config.host.trim().is_empty() {
         return Err("Host RDP mancante".to_owned());
     }
@@ -197,10 +197,10 @@ pub fn validate(config: &RdpConfig) -> std::result::Result<(), String> {
         ("domain", config.domain.as_deref()),
         ("password", config.password.as_deref()),
     ] {
-        if let Some(value) = value {
-            if value.contains('\r') || value.contains('\n') || value.contains('\0') {
-                return Err(format!("Il campo {name} contiene caratteri di controllo"));
-            }
+        if let Some(value) = value
+            && (value.contains('\r') || value.contains('\n') || value.contains('\0'))
+        {
+            return Err(format!("Il campo {name} contiene caratteri di controllo"));
         }
     }
     if !(1..=65535).contains(&config.port) {
@@ -222,7 +222,7 @@ pub fn validate(config: &RdpConfig) -> std::result::Result<(), String> {
 #[cfg(not(windows))]
 fn prepare_command(
     config: &RdpConfig,
-) -> std::result::Result<(Command, Option<PathBuf>, Option<PathBuf>, RdpBackend), String> {
+) -> Result<(Command, Option<PathBuf>, Option<PathBuf>, RdpBackend), String> {
     let binary = find_free_rdp()
         .ok_or_else(|| "xfreerdp non trovato: installa il pacchetto freerdp".to_owned())?;
     let args = build_args(config);
@@ -337,7 +337,7 @@ fn which(name: &str) -> Option<String> {
     None
 }
 
-fn write_args_file(args: &[String]) -> std::result::Result<PathBuf, String> {
+fn write_args_file(args: &[String]) -> Result<PathBuf, String> {
     let mut content = args.join("\n");
     content.push('\n');
     write_temp_file("args", content.as_bytes())
@@ -374,10 +374,11 @@ pub fn build_mstsc_content(config: &RdpConfig, password_hex: Option<&str>) -> St
     if !config.username.is_empty() {
         lines.push(format!("username:s:{}", config.username));
     }
-    if let Some(domain) = config.domain.as_deref() {
-        if !domain.is_empty() && domain != "." {
-            lines.push(format!("domain:s:{domain}"));
-        }
+    if let Some(domain) = config.domain.as_deref()
+        && !domain.is_empty()
+        && domain != "."
+    {
+        lines.push(format!("domain:s:{domain}"));
     }
     if let Some(password_hex) = password_hex {
         lines.push(format!("password 51:b:{password_hex}"));
@@ -428,7 +429,7 @@ pub fn build_mstsc_content(config: &RdpConfig, password_hex: Option<&str>) -> St
     lines.join("\r\n") + "\r\n"
 }
 
-fn write_temp_file(extension: &str, bytes: &[u8]) -> std::result::Result<PathBuf, String> {
+fn write_temp_file(extension: &str, bytes: &[u8]) -> Result<PathBuf, String> {
     let dir = if cfg!(unix) && Path::new("/dev/shm").is_dir() {
         PathBuf::from("/dev/shm")
     } else {

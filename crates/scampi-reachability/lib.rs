@@ -230,7 +230,7 @@ impl Handler for CaptureKey {
     async fn check_server_key(
         &mut self,
         server_public_key: &PublicKeyOrCertificate,
-    ) -> std::result::Result<bool, Self::Error> {
+    ) -> Result<bool, Self::Error> {
         if let Ok(mut key) = self.key.lock() {
             *key = Some(server_public_key.public_key());
         }
