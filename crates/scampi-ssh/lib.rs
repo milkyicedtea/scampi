@@ -204,7 +204,7 @@ impl Drop for ChildShell {
     fn drop(&mut self) {
         let _ = self
             .status
-            .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |value| {
+            .try_update(Ordering::SeqCst, Ordering::SeqCst, |value| {
                 (value != STATUS_ERROR).then_some(STATUS_DISCONNECTED)
             });
     }
