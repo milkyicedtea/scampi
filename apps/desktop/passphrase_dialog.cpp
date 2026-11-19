@@ -7,7 +7,7 @@
 #include <QVBoxLayout>
 
 PassphraseDialog::PassphraseDialog(const QString &keyPath, const QString &title, const QString &prompt,
-                                   bool saveByDefault, QWidget *parent)
+                                   const bool saveByDefault, QWidget *parent)
     : QDialog(parent) {
     setWindowTitle(title);
     setModal(true);

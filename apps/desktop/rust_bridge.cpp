@@ -24,7 +24,7 @@ AuthType parseAuthType(const QString &value) {
     return AuthType::Password;
 }
 
-QString authTypeName(AuthType type) {
+QString authTypeName(const AuthType type) {
     switch (type) {
     case AuthType::Password:
         return QStringLiteral("password");
@@ -51,7 +51,7 @@ TailscaleState parseTailscaleState(const QString &value) {
     return TailscaleState::Unknown;
 }
 
-QString tailscaleStateName(TailscaleState state) {
+QString tailscaleStateName(const TailscaleState state) {
     switch (state) {
     case TailscaleState::Running:
         return QStringLiteral("running");
@@ -111,7 +111,7 @@ QJsonObject responseData(const QJsonObject &response) { return response.value(QS
 
 QString text(const QJsonObject &object, const char *key) { return object.value(QLatin1String(key)).toString(); }
 
-qint64 integer(const QJsonObject &object, const char *key, qint64 fallback = 0) {
+qint64 integer(const QJsonObject &object, const char *key, const qint64 fallback = 0) {
     const QJsonValue value = object.value(QLatin1String(key));
     return value.isDouble() ? static_cast<qint64>(value.toDouble()) : fallback;
 }
@@ -145,8 +145,7 @@ ConnectionRecord parseConnection(const QJsonObject &object) {
     connection.group = group.isDouble() ? static_cast<qint64>(group.toDouble()) : -1;
     const QJsonValue jump = object.value(QStringLiteral("jump_host_id"));
     connection.jumpHostId = jump.isDouble() ? static_cast<qint64>(jump.toDouble()) : -1;
-    const QJsonArray marks = object.value(QStringLiteral("review_marks")).toArray();
-    for (const auto &value : marks) {
+    for (const QJsonArray marks = object.value(QStringLiteral("review_marks")).toArray(); const auto &value : marks) {
         const QJsonObject mark = value.toObject();
         connection.reviewMarks.append({.field = text(mark, "field"), .reason = text(mark, "reason")});
     }
@@ -186,20 +185,18 @@ Snapshot loadSnapshot(const QString &databasePath) {
     snapshot.database = text(data, "database");
     snapshot.exists = boolean(data, "exists");
 
-    const QJsonArray connections = data.value(QStringLiteral("connections")).toArray();
-    for (const auto &value : connections) {
+    for (const QJsonArray connections = data.value(QStringLiteral("connections")).toArray();
+         const auto &value : connections) {
         if (value.isObject()) {
             snapshot.connections.append(parseConnection(value.toObject()));
         }
     }
-    const QJsonArray groups = data.value(QStringLiteral("groups")).toArray();
-    for (const auto &value : groups) {
+    for (const QJsonArray groups = data.value(QStringLiteral("groups")).toArray(); const auto &value : groups) {
         if (value.isObject()) {
             snapshot.groups.append(parseGroup(value.toObject()));
         }
     }
-    const QJsonArray tags = data.value(QStringLiteral("tags")).toArray();
-    for (const auto &value : tags) {
+    for (const QJsonArray tags = data.value(QStringLiteral("tags")).toArray(); const auto &value : tags) {
         if (value.isObject()) {
             snapshot.tags.append(parseTag(value.toObject()));
         }
@@ -233,8 +230,8 @@ SettingsRecord loadSettings() {
     record.sshLegacyAlgorithms = boolean(settings, "ssh_legacy_algorithms");
     record.sshLegacyTmux = boolean(settings, "ssh_legacy_tmux");
 
-    const QJsonArray savedTunnels = settings.value(QStringLiteral("saved_tunnels")).toArray();
-    for (const auto &value : savedTunnels) {
+    for (const QJsonArray savedTunnels = settings.value(QStringLiteral("saved_tunnels")).toArray();
+         const auto &value : savedTunnels) {
         const QJsonObject object = value.toObject();
         SavedTunnelRecord tunnel;
         tunnel.targetName = text(object, "target_name");
@@ -247,15 +244,14 @@ SettingsRecord loadSettings() {
         }
     }
 
-    const QJsonArray collapsedGroups = settings.value(QStringLiteral("sidebar_collapsed_groups")).toArray();
-    for (const auto &value : collapsedGroups) {
+    for (const QJsonArray collapsedGroups = settings.value(QStringLiteral("sidebar_collapsed_groups")).toArray();
+         const auto &value : collapsedGroups) {
         if (value.isDouble()) {
             record.collapsedGroups.append(static_cast<qint64>(value.toDouble()));
         }
     }
 
-    const QJsonArray splitter = settings.value(QStringLiteral("splitter_sizes")).toArray();
-    if (!splitter.isEmpty()) {
+    if (const QJsonArray splitter = settings.value(QStringLiteral("splitter_sizes")).toArray(); !splitter.isEmpty()) {
         record.splitterSizes.clear();
         for (const auto &value : splitter) {
             if (value.isDouble()) {
@@ -274,9 +270,9 @@ bool saveSettings(const QJsonObject &patch) {
     return scampi_settings_patch(json.constData()) == 0;
 }
 
-QString storedPassword(qint64 connectionId) { return takeString(scampi_password_get(connectionId)); }
+QString storedPassword(const qint64 connectionId) { return takeString(scampi_password_get(connectionId)); }
 
-bool storePassword(qint64 connectionId, const QString &password) {
+bool storePassword(const qint64 connectionId, const QString &password) {
     if (password.isEmpty()) {
         scampi_password_delete(connectionId);
         return true;
@@ -308,35 +304,35 @@ bool deleteStoredPassphrase(const QString &keyPath) {
     return scampi_passphrase_delete(path.constData()) == 0;
 }
 
-QJsonObject getConnection(qint64 connectionId) {
+QJsonObject getConnection(const qint64 connectionId) {
     const QJsonObject response = parseResponse(takeString(scampi_connection_get(connectionId)));
     return response.value(QStringLiteral("data")).toObject();
 }
 
-qint64 saveConnection(const QJsonObject &data, qint64 connectionId) {
+qint64 saveConnection(const QJsonObject &data, const qint64 connectionId) {
     const QByteArray json = QJsonDocument(data).toJson(QJsonDocument::Compact);
     const QJsonObject response = parseResponse(takeString(scampi_connection_save(json.constData(), connectionId)));
     return static_cast<qint64>(
         response.value(QStringLiteral("data")).toObject().value(QStringLiteral("id")).toDouble());
 }
 
-bool deleteConnection(qint64 connectionId) { return scampi_connection_delete(connectionId) == 0; }
+bool deleteConnection(const qint64 connectionId) { return scampi_connection_delete(connectionId) == 0; }
 
-qint64 duplicateConnection(qint64 connectionId) {
+qint64 duplicateConnection(const qint64 connectionId) {
     const QJsonObject response = parseResponse(takeString(scampi_connection_duplicate(connectionId)));
     const QJsonValue data = response.value(QStringLiteral("data"));
     return data.isDouble() ? static_cast<qint64>(data.toDouble()) : 0;
 }
 
-bool setConnectionPinned(qint64 connectionId, bool pinned) {
+bool setConnectionPinned(const qint64 connectionId, const bool pinned) {
     return scampi_connection_set_pinned(connectionId, pinned ? 1 : 0) == 0;
 }
 
-bool setConnectionGroup(qint64 connectionId, qint64 groupId) {
+bool setConnectionGroup(const qint64 connectionId, const qint64 groupId) {
     return scampi_connection_set_group(connectionId, groupId) == 0;
 }
 
-bool setConnectionLastError(qint64 connectionId, const QString &message) {
+bool setConnectionLastError(const qint64 connectionId, const QString &message) {
     const QByteArray value = message.toUtf8();
     return scampi_connection_set_last_error(connectionId, value.isEmpty() ? nullptr : value.constData()) == 0;
 }
@@ -348,12 +344,12 @@ qint64 createGroup(const QString &name) {
         response.value(QStringLiteral("data")).toObject().value(QStringLiteral("id")).toDouble());
 }
 
-bool renameGroup(qint64 groupId, const QString &name) {
+bool renameGroup(const qint64 groupId, const QString &name) {
     const QByteArray value = name.toUtf8();
     return scampi_group_rename(groupId, value.constData()) == 0;
 }
 
-bool deleteGroup(qint64 groupId) { return scampi_group_delete(groupId) == 0; }
+bool deleteGroup(const qint64 groupId) { return scampi_group_delete(groupId) == 0; }
 
 QJsonArray lastSession() {
     const QJsonObject response = parseResponse(takeString(scampi_last_session_get()));
@@ -433,8 +429,8 @@ QString reviewFieldLabel(const QString &field) {
 
 QString reviewSummary(const QVector<ReviewMarkRecord> &marks) {
     QStringList lines;
-    for (const ReviewMarkRecord &mark : marks) {
-        lines << QStringLiteral("• %1: %2").arg(reviewFieldLabel(mark.field), mark.reason);
+    for (const auto &[field, reason] : marks) {
+        lines << QStringLiteral("• %1: %2").arg(reviewFieldLabel(field), reason);
     }
     return lines.join(QLatin1Char('\n'));
 }
@@ -458,8 +454,7 @@ ManagedKeyRecord parseKey(const QJsonObject &object) {
 QVector<ManagedKeyRecord> listManagedKeys() {
     const QJsonObject response = parseResponse(takeString(scampi_keys_list()));
     QVector<ManagedKeyRecord> keys;
-    const QJsonArray items = response.value(QStringLiteral("data")).toArray();
-    for (const auto &value : items) {
+    for (const QJsonArray items = response.value(QStringLiteral("data")).toArray(); const auto &value : items) {
         keys.append(parseKey(value.toObject()));
     }
     return keys;
@@ -521,8 +516,7 @@ QString exportManagedPublicKey(const QString &path, QString *error) {
 }
 
 bool deleteManagedKey(const QString &path, QString *error) {
-    const QByteArray pathValue = path.toUtf8();
-    if (scampi_key_delete(pathValue.constData()) != 0) {
+    if (const QByteArray pathValue = path.toUtf8(); scampi_key_delete(pathValue.constData()) != 0) {
         if (error != nullptr) {
             *error = QStringLiteral("Impossibile eliminare la chiave.");
         }
@@ -539,7 +533,7 @@ ScampiSsh *sshConnect(const QJsonObject &config) {
     return scampi_ssh_connect_json(json.constData());
 }
 
-int sshErrorKind(ScampiSsh *session) {
+int sshErrorKind(const ScampiSsh *session) {
     return session == nullptr ? SCAMPI_SSH_ERROR_NONE : scampi_ssh_error_kind(session);
 }
 
@@ -561,15 +555,15 @@ QString sshExec(ScampiSsh *session, const QString &command, QString *error) {
 
 QVector<QString> pasteUpload(ScampiSsh *session, const QVector<PasteUploadItem> &items, QString *error) {
     QJsonArray payload;
-    for (const PasteUploadItem &item : items) {
+    for (const auto &[name, data, localPath] : items) {
         QJsonObject object{
-            {QStringLiteral("name"), item.name},
+            {QStringLiteral("name"), name},
         };
-        if (!item.data.isEmpty()) {
-            object.insert(QStringLiteral("data_base64"), QString::fromLatin1(item.data.toBase64()));
+        if (!data.isEmpty()) {
+            object.insert(QStringLiteral("data_base64"), QString::fromLatin1(data.toBase64()));
         }
-        if (!item.localPath.isEmpty()) {
-            object.insert(QStringLiteral("local_path"), item.localPath);
+        if (!localPath.isEmpty()) {
+            object.insert(QStringLiteral("local_path"), localPath);
         }
         payload.append(object);
     }
@@ -577,8 +571,7 @@ QVector<QString> pasteUpload(ScampiSsh *session, const QVector<PasteUploadItem> 
     try {
         const QJsonObject response = parseResponse(takeString(scampi_paste_upload(session, json.constData())));
         QVector<QString> paths;
-        const QJsonArray items = response.value(QStringLiteral("data")).toArray();
-        for (const auto &value : items) {
+        for (const QJsonArray array = response.value(QStringLiteral("data")).toArray(); const auto &value : array) {
             paths.append(value.toString());
         }
         if (error != nullptr) {
@@ -601,8 +594,7 @@ TransferStatus parseTransferStatus(const QJsonObject &data) {
     status.total = static_cast<quint64>(data.value(QStringLiteral("total")).toDouble());
     status.done = data.value(QStringLiteral("done")).toBool();
     status.cancelled = data.value(QStringLiteral("cancelled")).toBool();
-    const QJsonValue error = data.value(QStringLiteral("error"));
-    if (error.isString()) {
+    if (const QJsonValue error = data.value(QStringLiteral("error")); error.isString()) {
         status.error = error.toString();
     }
     return status;
@@ -618,8 +610,8 @@ void freeSftpTransfer(ScampiTransfer *transfer) {
     }
 }
 
-bool startSftpTransfer(ScampiSsh *session, int slot, bool upload, const QString &local, const QString &remote,
-                       ScampiTransfer *transfer, QString *error) {
+bool startSftpTransfer(ScampiSsh *session, const int slot, const bool upload, const QString &local,
+                       const QString &remote, ScampiTransfer *transfer, QString *error) {
     const QByteArray operation = upload ? QByteArray("upload") : QByteArray("download");
     const QByteArray localValue = local.toUtf8();
     const QByteArray remoteValue = remote.toUtf8();
@@ -659,8 +651,7 @@ QVector<SftpEntryRecord> sftpList(ScampiSsh *session, const QString &path, QStri
     const QByteArray value = path.toUtf8();
     const QJsonObject response = parseResponse(takeString(scampi_sftp_list(session, value.constData())));
     QVector<SftpEntryRecord> entries;
-    const QJsonArray items = response.value(QStringLiteral("data")).toArray();
-    for (const auto &item : items) {
+    for (const QJsonArray items = response.value(QStringLiteral("data")).toArray(); const auto &item : items) {
         const QJsonObject object = item.toObject();
         SftpEntryRecord entry;
         entry.name = text(object, "name");
@@ -683,8 +674,8 @@ namespace {
 bool sftpResult(const QString &json, QString *error) {
     QJsonParseError parseError{};
     const QJsonDocument document = QJsonDocument::fromJson(json.toUtf8(), &parseError);
-    const QJsonObject response = document.object();
-    if (parseError.error != QJsonParseError::NoError || !response.value(QStringLiteral("ok")).toBool()) {
+    if (const QJsonObject response = document.object();
+        parseError.error != QJsonParseError::NoError || !response.value(QStringLiteral("ok")).toBool()) {
         if (error != nullptr) {
             *error = response.value(QStringLiteral("error")).toString(QStringLiteral("Operazione SFTP fallita"));
         }
@@ -712,7 +703,7 @@ bool sftpMkdir(ScampiSsh *session, const QString &path, QString *error) {
     return sftpResult(takeJson(scampi_sftp_mkdir(session, value.constData())), error);
 }
 
-bool sftpChmod(ScampiSsh *session, const QString &path, uint32_t mode, QString *error) {
+bool sftpChmod(ScampiSsh *session, const QString &path, const uint32_t mode, QString *error) {
     const QByteArray value = path.toUtf8();
     return sftpResult(takeJson(scampi_sftp_chmod(session, value.constData(), mode)), error);
 }
@@ -740,7 +731,8 @@ bool sftpDownload(ScampiSsh *session, const QString &remotePath, const QString &
     return sftpResult(takeJson(scampi_sftp_download(session, remote.constData(), local.constData())), error);
 }
 
-int createTunnel(ScampiSsh *session, int localPort, const QString &remoteHost, int remotePort, QString *error) {
+int createTunnel(ScampiSsh *session, const int localPort, const QString &remoteHost, const int remotePort,
+                 QString *error) {
     const QByteArray host = remoteHost.toUtf8();
     char *raw = scampi_ssh_create_tunnel(session, static_cast<uint16_t>(localPort), host.constData(),
                                          static_cast<uint16_t>(remotePort));
@@ -759,11 +751,11 @@ int createTunnel(ScampiSsh *session, int localPort, const QString &remoteHost, i
     return response.value(QStringLiteral("data")).toObject().value(QStringLiteral("local_port")).toInt(-1);
 }
 
-bool stopTunnel(ScampiSsh *session, int localPort) {
+bool stopTunnel(ScampiSsh *session, const int localPort) {
     return scampi_ssh_stop_tunnel(session, static_cast<uint16_t>(localPort)) == 0;
 }
 
-TunnelTraffic tunnelStats(ScampiSsh *session, int localPort) {
+TunnelTraffic tunnelStats(ScampiSsh *session, const int localPort) {
     TunnelTraffic traffic;
     if (session == nullptr || localPort <= 0 || localPort > 65535) {
         return traffic;
@@ -783,16 +775,14 @@ NetworkInfoRecord networkInfo() {
     NetworkInfoRecord record;
     record.detailed = data.value(QStringLiteral("detailed")).toBool();
     record.viaVpn = data.value(QStringLiteral("via_vpn")).toBool();
-    const QJsonValue lanValue = data.value(QStringLiteral("lan"));
-    if (lanValue.isObject()) {
+    if (const QJsonValue lanValue = data.value(QStringLiteral("lan")); lanValue.isObject()) {
         const QJsonObject lan = lanValue.toObject();
         record.hasLan = true;
         record.lanName = lan.value(QStringLiteral("name")).toString();
         record.lanIp = lan.value(QStringLiteral("ip")).toString();
         record.lanGateway = lan.value(QStringLiteral("gateway")).toString();
     }
-    const QJsonValue vpnValue = data.value(QStringLiteral("vpn"));
-    if (vpnValue.isObject()) {
+    if (const QJsonValue vpnValue = data.value(QStringLiteral("vpn")); vpnValue.isObject()) {
         const QJsonObject vpn = vpnValue.toObject();
         record.hasVpn = true;
         record.vpnName = vpn.value(QStringLiteral("name")).toString();
@@ -803,14 +793,13 @@ NetworkInfoRecord networkInfo() {
     const QJsonObject tailscale = tailscaleResponse.value(QStringLiteral("data")).toObject();
     record.tailscaleAvailable = tailscale.value(QStringLiteral("available")).toBool();
     record.tailscaleState = parseTailscaleState(tailscale.value(QStringLiteral("state")).toString());
-    const QJsonValue tailscaleIp = tailscale.value(QStringLiteral("ip"));
-    if (tailscaleIp.isString()) {
+    if (const QJsonValue tailscaleIp = tailscale.value(QStringLiteral("ip")); tailscaleIp.isString()) {
         record.tailscaleIp = tailscaleIp.toString();
     }
     return record;
 }
 
-TailscaleCommandResult setTailscale(bool up) {
+TailscaleCommandResult setTailscale(const bool up) {
     TailscaleCommandResult result;
     try {
         const QJsonObject response = parseResponse(takeString(scampi_tailscale_set(up ? 1 : 0)));
@@ -855,8 +844,7 @@ QVector<ReachabilityEvent> pollReachability(ScampiReachability *handle) {
     }
     const QJsonObject response = parseResponse(takeString(scampi_reachability_poll(handle)));
     QVector<ReachabilityEvent> events;
-    const QJsonArray items = response.value(QStringLiteral("data")).toArray();
-    for (const auto &value : items) {
+    for (const QJsonArray items = response.value(QStringLiteral("data")).toArray(); const auto &value : items) {
         const QJsonObject object = value.toObject();
         events.append(ReachabilityEvent{
             .id = static_cast<qint64>(object.value(QStringLiteral("id")).toDouble()),
@@ -872,7 +860,7 @@ void freeReachability(ScampiReachability *handle) {
     }
 }
 
-bool recordHostFingerprint(ScampiSsh *session, qint64 connectionId) {
+bool recordHostFingerprint(const ScampiSsh *session, const qint64 connectionId) {
     return session != nullptr && scampi_ssh_record_host_fingerprint(session, connectionId) == 1;
 }
 
@@ -912,7 +900,7 @@ void freeRdp(ScampiRdp *handle) {
 
 bool bitwardenAvailable() { return scampi_bitwarden_available() != 0; }
 
-QJsonObject bitwardenSync(const QString &server, const QString &email, const QString &password, bool cloud,
+QJsonObject bitwardenSync(const QString &server, const QString &email, const QString &password, const bool cloud,
                           const QString &method, const QString &code, QString *error) {
     const QByteArray serverValue = server.toUtf8();
     const QByteArray emailValue = email.toUtf8();
@@ -942,7 +930,7 @@ QJsonObject bitwardenAutoSync(QString *error) {
     return response.value(QStringLiteral("data")).toObject();
 }
 
-bool bitwardenDeleteConnection(qint64 id, QString *error) {
+bool bitwardenDeleteConnection(const qint64 id, QString *error) {
     const QJsonObject response = parseResponse(takeString(scampi_bitwarden_delete_connection(id)));
     if (error != nullptr) {
         error->clear();

@@ -23,7 +23,7 @@ public:
 
 private:
     void browse();
-    void inspect();
+    void inspect() const;
 
     QLineEdit *m_path = nullptr;
     QLabel *m_summary = nullptr;

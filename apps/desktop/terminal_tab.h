@@ -1,8 +1,5 @@
 #pragma once
 
-#include <QVector>
-#include <QWidget>
-
 #include <functional>
 
 #include "rust_bridge.h"
@@ -22,18 +19,18 @@ public:
                 const JumpHostRecord &jump, const Palette &palette, QWidget *parent = nullptr);
     ~TerminalTab() override;
 
-    void start();
-    void retryWithPassphrase(const QString &passphrase, bool jumpHost);
-    void cancelPassphrasePrompt();
+    void start() const;
+    void retryWithPassphrase(const QString &passphrase, bool jumpHost) const;
+    void cancelPassphrasePrompt() const;
     [[nodiscard]] qint64 connectionId() const;
     [[nodiscard]] bool isConnected() const;
     [[nodiscard]] qint64 sessionStartedAt() const;
     [[nodiscard]] ScampiSsh *sshHandle() const;
     // Group shown in the info bar as "group  /  name  (host)".
-    void setConnectionGroup(const QString &group);
-    void setTerminalOptions(const TerminalOptions &options);
-    void setTerminalFont(const QFont &font);
-    void setColorSource(TerminalColorSource source, const QString &scheme = {});
+    void setConnectionGroup(const QString &group) const;
+    void setTerminalOptions(const TerminalOptions &options) const;
+    void setTerminalFont(const QFont &font) const;
+    void setColorSource(TerminalColorSource source, const QString &scheme = {}) const;
     void applyPalette(const Palette &palette);
 
 signals:
@@ -45,7 +42,7 @@ signals:
 
 private:
     void startPolling();
-    void stopPolling();
+    void stopPolling() const;
     void fetchStats();
     void fetchUsers();
     void fetchOs();

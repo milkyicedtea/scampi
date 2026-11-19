@@ -3,7 +3,6 @@
 #include <QDialogButtonBox>
 #include <QFontDatabase>
 #include <QFontMetricsF>
-#include <QHBoxLayout>
 #include <QLabel>
 #include <QLineEdit>
 #include <QListWidget>
@@ -15,7 +14,7 @@
 
 namespace {
 
-QColor colorOf(uint32_t value) {
+QColor colorOf(const uint32_t value) {
     return {static_cast<int>((value >> 16) & 0xff), static_cast<int>((value >> 8) & 0xff),
             static_cast<int>(value & 0xff)};
 }
@@ -56,7 +55,7 @@ protected:
         painter.setPen(foreground);
         const QRect textArea = area.adjusted(10, 6, -10, -6);
         const QFontMetricsF metrics(mono);
-        const auto drawRun = [&](qreal &x, qreal baseline, const QString &text, const QColor &color) {
+        const auto drawRun = [&](qreal &x, const qreal baseline, const QString &text, const QColor &color) {
             painter.setPen(color);
             painter.drawText(QPointF(x, baseline), text);
             x += metrics.horizontalAdvance(text);
@@ -154,7 +153,7 @@ QString TerminalSchemeDialog::selectedScheme() const {
     return item != nullptr ? item->text() : QString();
 }
 
-void TerminalSchemeDialog::applyFilter(const QString &text) {
+void TerminalSchemeDialog::applyFilter(const QString &text) const {
     const QString needle = text.trimmed();
     QListWidgetItem *firstVisible = nullptr;
     for (int i = 0; i < m_list->count(); ++i) {
@@ -170,7 +169,7 @@ void TerminalSchemeDialog::applyFilter(const QString &text) {
     }
 }
 
-void TerminalSchemeDialog::updatePreview() {
+void TerminalSchemeDialog::updatePreview() const {
     const TerminalScheme *scheme = findTerminalScheme(selectedScheme());
     m_preview->setScheme(scheme);
     if (scheme == nullptr) {

@@ -2,7 +2,6 @@
 
 #include <QClipboard>
 #include <QComboBox>
-#include <QDialogButtonBox>
 #include <QFormLayout>
 #include <QGuiApplication>
 #include <QJsonArray>
@@ -16,7 +15,6 @@
 #include <QSpinBox>
 #include <QTableWidget>
 #include <QTimer>
-#include <QVBoxLayout>
 
 TunnelDialog::TunnelDialog(const QVector<TunnelTarget> &targets, QWidget *parent)
     : QDialog(parent)
@@ -36,7 +34,7 @@ TunnelDialog::TunnelDialog(const QVector<TunnelTarget> &targets, QWidget *parent
 
 namespace {
 
-QString formatBytes(quint64 value) {
+QString formatBytes(const quint64 value) {
     if (value < 1024) {
         return QStringLiteral("%1 B").arg(value);
     }
@@ -58,8 +56,8 @@ void TunnelDialog::setupUi() {
 
     auto *form = new QFormLayout();
     m_target = new QComboBox(this);
-    for (const TunnelTarget &target : std::as_const(m_targets)) {
-        m_target->addItem(target.name);
+    for (const auto &[name, session] : std::as_const(m_targets)) {
+        m_target->addItem(name);
     }
     form->addRow(QStringLiteral("Connessione SSH:"), m_target);
 
@@ -161,7 +159,7 @@ void TunnelDialog::addTunnel() {
         QStringLiteral("Tunnel attivo su localhost:%1 → %2:%3").arg(localPort).arg(host).arg(m_remotePort->value()));
 }
 
-void TunnelDialog::copyPort() {
+void TunnelDialog::copyPort() const {
     const int row = m_table->currentRow();
     if (row < 0 || row >= m_entries.size()) {
         m_status->setText(QStringLiteral("Seleziona un tunnel."));
@@ -177,8 +175,7 @@ void TunnelDialog::removeTunnel() {
     if (row < 0 || row >= m_entries.size()) {
         return;
     }
-    const TunnelEntry entry = m_entries.at(row);
-    if (!stopTunnel(entry.session, entry.localPort)) {
+    if (const TunnelEntry entry = m_entries.at(row); !stopTunnel(entry.session, entry.localPort)) {
         QMessageBox::warning(this, QStringLiteral("Tunnel"), QStringLiteral("Impossibile fermare il tunnel."));
         return;
     }
@@ -192,10 +189,11 @@ void TunnelDialog::restoreTunnels() {
     const SettingsRecord settings = loadSettings();
     int restored = 0;
     QString lastError;
-    for (const SavedTunnelRecord &saved : settings.savedTunnels) {
+    for (const auto &saved : settings.savedTunnels) {
+        auto [targetName, localPort, remoteHost, remotePort, description] = saved;
         int targetIndex = -1;
         for (int i = 0; i < m_targets.size(); ++i) {
-            if (m_targets.at(i).name == saved.targetName) {
+            if (m_targets.at(i).name == targetName) {
                 targetIndex = i;
                 break;
             }
@@ -204,8 +202,7 @@ void TunnelDialog::restoreTunnels() {
             continue;
         }
         QString error;
-        const int localPort = createTunnel(m_targets.at(targetIndex).session, saved.localPort, saved.remoteHost,
-                                           saved.remotePort, &error);
+        localPort = createTunnel(m_targets.at(targetIndex).session, localPort, remoteHost, remotePort, &error);
         if (localPort <= 0) {
             lastError = error;
             continue;
@@ -214,9 +211,9 @@ void TunnelDialog::restoreTunnels() {
             .session = m_targets.at(targetIndex).session,
             .targetName = m_targets.at(targetIndex).name,
             .localPort = localPort,
-            .remoteHost = saved.remoteHost,
-            .remotePort = saved.remotePort,
-            .description = saved.description,
+            .remoteHost = remoteHost,
+            .remotePort = remotePort,
+            .description = description,
         });
         restored++;
     }
@@ -242,7 +239,7 @@ void TunnelDialog::persistTunnels() {
     saveSettings(QJsonObject{{QStringLiteral("saved_tunnels"), tunnels}});
 }
 
-void TunnelDialog::refreshTable() {
+void TunnelDialog::refreshTable() const {
     m_table->setRowCount(m_entries.size());
     for (int row = 0; row < m_entries.size(); ++row) {
         const TunnelEntry &entry = m_entries.at(row);
@@ -261,9 +258,9 @@ void TunnelDialog::refreshTable() {
 void TunnelDialog::refreshTraffic() {
     for (int row = 0; row < m_entries.size() && row < m_table->rowCount(); ++row) {
         TunnelEntry &entry = m_entries[row];
-        const TunnelTraffic traffic = tunnelStats(entry.session, entry.localPort);
-        entry.bytesIn = traffic.bytesIn;
-        entry.bytesOut = traffic.bytesOut;
+        const auto [bytesIn, bytesOut] = tunnelStats(entry.session, entry.localPort);
+        entry.bytesIn = bytesIn;
+        entry.bytesOut = bytesOut;
         if (m_table->item(row, 2) == nullptr) {
             m_table->setItem(row, 2, new QTableWidgetItem());
         }

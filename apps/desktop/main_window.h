@@ -1,6 +1,5 @@
 #pragma once
 
-#include <QHash>
 #include <QMainWindow>
 #include <QSet>
 #include <QString>
@@ -42,20 +41,20 @@ private:
     void toggleLightDark();
     void chooseTerminalFont();
     void chooseTerminalScheme();
-    void applyTerminalColors();
-    void syncColorActions();
+    void applyTerminalColors() const;
+    void syncColorActions() const;
     void openConnection(qint64 id, bool restoring = false);
-    void promptForPassphrase(TerminalTab *terminal, const QString &keyPath, bool jumpHost);
+    void promptForPassphrase(const TerminalTab *terminal, const QString &keyPath, bool jumpHost);
     void connectSelected();
     void disconnectCurrent();
     void closeTab(int index);
-    void toggleSidebar(bool visible);
+    void toggleSidebar(bool visible) const;
     void openRdpConnection(qint64 id);
     void selectConnection(qint64 id);
     void updateStatusFor(qint64 id);
-    void updateSessionStatus();
+    void updateSessionStatus() const;
     void updateTailscaleButton();
-    void applyMenuIcons();
+    void applyMenuIcons() const;
     [[nodiscard]] const ConnectionRecord *findConnection(qint64 id) const;
     void newConnection();
     void editConnection(qint64 id);
@@ -66,7 +65,7 @@ private:
     void addTerminalTab(TerminalTab *terminal, const ConnectionRecord &connection);
     void attachTerminalHandlers(TerminalTab *terminal, qint64 id);
     void attachSftpSessionHandlers(TerminalTab *terminal, qint64 id, const QString &name, bool openBrowserOnConnect);
-    bool hasSftpBrowser(ScampiSsh *session) const;
+    bool hasSftpBrowser(const ScampiSsh *session) const;
     bool demoteTerminalToSftp(TerminalTab *terminal);
     void showSftpTab(ScampiSsh *session, const QString &name);
     void closeSftpOnlySession(TerminalTab *terminal);
@@ -80,7 +79,7 @@ private:
     void showToast(const QString &message, ToastKind kind = ToastKind::Info);
     void dismissError(qint64 id);
     void toggleTailscale();
-    void closeSftpForSession(ScampiSsh *session);
+    void closeSftpForSession(const ScampiSsh *session) const;
     void deleteConnection(qint64 id);
     void duplicateConnection(qint64 id);
     void setConnectionPinned(qint64 id, bool pinned);
@@ -90,13 +89,13 @@ private:
     void deleteGroup(qint64 id);
     void closeTabsForConnection(qint64 id);
     void restoreLastSession();
-    void saveLastSession();
+    void saveLastSession() const;
     [[nodiscard]] int activeSessionCount() const;
     void pollReachability();
     void refreshReachability();
-    void syncDashboardReachability();
+    void syncDashboardReachability() const;
     void refreshNetwork();
-    void refreshDashboardSessions();
+    void refreshDashboardSessions() const;
 
 protected:
     void closeEvent(QCloseEvent *event) override;

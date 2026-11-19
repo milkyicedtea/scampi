@@ -19,10 +19,10 @@ constexpr int kMaxTextWidth = 480;
 
 // The view whose viewport is `widget` or one of its ancestors. Headers and
 // other view children are intentionally excluded.
-QAbstractItemView *itemViewFor(QWidget *widget) {
-    for (QWidget *candidate = widget; candidate != nullptr; candidate = candidate->parentWidget()) {
-        auto *view = qobject_cast<QAbstractItemView *>(candidate->parentWidget());
-        if (view != nullptr && view->viewport() == candidate) {
+QAbstractItemView *itemViewFor(const QWidget *widget) {
+    for (const QWidget *candidate = widget; candidate != nullptr; candidate = candidate->parentWidget()) {
+        if (auto *view = qobject_cast<QAbstractItemView *>(candidate->parentWidget());
+            view != nullptr && view->viewport() == candidate) {
             return view;
         }
     }
@@ -59,7 +59,7 @@ HoverTip hoverTipFor(QWidget *widget) {
 }
 
 QPoint tooltipPosition(const QSize &size, const QPoint &globalPosition) {
-    QScreen *screen = QGuiApplication::screenAt(globalPosition);
+    const QScreen *screen = QGuiApplication::screenAt(globalPosition);
     if (screen == nullptr) {
         screen = QGuiApplication::primaryScreen();
     }
@@ -150,25 +150,25 @@ public:
 
 private:
     void hover(QWidget *widget) {
-        const HoverTip tip = hoverTipFor(widget);
-        if (tip.owner == nullptr && m_hoverOwner == nullptr) {
+        const auto [owner, index] = hoverTipFor(widget);
+        if (owner == nullptr && m_hoverOwner == nullptr) {
             return;
         }
-        if (tip.owner == m_hoverOwner && tip.index == m_hoverIndex) {
+        if (owner == m_hoverOwner && index == m_hoverIndex) {
             return;
         }
         reset();
-        if (tip.owner == nullptr) {
+        if (owner == nullptr) {
             return;
         }
-        m_hoverOwner = tip.owner;
-        m_hoverIndex = tip.index;
-        m_destroyed = connect(tip.owner, &QObject::destroyed, this, [this] { reset(); });
+        m_hoverOwner = owner;
+        m_hoverIndex = index;
+        m_destroyed = connect(owner, &QObject::destroyed, this, [this] { reset(); });
         m_delay.start();
     }
 
-    bool relatesToOwner(QWidget *widget) const {
-        QWidget *owner = m_hoverOwner;
+    bool relatesToOwner(const QWidget *widget) const {
+        const QWidget *owner = m_hoverOwner;
         return owner != nullptr && (widget == owner || widget->isAncestorOf(owner));
     }
 

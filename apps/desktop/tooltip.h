@@ -1,7 +1,5 @@
 #pragma once
 
-#include <QPoint>
-#include <QString>
 #include <QWidget>
 
 class QLabel;

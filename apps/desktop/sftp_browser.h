@@ -1,6 +1,5 @@
 #pragma once
 
-#include <QSet>
 #include <QWidget>
 
 #include "rust_bridge.h"
@@ -49,7 +48,7 @@ private:
     void untrackWatcher(QFutureWatcherBase *watcher);
     void loadLocal(const QString &path);
     void loadRemote(const QString &path);
-    void populateRemote(const SftpListResult &result);
+    void populateRemote(const SftpListResult &result) const;
     void uploadSelection();
     void downloadSelection();
     void uploadEntries(const QVector<SftpDropEntry> &entries, const QString &remoteDirectory);
@@ -64,8 +63,8 @@ private:
     void finishTransfer(SftpTransferJob *job, const TransferStatus &status);
     void cancelSelectedTransfer();
     void cancelAllTransfers();
-    void updateTransferUi();
-    void updateQueueLabel();
+    void updateTransferUi() const;
+    void updateQueueLabel() const;
     [[nodiscard]] int nextFreeSlot() const;
     [[nodiscard]] SftpTransferJob *jobForRow(int row) const;
     void createRemoteDirectory();

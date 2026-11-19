@@ -2,7 +2,6 @@
 
 #include <QColor>
 #include <QFile>
-#include <QGuiApplication>
 #include <QPainter>
 #include <QPixmapCache>
 #include <QScreen>
@@ -416,7 +415,7 @@ const Palette &lightPalette() {
     return palette;
 }
 
-const Palette &paletteForTheme(UiTheme theme) {
+const Palette &paletteForTheme(const UiTheme theme) {
     switch (theme) {
     case UiTheme::Light:
         return lightPalette();
@@ -430,7 +429,7 @@ const Palette &paletteForTheme(UiTheme theme) {
     return darkPalette();
 }
 
-QString themeId(UiTheme theme) {
+QString themeId(const UiTheme theme) {
     switch (theme) {
     case UiTheme::Light:
         return QStringLiteral("light");
@@ -457,11 +456,11 @@ UiTheme themeFromId(const QString &id) {
     return UiTheme::Dark;
 }
 
-bool themeIsLight(UiTheme theme) { return theme == UiTheme::Light || theme == UiTheme::CatppuccinLatte; }
+bool themeIsLight(const UiTheme theme) { return theme == UiTheme::Light || theme == UiTheme::CatppuccinLatte; }
 
 QString themeStylesheet(const Palette &palette) { return applyPalette(cssTemplate(), palette); }
 
-QPixmap themedPixmap(const QString &name, const QString &color, int size) {
+QPixmap themedPixmap(const QString &name, const QString &color, const int size) {
     qreal dpr = 1.0;
     if (QGuiApplication::primaryScreen() != nullptr) {
         dpr = QGuiApplication::primaryScreen()->devicePixelRatio();
@@ -490,4 +489,6 @@ QPixmap themedPixmap(const QString &name, const QString &color, int size) {
     return pixmap;
 }
 
-QIcon themedIcon(const QString &name, const QString &color, int size) { return {themedPixmap(name, color, size)}; }
+QIcon themedIcon(const QString &name, const QString &color, const int size) {
+    return {themedPixmap(name, color, size)};
+}

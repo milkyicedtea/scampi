@@ -1,7 +1,6 @@
 #include "rdp_widget.h"
 
 #include <QDateTime>
-#include <QHBoxLayout>
 #include <QLabel>
 #include <QPushButton>
 #include <QTimer>
@@ -89,8 +88,7 @@ void RDPWidget::poll() {
     m_finished = true;
     m_timer->stop();
     const int exitCode = rdpExitCode(m_rdp);
-    const QString failure = rdpFailure(m_rdp);
-    if (failure.isEmpty()) {
+    if (const QString failure = rdpFailure(m_rdp); failure.isEmpty()) {
         setStatus(QStringLiteral("● Sessione terminata (exit %1)").arg(exitCode));
     } else {
         setStatus(QStringLiteral("● %1 (exit %2)").arg(failure).arg(exitCode), true);
@@ -124,7 +122,7 @@ void RDPWidget::disconnectSession() {
     emit sessionEnded();
 }
 
-void RDPWidget::setStatus(const QString &text, bool error) {
+void RDPWidget::setStatus(const QString &text, const bool error) const {
     m_status->setText(text);
     m_status->setStyleSheet(QStringLiteral("color: %1; font-weight: 600;")
                                 .arg(error ? QStringLiteral("#f38ba8") : QStringLiteral("#a6e3a1")));

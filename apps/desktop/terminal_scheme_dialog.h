@@ -21,8 +21,8 @@ public:
     [[nodiscard]] QString selectedScheme() const;
 
 private:
-    void applyFilter(const QString &text);
-    void updatePreview();
+    void applyFilter(const QString &text) const;
+    void updatePreview() const;
 
     Palette m_palette;
     QLineEdit *m_filter = nullptr;

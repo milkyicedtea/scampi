@@ -1,12 +1,5 @@
 #pragma once
 
-#include <QByteArray>
-#include <QFont>
-#include <QHash>
-#include <QPixmap>
-#include <QPoint>
-#include <QVariant>
-#include <QVector>
 #include <QWidget>
 
 #include "rust_api.h"
@@ -48,6 +41,7 @@ public:
     void setTerminalFont(const QFont &font);
     void setColorSource(TerminalColorSource source, const QString &scheme = {});
     void applyPalette(const Palette &palette);
+    [[nodiscard]] QVariant inputMethodQuery(Qt::InputMethodQuery query) const override;
 
 signals:
     void sessionEnded(const QString &reason);
@@ -79,7 +73,6 @@ protected:
     void focusOutEvent(QFocusEvent *event) override;
     void showEvent(QShowEvent *event) override;
     void inputMethodEvent(QInputMethodEvent *event) override;
-    [[nodiscard]] QVariant inputMethodQuery(Qt::InputMethodQuery query) const override;
 
 private:
     void poll();
@@ -88,21 +81,21 @@ private:
     bool maybeTrustHostKey(const QString &error);
     QString failedPassphraseKeyPath(const QString &error, bool *jumpHost) const;
     [[nodiscard]] QSize terminalSize() const;
-    QByteArray encodeKey(QKeyEvent *event) const;
+    QByteArray encodeKey(const QKeyEvent *event) const;
     [[nodiscard]] QPoint cellAt(const QPointF &position) const;
     [[nodiscard]] size_t absoluteRow(int visibleRow) const;
     [[nodiscard]] bool cellSelected(int column, int row) const;
     [[nodiscard]] bool hasSelection() const;
     [[nodiscard]] QString selectionText() const;
-    void copySelection();
+    void copySelection() const;
     void pasteClipboard();
-    void pasteText(const QString &text);
+    void pasteText(const QString &text) const;
     void startPasteUpload(const QVector<PasteUploadItem> &items, const QString &label);
     void clearSelection();
     [[nodiscard]] bool remoteMouseMode() const;
     [[nodiscard]] bool bracketedPasteMode() const;
-    void sendMouseEvent(QMouseEvent *event, int button, bool release);
-    void sendWheelEvent(int delta, const QPointF &position);
+    void sendMouseEvent(const QMouseEvent *event, int button, bool release) const;
+    void sendWheelEvent(int delta, const QPointF &position) const;
     void scrollDisplay(int lines);
     void resetCursorBlink();
     QRect frameDamage(const ScampiFrame *previous, const ScampiFrame *current) const;

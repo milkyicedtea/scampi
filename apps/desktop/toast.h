@@ -1,7 +1,5 @@
 #pragma once
 
-#include <QColor>
-#include <QString>
 #include <QWidget>
 
 #include "theme.h"
@@ -32,11 +30,11 @@ public:
     void dismiss();
     [[nodiscard]] QString text() const { return m_text; }
     [[nodiscard]] QColor accent() const { return m_accent; }
+    bool eventFilter(QObject *watched, QEvent *event) override;
 
 protected:
     void paintEvent(QPaintEvent *event) override;
     void mousePressEvent(QMouseEvent *event) override;
-    bool eventFilter(QObject *watched, QEvent *event) override;
 
 private:
     Toast(QWidget *parent, const QString &text, ToastKind kind, const Palette &palette);

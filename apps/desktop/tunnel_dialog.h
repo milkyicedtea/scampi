@@ -1,7 +1,6 @@
 #pragma once
 
 #include <QDialog>
-#include <QVector>
 
 #include "rust_bridge.h"
 
@@ -32,15 +31,15 @@ class TunnelDialog : public QDialog {
     Q_OBJECT
 
 public:
-    TunnelDialog(const QVector<TunnelTarget> &targets, QWidget *parent = nullptr);
+    explicit TunnelDialog(const QVector<TunnelTarget> &targets, QWidget *parent = nullptr);
 
 private:
     void setupUi();
     void addTunnel();
     void removeTunnel();
-    void refreshTable();
+    void refreshTable() const;
     void refreshTraffic();
-    void copyPort();
+    void copyPort() const;
     void restoreTunnels();
     void persistTunnels();
 

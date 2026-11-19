@@ -19,10 +19,7 @@
 #include <QAction>
 #include <QActionGroup>
 #include <QApplication>
-#include <QCloseEvent>
 #include <QDialog>
-#include <QDir>
-#include <QFile>
 #include <QFileDialog>
 #include <QFontDatabase>
 #include <QFontDialog>
@@ -30,11 +27,9 @@
 #include <QInputDialog>
 #include <QJsonArray>
 #include <QJsonObject>
-#include <QHBoxLayout>
 #include <QKeySequence>
 #include <QLabel>
 #include <QLineEdit>
-#include <QMenu>
 #include <QMenuBar>
 #include <QMessageBox>
 #include <QProcess>
@@ -76,7 +71,7 @@ public:
     }
 
 protected:
-    [[nodiscard]] QSize tabSizeHint(int index) const override {
+    [[nodiscard]] QSize tabSizeHint(const int index) const override {
         QSize size = QTabBar::tabSizeHint(index);
         const QFontMetrics metrics(font());
         const int text = metrics.horizontalAdvance(tabText(index)) + 28;
@@ -159,8 +154,8 @@ protected:
 
     void mouseMoveEvent(QMouseEvent *event) override {
         const int tab = tabAt(event->position().toPoint());
-        const int close = tab > 0 && closeRect(tab).contains(event->position().toPoint()) ? tab : -1;
-        if (tab != m_hoverTab || close != m_hoverClose) {
+        if (const int close = tab > 0 && closeRect(tab).contains(event->position().toPoint()) ? tab : -1;
+            tab != m_hoverTab || close != m_hoverClose) {
             m_hoverTab = tab;
             m_hoverClose = close;
             update();
@@ -179,8 +174,8 @@ protected:
 
     void mousePressEvent(QMouseEvent *event) override {
         if (event->button() == Qt::LeftButton || event->button() == Qt::MiddleButton) {
-            const int tab = tabAt(event->position().toPoint());
-            if (tab > 0 && closeRect(tab).contains(event->position().toPoint())) {
+            if (const int tab = tabAt(event->position().toPoint());
+                tab > 0 && closeRect(tab).contains(event->position().toPoint())) {
                 emit tabCloseRequested(tab);
                 event->accept();
                 return;
@@ -190,7 +185,7 @@ protected:
     }
 
 private:
-    [[nodiscard]] QRect closeRect(int index) const {
+    [[nodiscard]] QRect closeRect(const int index) const {
         const QRect tab = tabRect(index);
         return {tab.right() - 19, tab.center().y() - 7, 14, 14};
     }
@@ -298,7 +293,7 @@ void MainWindow::setupUi() {
     m_tabs->tabBar()->setTabData(0, false);
     splitter->addWidget(m_tabs);
     QList<int> splitterSizes;
-    for (int size : std::as_const(m_settings.splitterSizes)) {
+    for (const int size : std::as_const(m_settings.splitterSizes)) {
         splitterSizes.append(size);
     }
     splitter->setSizes(splitterSizes);
@@ -306,9 +301,10 @@ void MainWindow::setupUi() {
     layout->addWidget(splitter);
 
     connect(m_sidebar, &ConnectionListWidget::connectionSelected, this, &MainWindow::selectConnection);
-    connect(m_sidebar, &ConnectionListWidget::connectionActivated, this, [this](qint64 id) { openConnection(id); });
+    connect(m_sidebar, &ConnectionListWidget::connectionActivated, this,
+            [this](const qint64 id) { openConnection(id); });
     connect(m_sidebar, &ConnectionListWidget::sftpRequested, this, &MainWindow::openSftp);
-    connect(m_dashboard, &DashboardWidget::connectionActivated, this, [this](qint64 id) { openConnection(id); });
+    connect(m_dashboard, &DashboardWidget::connectionActivated, this, [this](const qint64 id) { openConnection(id); });
     connect(m_sidebar, &ConnectionListWidget::newConnectionRequested, this, &MainWindow::newConnection);
     connect(m_sidebar, &ConnectionListWidget::newGroupRequested, this, &MainWindow::newGroup);
     connect(m_sidebar, &ConnectionListWidget::editRequested, this, &MainWindow::editConnection);
@@ -319,17 +315,18 @@ void MainWindow::setupUi() {
     connect(m_sidebar, &ConnectionListWidget::renameGroupRequested, this, &MainWindow::renameGroup);
     connect(m_sidebar, &ConnectionListWidget::deleteGroupRequested, this, &MainWindow::deleteGroup);
     connect(m_sidebar, &ConnectionListWidget::openAllRequested, this, &MainWindow::openAllReachable);
-    connect(m_sidebar, &ConnectionListWidget::groupCollapsedChanged, this, [this](qint64 id, bool collapsed) {
-        m_settings.collapsedGroups.removeAll(id);
-        if (collapsed) {
-            m_settings.collapsedGroups.append(id);
-        }
-        QJsonArray collapsedGroups;
-        for (qint64 group : std::as_const(m_settings.collapsedGroups)) {
-            collapsedGroups.append(static_cast<double>(group));
-        }
-        saveSettings(QJsonObject{{QStringLiteral("sidebar_collapsed_groups"), collapsedGroups}});
-    });
+    connect(m_sidebar, &ConnectionListWidget::groupCollapsedChanged, this,
+            [this](const qint64 id, const bool collapsed) {
+                m_settings.collapsedGroups.removeAll(id);
+                if (collapsed) {
+                    m_settings.collapsedGroups.append(id);
+                }
+                QJsonArray collapsedGroups;
+                for (const qint64 group : std::as_const(m_settings.collapsedGroups)) {
+                    collapsedGroups.append(static_cast<double>(group));
+                }
+                saveSettings(QJsonObject{{QStringLiteral("sidebar_collapsed_groups"), collapsedGroups}});
+            });
     connect(m_dashboard, &DashboardWidget::dismissErrorRequested, this, &MainWindow::dismissError);
     connect(m_dashboard, &DashboardWidget::tailscaleToggleRequested, this, &MainWindow::toggleTailscale);
     connect(m_dashboard, &DashboardWidget::newConnectionRequested, this, &MainWindow::newConnection);
@@ -413,8 +410,7 @@ void MainWindow::setupMenus() {
                               .arg(result.value(QStringLiteral("groups")).toInt())
                               .arg(result.value(QStringLiteral("skipped")).toInt())
                               .arg(result.value(QStringLiteral("unsupported")).toInt());
-        const int review = result.value(QStringLiteral("review")).toInt();
-        if (review > 0) {
+        if (const int review = result.value(QStringLiteral("review")).toInt(); review > 0) {
             message += QStringLiteral(" %1 da verificare (icona ⚠ nell'elenco).").arg(review);
         }
         const int failed = result.value(QStringLiteral("credentials_failed")).toInt();
@@ -481,7 +477,7 @@ void MainWindow::setupMenus() {
     QAction *keys = connectionMenu->addAction(QStringLiteral("Chiavi &SSH…"));
     keys->setShortcut(QStringLiteral("Ctrl+Shift+K"));
     connect(keys, &QAction::triggered, this, &MainWindow::openKeyManager);
-    QAction *openAll = connectionMenu->addAction(QStringLiteral("Apri tutte le raggiungibili"));
+    const QAction *openAll = connectionMenu->addAction(QStringLiteral("Apri tutte le raggiungibili"));
     connect(openAll, &QAction::triggered, this, &MainWindow::openAllReachable);
 
     QMenu *syncMenu = menuBar()->addMenu(QStringLiteral("&Sincronizzazione"));
@@ -501,17 +497,17 @@ void MainWindow::setupMenus() {
         ThemeChoice{.theme = UiTheme::CatppuccinMocha, .label = QStringLiteral("Catppuccin Mocha")},
         ThemeChoice{.theme = UiTheme::CatppuccinLatte, .label = QStringLiteral("Catppuccin Latte")},
     };
-    for (const auto &choice : themeChoices) {
-        QAction *action = themeMenu->addAction(choice.label);
+    for (const auto &[theme, label] : themeChoices) {
+        QAction *action = themeMenu->addAction(label);
         action->setCheckable(true);
         action->setActionGroup(m_themeActions);
-        action->setData(themeId(choice.theme));
-        action->setChecked(choice.theme == m_theme);
-        connect(action, &QAction::triggered, this, [this, theme = choice.theme] { setThemeId(theme); });
+        action->setData(themeId(theme));
+        action->setChecked(theme == m_theme);
+        connect(action, &QAction::triggered, this, [this, theme = theme] { setThemeId(theme); });
     }
 
     QMenu *terminalMenu = viewMenu->addMenu(QStringLiteral("&Terminale"));
-    QAction *fontAction = terminalMenu->addAction(QStringLiteral("&Carattere..."));
+    const QAction *fontAction = terminalMenu->addAction(QStringLiteral("&Carattere..."));
     connect(fontAction, &QAction::triggered, this, &MainWindow::chooseTerminalFont);
 
     QMenu *colorMenu = terminalMenu->addMenu(QStringLiteral("&Colori"));
@@ -542,7 +538,7 @@ void MainWindow::setupMenus() {
     toggleSidebarAction->setShortcut(QStringLiteral("Ctrl+B"));
     connect(toggleSidebarAction, &QAction::toggled, this, &MainWindow::toggleSidebar);
     viewMenu->addSeparator();
-    QAction *keepalive = viewMenu->addAction(QStringLiteral("Keepalive SSH…"));
+    const QAction *keepalive = viewMenu->addAction(QStringLiteral("Keepalive SSH…"));
     connect(keepalive, &QAction::triggered, this, [this] {
         bool accepted = false;
         const int seconds = QInputDialog::getInt(this, QStringLiteral("Keepalive SSH"),
@@ -696,8 +692,7 @@ bool MainWindow::connectionCredentials(const ConnectionRecord &connection, QStri
     }
 
     if (connection.jumpHostId >= 0) {
-        const ConnectionRecord *jumpConnection = findConnection(connection.jumpHostId);
-        if (jumpConnection != nullptr &&
+        if (const ConnectionRecord *jumpConnection = findConnection(connection.jumpHostId); jumpConnection != nullptr &&
             jumpConnection->connectionType.compare(QStringLiteral("ssh"), Qt::CaseInsensitive) == 0) {
             jump->present = true;
             jump->connection = *jumpConnection;
@@ -736,20 +731,19 @@ bool MainWindow::connectionCredentials(const ConnectionRecord &connection, QStri
 void MainWindow::attachTerminalHandlers(TerminalTab *terminal, qint64 id) {
     connect(terminal, &TerminalTab::sessionEnded, this,
             [this](const QString &reason) { m_statusLabel->setText(reason); });
-    connect(terminal, &TerminalTab::connectionFailed, this, [this](qint64 failedId, const QString &message) {
+    connect(terminal, &TerminalTab::connectionFailed, this, [this](const qint64 failedId, const QString &message) {
         setConnectionLastError(failedId, message);
         loadSnapshot();
     });
-    connect(terminal, &TerminalTab::notification, this, [this](const QString &message, bool error) {
+    connect(terminal, &TerminalTab::notification, this, [this](const QString &message, const bool error) {
         showToast(message, error ? ToastKind::Error : ToastKind::Info);
     });
     connect(terminal, &TerminalTab::passphraseRequired, this,
-            [this, terminal](qint64, const QString &keyPath, bool jumpHost) {
+            [this, terminal](qint64, const QString &keyPath, const bool jumpHost) {
                 promptForPassphrase(terminal, keyPath, jumpHost);
             });
-    connect(terminal, &TerminalTab::connectionStateChanged, this, [this, id, terminal](bool connected) {
-        const int tabIndex = m_tabs->indexOf(terminal);
-        if (tabIndex >= 0) {
+    connect(terminal, &TerminalTab::connectionStateChanged, this, [this, id, terminal](const bool connected) {
+        if (const int tabIndex = m_tabs->indexOf(terminal); tabIndex >= 0) {
             m_tabs->tabBar()->setTabData(tabIndex, connected);
             m_tabs->tabBar()->update();
         }
@@ -783,12 +777,12 @@ void MainWindow::addTerminalTab(TerminalTab *terminal, const ConnectionRecord &c
     terminal->applyPalette(m_palette);
 }
 
-bool MainWindow::promoteSftpOnlySession(qint64 id) {
+bool MainWindow::promoteSftpOnlySession(const qint64 id) {
     TerminalTab *promoted = nullptr;
     ScampiSsh *handle = nullptr;
     for (auto it = m_sftpOnlySessions.begin(); it != m_sftpOnlySessions.end(); ++it) {
-        TerminalTab *terminal = it.value();
-        if (terminal->connectionId() == id && terminal->isConnected() && terminal->sshHandle() != nullptr) {
+        if (TerminalTab *terminal = it.value();
+            terminal->connectionId() == id && terminal->isConnected() && terminal->sshHandle() != nullptr) {
             promoted = terminal;
             handle = it.key();
             break;
@@ -810,15 +804,15 @@ bool MainWindow::promoteSftpOnlySession(qint64 id) {
     return true;
 }
 
-void MainWindow::openConnection(qint64 id, bool restoring) {
+void MainWindow::openConnection(const qint64 id, const bool restoring) {
     const ConnectionRecord *connection = findConnection(id);
     if (connection == nullptr) {
         return;
     }
     if (restoring) {
         for (int i = 1; i < m_tabs->count(); ++i) {
-            auto *terminal = qobject_cast<TerminalTab *>(m_tabs->widget(i));
-            if (terminal != nullptr && terminal->connectionId() == id) {
+            if (const auto *terminal = qobject_cast<TerminalTab *>(m_tabs->widget(i));
+                terminal != nullptr && terminal->connectionId() == id) {
                 return;
             }
         }
@@ -848,7 +842,7 @@ void MainWindow::openConnection(qint64 id, bool restoring) {
     m_statusLabel->setText(QStringLiteral("Connessione a %1…").arg(connection->host));
 }
 
-void MainWindow::promptForPassphrase(TerminalTab *terminal, const QString &keyPath, bool jumpHost) {
+void MainWindow::promptForPassphrase(const TerminalTab *terminal, const QString &keyPath, const bool jumpHost) {
     if (terminal == nullptr) {
         return;
     }
@@ -898,7 +892,7 @@ void MainWindow::disconnectCurrent() {
     refreshDashboardSessions();
 }
 
-void MainWindow::closeTab(int index) {
+void MainWindow::closeTab(const int index) {
     if (index <= 0 || index >= m_tabs->count()) {
         return;
     }
@@ -910,7 +904,7 @@ void MainWindow::closeTab(int index) {
             return;
         }
         closeSftpForSession(terminal->sshHandle());
-    } else if (auto *browser = qobject_cast<SftpBrowserWidget *>(widget)) {
+    } else if (const auto *browser = qobject_cast<SftpBrowserWidget *>(widget)) {
         sftpOnlySession = browser->sshHandle();
         sftpOwner = m_sftpOnlySessions.value(sftpOnlySession, nullptr);
     } else if (auto *rdp = qobject_cast<RDPWidget *>(widget)) {
@@ -924,8 +918,8 @@ void MainWindow::closeTab(int index) {
         // The hidden session ends with its last SFTP browser.
         bool otherBrowser = false;
         for (int i = 1; i < m_tabs->count(); ++i) {
-            auto *browser = qobject_cast<SftpBrowserWidget *>(m_tabs->widget(i));
-            if (browser != nullptr && browser->sshHandle() == sftpOnlySession) {
+            if (const auto *browser = qobject_cast<SftpBrowserWidget *>(m_tabs->widget(i));
+                browser != nullptr && browser->sshHandle() == sftpOnlySession) {
                 otherBrowser = true;
                 break;
             }
@@ -937,7 +931,7 @@ void MainWindow::closeTab(int index) {
     refreshDashboardSessions();
 }
 
-void MainWindow::toggleSidebar(bool visible) { m_sidebar->setVisible(visible); }
+void MainWindow::toggleSidebar(const bool visible) const { m_sidebar->setVisible(visible); }
 
 void MainWindow::openRdpConnection(qint64 id) {
     const ConnectionRecord *connection = findConnection(id);
@@ -979,13 +973,12 @@ void MainWindow::openRdpConnection(qint64 id) {
     m_tabs->setCurrentIndex(index);
     m_sidebar->setConnectionStatus(id, true);
     refreshDashboardSessions();
-    connect(widget, &RDPWidget::sessionFailed, this, [this](qint64 failedId, const QString &message) {
+    connect(widget, &RDPWidget::sessionFailed, this, [this](const qint64 failedId, const QString &message) {
         setConnectionLastError(failedId, message);
         loadSnapshot();
     });
     connect(widget, &RDPWidget::sessionEnded, this, [this, widget, id] {
-        const int tabIndex = m_tabs->indexOf(widget);
-        if (tabIndex >= 0) {
+        if (const int tabIndex = m_tabs->indexOf(widget); tabIndex >= 0) {
             m_tabs->removeTab(tabIndex);
         }
         m_sidebar->setConnectionStatus(id, false);
@@ -1009,8 +1002,8 @@ void MainWindow::newConnection() {
     if (dialog.savePassword() && !dialog.password().isEmpty()) {
         storePassword(id, dialog.password());
     }
-    const QString keyPath = data.value(QStringLiteral("key_path")).toString();
-    if (!keyPath.isEmpty() && data.value(QStringLiteral("auth_type")).toString() == QStringLiteral("key")) {
+    if (const QString keyPath = data.value(QStringLiteral("key_path")).toString();
+        !keyPath.isEmpty() && data.value(QStringLiteral("auth_type")).toString() == QStringLiteral("key")) {
         if (dialog.savePassphrase()) {
             if (!storePassphrase(keyPath, dialog.passphrase())) {
                 showToast(QStringLiteral("Impossibile salvare la passphrase nel keyring."), ToastKind::Error);
@@ -1024,15 +1017,15 @@ void MainWindow::newConnection() {
     m_statusLabel->setText(QStringLiteral("Connessione creata."));
 }
 
-void MainWindow::editConnection(qint64 id) {
+void MainWindow::editConnection(const qint64 id) {
     const QJsonObject data = getConnection(id);
     if (data.isEmpty()) {
         return;
     }
     const QString keyPath = data.value(QStringLiteral("key_path")).toString();
-    const StoredPassphrase stored = storedPassphraseInfo(keyPath);
-    ConnectionDialog dialog(m_snapshot.groups, m_snapshot.connections, data, storedPassword(id), stored.value, id, this,
-                            stored.present);
+    const auto [present, value] = storedPassphraseInfo(keyPath);
+    ConnectionDialog dialog(m_snapshot.groups, m_snapshot.connections, data, storedPassword(id), value, id, this,
+                            present);
     if (dialog.exec() != QDialog::Accepted) {
         return;
     }
@@ -1044,8 +1037,8 @@ void MainWindow::editConnection(qint64 id) {
     if (dialog.savePassword() && !dialog.password().isEmpty()) {
         storePassword(id, dialog.password());
     }
-    const QString updatedKeyPath = updated.value(QStringLiteral("key_path")).toString();
-    if (!updatedKeyPath.isEmpty() && updated.value(QStringLiteral("auth_type")).toString() == QStringLiteral("key")) {
+    if (const QString updatedKeyPath = updated.value(QStringLiteral("key_path")).toString();
+        !updatedKeyPath.isEmpty() && updated.value(QStringLiteral("auth_type")).toString() == QStringLiteral("key")) {
         if (dialog.savePassphrase()) {
             if (!storePassphrase(updatedKeyPath, dialog.passphrase())) {
                 showToast(QStringLiteral("Impossibile salvare la passphrase nel keyring."), ToastKind::Error);
@@ -1059,7 +1052,7 @@ void MainWindow::editConnection(qint64 id) {
     m_statusLabel->setText(QStringLiteral("Connessione aggiornata."));
 }
 
-void MainWindow::deleteConnection(qint64 id) {
+void MainWindow::deleteConnection(const qint64 id) {
     const ConnectionRecord *connection = findConnection(id);
     if (connection == nullptr) {
         return;
@@ -1089,9 +1082,8 @@ void MainWindow::deleteConnection(qint64 id) {
     m_statusLabel->setText(QStringLiteral("Connessione eliminata."));
 }
 
-void MainWindow::duplicateConnection(qint64 id) {
-    const qint64 newId = ::duplicateConnection(id);
-    if (newId <= 0) {
+void MainWindow::duplicateConnection(const qint64 id) {
+    if (const qint64 newId = ::duplicateConnection(id); newId <= 0) {
         QMessageBox::critical(this, QStringLiteral("Errore"), QStringLiteral("Impossibile duplicare la connessione."));
         return;
     }
@@ -1100,7 +1092,7 @@ void MainWindow::duplicateConnection(qint64 id) {
     m_statusLabel->setText(QStringLiteral("Connessione duplicata."));
 }
 
-void MainWindow::setConnectionPinned(qint64 id, bool pinned) {
+void MainWindow::setConnectionPinned(const qint64 id, const bool pinned) {
     if (!::setConnectionPinned(id, pinned)) {
         m_statusLabel->setText(QStringLiteral("Impossibile aggiornare i preferiti."));
         return;
@@ -1109,7 +1101,7 @@ void MainWindow::setConnectionPinned(qint64 id, bool pinned) {
     syncBitwardenInBackground();
 }
 
-void MainWindow::moveConnectionToGroup(qint64 id, qint64 groupId) {
+void MainWindow::moveConnectionToGroup(const qint64 id, const qint64 groupId) {
     if (!::setConnectionGroup(id, groupId)) {
         m_statusLabel->setText(QStringLiteral("Impossibile spostare la connessione."));
         return;
@@ -1132,7 +1124,7 @@ void MainWindow::newGroup() {
     loadSnapshot();
 }
 
-void MainWindow::renameGroup(qint64 id) {
+void MainWindow::renameGroup(const qint64 id) {
     QString current;
     for (const GroupRecord &group : std::as_const(m_snapshot.groups)) {
         if (group.id == id) {
@@ -1153,7 +1145,7 @@ void MainWindow::renameGroup(qint64 id) {
     loadSnapshot();
 }
 
-void MainWindow::deleteGroup(qint64 id) {
+void MainWindow::deleteGroup(const qint64 id) {
     QString name = QString::number(id);
     for (const GroupRecord &group : std::as_const(m_snapshot.groups)) {
         if (group.id == id) {
@@ -1183,7 +1175,7 @@ void MainWindow::showSftpTab(ScampiSsh *session, const QString &name) {
     }
     const QString title = QStringLiteral("SFTP: %1").arg(name);
     auto *browser = new SftpBrowserWidget(session, title, m_tabs);
-    connect(browser, &SftpBrowserWidget::statusMessage, this, [this](const QString &message, bool error) {
+    connect(browser, &SftpBrowserWidget::statusMessage, this, [this](const QString &message, const bool error) {
         showToast(message, error ? ToastKind::Error : ToastKind::Info);
     });
     const int index = m_tabs->addTab(browser, title);
@@ -1192,8 +1184,8 @@ void MainWindow::showSftpTab(ScampiSsh *session, const QString &name) {
 
 bool MainWindow::hasConnectedSession(qint64 id) const {
     for (int i = 1; i < m_tabs->count(); ++i) {
-        auto *terminal = qobject_cast<TerminalTab *>(m_tabs->widget(i));
-        if (terminal != nullptr && terminal->connectionId() == id && terminal->isConnected()) {
+        if (const auto *terminal = qobject_cast<TerminalTab *>(m_tabs->widget(i));
+            terminal != nullptr && terminal->connectionId() == id && terminal->isConnected()) {
             return true;
         }
     }
@@ -1207,7 +1199,7 @@ void MainWindow::closeSftpOnlySession(TerminalTab *terminal) {
         return;
     }
     const qint64 id = terminal->connectionId();
-    ScampiSsh *session = terminal->sshHandle();
+    const ScampiSsh *session = terminal->sshHandle();
     for (auto it = m_sftpConnecting.begin(); it != m_sftpConnecting.end();) {
         if (it.value() == terminal) {
             it = m_sftpConnecting.erase(it);
@@ -1232,13 +1224,13 @@ void MainWindow::closeSftpOnlySession(TerminalTab *terminal) {
     }
 }
 
-bool MainWindow::hasSftpBrowser(ScampiSsh *session) const {
+bool MainWindow::hasSftpBrowser(const ScampiSsh *session) const {
     if (session == nullptr) {
         return false;
     }
     for (int i = 1; i < m_tabs->count(); ++i) {
-        auto *browser = qobject_cast<SftpBrowserWidget *>(m_tabs->widget(i));
-        if (browser != nullptr && browser->sshHandle() == session) {
+        if (const auto *browser = qobject_cast<SftpBrowserWidget *>(m_tabs->widget(i));
+            browser != nullptr && browser->sshHandle() == session) {
             return true;
         }
     }
@@ -1268,14 +1260,14 @@ bool MainWindow::demoteTerminalToSftp(TerminalTab *terminal) {
 void MainWindow::attachSftpSessionHandlers(TerminalTab *terminal, qint64 id, const QString &name,
                                            bool openBrowserOnConnect) {
     connect(terminal, &TerminalTab::passphraseRequired, this,
-            [this, terminal](qint64, const QString &keyPath, bool jumpHost) {
+            [this, terminal](qint64, const QString &keyPath, const bool jumpHost) {
                 promptForPassphrase(terminal, keyPath, jumpHost);
             });
-    connect(terminal, &TerminalTab::notification, this, [this](const QString &message, bool error) {
+    connect(terminal, &TerminalTab::notification, this, [this](const QString &message, const bool error) {
         showToast(message, error ? ToastKind::Error : ToastKind::Info);
     });
     connect(terminal, &TerminalTab::connectionStateChanged, this,
-            [this, id, name, terminal, openBrowserOnConnect](bool connected) {
+            [this, id, name, terminal, openBrowserOnConnect](const bool connected) {
                 if (!connected || terminal->sshHandle() == nullptr) {
                     return;
                 }
@@ -1297,19 +1289,20 @@ void MainWindow::attachSftpSessionHandlers(TerminalTab *terminal, qint64 id, con
                 syncDashboardReachability();
                 refreshDashboardSessions();
             });
-    connect(terminal, &TerminalTab::connectionFailed, this, [this, terminal](qint64 failedId, const QString &message) {
-        setConnectionLastError(failedId, message);
-        showToast(message, ToastKind::Error);
-        closeSftpOnlySession(terminal);
-        loadSnapshot();
-    });
+    connect(terminal, &TerminalTab::connectionFailed, this,
+            [this, terminal](const qint64 failedId, const QString &message) {
+                setConnectionLastError(failedId, message);
+                showToast(message, ToastKind::Error);
+                closeSftpOnlySession(terminal);
+                loadSnapshot();
+            });
     connect(terminal, &TerminalTab::sessionEnded, this, [this, terminal](const QString &reason) {
         m_statusLabel->setText(reason);
         closeSftpOnlySession(terminal);
     });
 }
 
-void MainWindow::openSftp(qint64 id) {
+void MainWindow::openSftp(const qint64 id) {
     const ConnectionRecord *connection = findConnection(id);
     if (connection == nullptr) {
         return;
@@ -1322,14 +1315,13 @@ void MainWindow::openSftp(qint64 id) {
 
     // Reuse a terminal that is already connected, as before.
     for (int i = 1; i < m_tabs->count(); ++i) {
-        auto *terminal = qobject_cast<TerminalTab *>(m_tabs->widget(i));
-        if (terminal != nullptr && terminal->connectionId() == id && terminal->sshHandle() != nullptr &&
-            terminal->isConnected()) {
+        if (const auto *terminal = qobject_cast<TerminalTab *>(m_tabs->widget(i)); terminal != nullptr &&
+            terminal->connectionId() == id && terminal->sshHandle() != nullptr && terminal->isConnected()) {
             showSftpTab(terminal->sshHandle(), name);
             return;
         }
     }
-    for (TerminalTab *terminal : std::as_const(m_sftpOnlySessions)) {
+    for (const TerminalTab *terminal : std::as_const(m_sftpOnlySessions)) {
         if (terminal->connectionId() == id && terminal->sshHandle() != nullptr && terminal->isConnected()) {
             showSftpTab(terminal->sshHandle(), name);
             return;
@@ -1360,7 +1352,7 @@ void MainWindow::openSftp(qint64 id) {
 void MainWindow::openBitwardenDialog() {
     BitwardenDialog dialog(m_settings, this);
     connect(&dialog, &BitwardenDialog::syncCompleted, this, &MainWindow::loadSnapshot);
-    connect(&dialog, &BitwardenDialog::syncFinished, this, [this](bool ok, const QString &message) {
+    connect(&dialog, &BitwardenDialog::syncFinished, this, [this](const bool ok, const QString &message) {
         showToast(message, ok ? ToastKind::Success : ToastKind::Error);
     });
     dialog.exec();
@@ -1432,8 +1424,7 @@ void MainWindow::openCommandPalette() {
     if (dialog.exec() != QDialog::Accepted) {
         return;
     }
-    const qint64 id = dialog.selectedConnectionId();
-    if (id > 0) {
+    if (const qint64 id = dialog.selectedConnectionId(); id > 0) {
         openConnection(id);
     }
 }
@@ -1452,9 +1443,11 @@ void MainWindow::openAllReachable() {
                           : QStringLiteral("Aperte %1 connessioni.").arg(opened));
 }
 
-void MainWindow::showToast(const QString &message, ToastKind kind) { Toast::showOn(this, message, kind, m_palette); }
+void MainWindow::showToast(const QString &message, const ToastKind kind) {
+    Toast::showOn(this, message, kind, m_palette);
+}
 
-void MainWindow::dismissError(qint64 id) {
+void MainWindow::dismissError(const qint64 id) {
     if (!setConnectionLastError(id, QString())) {
         showToast(QStringLiteral("Impossibile rimuovere l'errore."), ToastKind::Error);
         return;
@@ -1478,13 +1471,13 @@ void MainWindow::toggleTailscale() {
     updateTailscaleButton();
     auto *watcher = new QFutureWatcher<TailscaleCommandResult>(this);
     connect(watcher, &QFutureWatcher<TailscaleCommandResult>::finished, this, [this, watcher, up] {
-        const TailscaleCommandResult result = watcher->result();
+        const auto [ok, result] = watcher->result();
         watcher->deleteLater();
         m_tailscaleBusy = false;
         QString message;
-        ToastKind kind = ToastKind::Inactive;
-        if (!result.ok) {
-            message = QStringLiteral("Comando Tailscale fallito: %1").arg(result.message);
+        auto kind = ToastKind::Inactive;
+        if (!ok) {
+            message = QStringLiteral("Comando Tailscale fallito: %1").arg(result);
             kind = ToastKind::Error;
         } else if (up) {
             message = QStringLiteral("Tailscale attivato.");
@@ -1502,8 +1495,8 @@ void MainWindow::toggleTailscale() {
 void MainWindow::openTunnelDialog() {
     QVector<TunnelTarget> targets;
     for (int i = 1; i < m_tabs->count(); ++i) {
-        auto *terminal = qobject_cast<TerminalTab *>(m_tabs->widget(i));
-        if (terminal != nullptr && terminal->isConnected() && terminal->sshHandle() != nullptr) {
+        if (const auto *terminal = qobject_cast<TerminalTab *>(m_tabs->widget(i));
+            terminal != nullptr && terminal->isConnected() && terminal->sshHandle() != nullptr) {
             targets.append(TunnelTarget{.name = m_tabs->tabText(i), .session = terminal->sshHandle()});
         }
     }
@@ -1511,30 +1504,29 @@ void MainWindow::openTunnelDialog() {
     dialog.exec();
 }
 
-void MainWindow::closeSftpForSession(ScampiSsh *session) {
+void MainWindow::closeSftpForSession(const ScampiSsh *session) const {
     if (session == nullptr) {
         return;
     }
     for (int i = m_tabs->count() - 1; i >= 1; --i) {
-        auto *browser = qobject_cast<SftpBrowserWidget *>(m_tabs->widget(i));
-        if (browser != nullptr && browser->sshHandle() == session) {
+        if (const auto *browser = qobject_cast<SftpBrowserWidget *>(m_tabs->widget(i));
+            browser != nullptr && browser->sshHandle() == session) {
             m_tabs->removeTab(i);
             delete browser;
         }
     }
 }
 
-void MainWindow::closeTabsForConnection(qint64 id) {
+void MainWindow::closeTabsForConnection(const qint64 id) {
     for (int i = m_tabs->count() - 1; i >= 1; --i) {
-        auto *terminal = qobject_cast<TerminalTab *>(m_tabs->widget(i));
-        if (terminal != nullptr && terminal->connectionId() == id) {
+        if (const auto *terminal = qobject_cast<TerminalTab *>(m_tabs->widget(i));
+            terminal != nullptr && terminal->connectionId() == id) {
             closeSftpForSession(terminal->sshHandle());
             m_tabs->removeTab(i);
             delete terminal;
             continue;
         }
-        auto *rdp = qobject_cast<RDPWidget *>(m_tabs->widget(i));
-        if (rdp != nullptr && rdp->connectionId() == id) {
+        if (auto *rdp = qobject_cast<RDPWidget *>(m_tabs->widget(i)); rdp != nullptr && rdp->connectionId() == id) {
             QObject::disconnect(rdp, nullptr, this, nullptr);
             rdp->disconnectSession();
             m_tabs->removeTab(i);
@@ -1560,15 +1552,15 @@ void MainWindow::closeTabsForConnection(qint64 id) {
 int MainWindow::activeSessionCount() const {
     int count = 0;
     for (int i = 1; i < m_tabs->count(); ++i) {
-        if (auto *terminal = qobject_cast<TerminalTab *>(m_tabs->widget(i))) {
+        if (const auto *terminal = qobject_cast<TerminalTab *>(m_tabs->widget(i))) {
             if (terminal->isConnected()) {
                 count++;
             }
-        } else if (auto *rdp = qobject_cast<RDPWidget *>(m_tabs->widget(i)); rdp != nullptr && rdp->isRunning()) {
+        } else if (const auto *rdp = qobject_cast<RDPWidget *>(m_tabs->widget(i)); rdp != nullptr && rdp->isRunning()) {
             count++;
         }
     }
-    for (TerminalTab *terminal : m_sftpOnlySessions) {
+    for (const TerminalTab *terminal : m_sftpOnlySessions) {
         if (terminal->isConnected()) {
             count++;
         }
@@ -1576,11 +1568,11 @@ int MainWindow::activeSessionCount() const {
     return count;
 }
 
-void MainWindow::saveLastSession() {
+void MainWindow::saveLastSession() const {
     QJsonArray ids;
     for (int i = 1; i < m_tabs->count(); ++i) {
-        auto *terminal = qobject_cast<TerminalTab *>(m_tabs->widget(i));
-        if (terminal != nullptr && terminal->isConnected()) {
+        if (const auto *terminal = qobject_cast<TerminalTab *>(m_tabs->widget(i));
+            terminal != nullptr && terminal->isConnected()) {
             ids.append(static_cast<double>(terminal->connectionId()));
         }
     }
@@ -1588,16 +1580,14 @@ void MainWindow::saveLastSession() {
 }
 
 void MainWindow::restoreLastSession() {
-    const QJsonArray ids = ::lastSession();
-    for (const auto &value : ids) {
-        const auto id = static_cast<qint64>(value.toDouble());
-        if (findConnection(id) != nullptr) {
+    for (const QJsonArray ids = ::lastSession(); const auto &value : ids) {
+        if (const auto id = static_cast<qint64>(value.toDouble()); findConnection(id) != nullptr) {
             openConnection(id, true);
         }
     }
 }
 
-const ConnectionRecord *MainWindow::findConnection(qint64 id) const {
+const ConnectionRecord *MainWindow::findConnection(const qint64 id) const {
     for (const ConnectionRecord &connection : m_snapshot.connections) {
         if (connection.id == id) {
             return &connection;
@@ -1606,12 +1596,12 @@ const ConnectionRecord *MainWindow::findConnection(qint64 id) const {
     return nullptr;
 }
 
-void MainWindow::selectConnection(qint64 id) {
+void MainWindow::selectConnection(const qint64 id) {
     m_sidebar->selectConnection(id);
     updateStatusFor(id);
 }
 
-void MainWindow::updateStatusFor(qint64 id) {
+void MainWindow::updateStatusFor(const qint64 id) {
     for (const ConnectionRecord &connection : std::as_const(m_snapshot.connections)) {
         if (connection.id == id) {
             m_statusLabel->setText(QStringLiteral("%1@%2:%3 — %4")
@@ -1623,7 +1613,7 @@ void MainWindow::updateStatusFor(qint64 id) {
     }
 }
 
-void MainWindow::applyMenuIcons() {
+void MainWindow::applyMenuIcons() const {
     for (auto it = m_menuIcons.cbegin(); it != m_menuIcons.cend(); ++it) {
         it.key()->setIcon(themedIcon(it.value(), m_palette.subtext0, 16));
     }
@@ -1651,14 +1641,13 @@ void MainWindow::applyTheme() {
     updateTailscaleButton();
 }
 
-void MainWindow::setThemeId(UiTheme theme) {
+void MainWindow::setThemeId(const UiTheme theme) {
     if (m_theme == theme) {
         return;
     }
     m_theme = theme;
     if (m_themeActions != nullptr) {
-        const QList<QAction *> actions = m_themeActions->actions();
-        for (QAction *action : actions) {
+        for (const QList<QAction *> actions = m_themeActions->actions(); QAction *action : actions) {
             if (action->data().toString() == themeId(theme)) {
                 action->setChecked(true);
                 break;
@@ -1671,10 +1660,10 @@ void MainWindow::setThemeId(UiTheme theme) {
 
 void MainWindow::toggleLightDark() { setThemeId(themeIsLight(m_theme) ? UiTheme::Dark : UiTheme::Light); }
 
-void MainWindow::applyTerminalColors() {
+void MainWindow::applyTerminalColors() const {
     const TerminalOptions options = terminalOptions(m_settings);
     for (int i = 0; i < m_tabs->count(); ++i) {
-        if (auto *tab = qobject_cast<TerminalTab *>(m_tabs->widget(i))) {
+        if (const auto *tab = qobject_cast<TerminalTab *>(m_tabs->widget(i))) {
             tab->setColorSource(options.colors, options.scheme);
         }
     }
@@ -1702,7 +1691,7 @@ void MainWindow::chooseTerminalScheme() {
     showToast(QStringLiteral("Schema terminale: %1").arg(name));
 }
 
-void MainWindow::syncColorActions() {
+void MainWindow::syncColorActions() const {
     const bool scheme = m_settings.terminalColors.compare(QStringLiteral("scheme"), Qt::CaseInsensitive) == 0;
     const bool theme = m_settings.terminalColors.compare(QStringLiteral("theme"), Qt::CaseInsensitive) == 0;
     if (m_standardColorsAction != nullptr) {
@@ -1734,7 +1723,7 @@ void MainWindow::chooseTerminalFont() {
     });
     const QFont font = terminalOptions(m_settings).font;
     for (int i = 0; i < m_tabs->count(); ++i) {
-        if (auto *tab = qobject_cast<TerminalTab *>(m_tabs->widget(i))) {
+        if (const auto *tab = qobject_cast<TerminalTab *>(m_tabs->widget(i))) {
             tab->setTerminalFont(font);
         }
     }
@@ -1742,10 +1731,10 @@ void MainWindow::chooseTerminalFont() {
 }
 
 void MainWindow::pollReachability() {
-    const QVector<ReachabilityEvent> events = ::pollReachability(m_reachability);
-    for (const ReachabilityEvent &event : events) {
-        m_sidebar->setReachability(event.id, event.status);
-        m_pendingReachability.remove(event.id);
+    for (const QVector<ReachabilityEvent> events = ::pollReachability(m_reachability);
+         const auto &[id, status] : events) {
+        m_sidebar->setReachability(id, status);
+        m_pendingReachability.remove(id);
     }
     syncDashboardReachability();
     if (m_pendingReachability.isEmpty()) {
@@ -1753,7 +1742,7 @@ void MainWindow::pollReachability() {
     }
 }
 
-void MainWindow::syncDashboardReachability() {
+void MainWindow::syncDashboardReachability() const {
     m_dashboard->setReachability(m_sidebar->onlineConnectionIds(), m_sidebar->unverifiedConnectionIds(),
                                  m_sidebar->mismatchConnectionIds());
 }
@@ -1839,10 +1828,10 @@ void MainWindow::updateTailscaleButton() {
     corner->show();
 }
 
-void MainWindow::refreshDashboardSessions() {
+void MainWindow::refreshDashboardSessions() const {
     QVector<SessionInfo> sessions;
     for (int i = 1; i < m_tabs->count(); ++i) {
-        if (auto *terminal = qobject_cast<TerminalTab *>(m_tabs->widget(i))) {
+        if (const auto *terminal = qobject_cast<TerminalTab *>(m_tabs->widget(i))) {
             if (terminal->isConnected()) {
                 sessions.append(SessionInfo{
                     .connectionId = terminal->connectionId(),
@@ -1850,7 +1839,7 @@ void MainWindow::refreshDashboardSessions() {
                     .tmux = true,
                 });
             }
-        } else if (auto *rdp = qobject_cast<RDPWidget *>(m_tabs->widget(i)); rdp != nullptr && rdp->isRunning()) {
+        } else if (const auto *rdp = qobject_cast<RDPWidget *>(m_tabs->widget(i)); rdp != nullptr && rdp->isRunning()) {
             sessions.append(
                 SessionInfo{.connectionId = rdp->connectionId(), .startedAt = rdp->sessionStartedAt(), .tmux = false});
         }
@@ -1859,15 +1848,15 @@ void MainWindow::refreshDashboardSessions() {
     updateSessionStatus();
 }
 
-void MainWindow::updateSessionStatus() {
+void MainWindow::updateSessionStatus() const {
     int ssh = 0;
     int rdp = 0;
     for (int i = 1; i < m_tabs->count(); ++i) {
-        if (auto *terminal = qobject_cast<TerminalTab *>(m_tabs->widget(i))) {
+        if (const auto *terminal = qobject_cast<TerminalTab *>(m_tabs->widget(i))) {
             if (terminal->isConnected()) {
                 ++ssh;
             }
-        } else if (auto *widget = qobject_cast<RDPWidget *>(m_tabs->widget(i));
+        } else if (const auto *widget = qobject_cast<RDPWidget *>(m_tabs->widget(i));
                    widget != nullptr && widget->isRunning()) {
             ++rdp;
         }
@@ -1885,8 +1874,7 @@ void MainWindow::updateSessionStatus() {
 }
 
 void MainWindow::closeEvent(QCloseEvent *event) {
-    const int active = activeSessionCount();
-    if (active > 0) {
+    if (const int active = activeSessionCount(); active > 0) {
         const QMessageBox::StandardButton answer =
             QMessageBox::question(this, QStringLiteral("Sessioni attive"),
                                   QStringLiteral("%1 %2 %3.\n"
@@ -1903,14 +1891,14 @@ void MainWindow::closeEvent(QCloseEvent *event) {
 
     saveLastSession();
     for (int i = 1; i < m_tabs->count(); ++i) {
-        if (auto *terminal = qobject_cast<TerminalTab *>(m_tabs->widget(i))) {
+        if (const auto *terminal = qobject_cast<TerminalTab *>(m_tabs->widget(i))) {
             closeSftpForSession(terminal->sshHandle());
         }
     }
     m_sftpConnecting.clear();
     m_sftpOnlySessions.clear();
     for (int i = m_tabs->count() - 1; i >= 1; --i) {
-        QWidget *widget = m_tabs->widget(i);
+        const QWidget *widget = m_tabs->widget(i);
         m_tabs->removeTab(i);
         delete widget;
     }
@@ -1919,8 +1907,7 @@ void MainWindow::closeEvent(QCloseEvent *event) {
     patch.insert(QStringLiteral("window_width"), width());
     patch.insert(QStringLiteral("window_height"), height());
     QJsonArray splitterSizes;
-    const QList<int> sizes = m_splitter->sizes();
-    for (int size : sizes) {
+    for (const QList<int> sizes = m_splitter->sizes(); const int size : sizes) {
         splitterSizes.append(size);
     }
     patch.insert(QStringLiteral("splitter_sizes"), splitterSizes);

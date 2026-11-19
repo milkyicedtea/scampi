@@ -3,7 +3,6 @@
 #include <array>
 #include <cstdint>
 
-#include <QString>
 #include <QVector>
 
 // One terminal color scheme, independent of the UI theme. The data comes from

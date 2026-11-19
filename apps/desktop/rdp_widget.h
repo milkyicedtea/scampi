@@ -26,7 +26,7 @@ signals:
 
 private:
     void poll();
-    void setStatus(const QString &text, bool error = false);
+    void setStatus(const QString &text, bool error = false) const;
 
     ConnectionRecord m_connection;
     ScampiRdp *m_rdp = nullptr;

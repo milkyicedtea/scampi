@@ -1,6 +1,5 @@
 #include "toast.h"
 
-#include <QEasingCurve>
 #include <QEvent>
 #include <QFontMetrics>
 #include <QGraphicsOpacityEffect>
@@ -19,7 +18,7 @@ constexpr int FadeInMs = 160;
 constexpr int FadeOutMs = 280;
 constexpr int MaxWidth = 420;
 
-QString accentColor(ToastKind kind, const Palette &palette) {
+QString accentColor(const ToastKind kind, const Palette &palette) {
     switch (kind) {
     case ToastKind::Success:
         return palette.green;
@@ -35,15 +34,14 @@ QString accentColor(ToastKind kind, const Palette &palette) {
 
 } // namespace
 
-Toast *Toast::showOn(QWidget *window, const QString &text, ToastKind kind, const Palette &palette) {
-    const QList<Toast *> toasts = window->findChildren<Toast *>(Qt::FindDirectChildrenOnly);
-    for (Toast *old : toasts) {
+Toast *Toast::showOn(QWidget *window, const QString &text, const ToastKind kind, const Palette &palette) {
+    for (const QList<Toast *> toasts = window->findChildren<Toast *>(Qt::FindDirectChildrenOnly); Toast *old : toasts) {
         old->dismiss();
     }
     return new Toast(window, text, kind, palette);
 }
 
-Toast::Toast(QWidget *parent, const QString &text, ToastKind kind, const Palette &palette)
+Toast::Toast(QWidget *parent, const QString &text, const ToastKind kind, const Palette &palette)
     : QWidget(parent)
     , m_text(text)
     , m_background(palette.mantle)
@@ -124,8 +122,8 @@ void Toast::reposition() {
     // Above the status bar: its real height, not a guess, so it never covers
     // or clips the toast.
     int bottom = 24;
-    if (auto *window = qobject_cast<QMainWindow *>(parent)) {
-        QStatusBar *bar = window->statusBar();
+    if (const auto *window = qobject_cast<QMainWindow *>(parent)) {
+        const QStatusBar *bar = window->statusBar();
         bottom = bar != nullptr && bar->isVisible() ? bar->height() : 0;
     }
     const int x = parent->width() - width() - Margin;

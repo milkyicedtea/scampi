@@ -2,7 +2,6 @@
 
 #include <QComboBox>
 #include <QDialogButtonBox>
-#include <QDir>
 #include <QFileDialog>
 #include <QFormLayout>
 #include <QHBoxLayout>
@@ -10,7 +9,6 @@
 #include <QLineEdit>
 #include <QPushButton>
 #include <QStringList>
-#include <QVBoxLayout>
 
 #include "rust_bridge.h"
 
@@ -76,8 +74,7 @@ XpipeImportDialog::XpipeImportDialog(QWidget *parent)
     connect(buttons, &QDialogButtonBox::accepted, this, &QDialog::accept);
     connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
 
-    const QString defaultDir = QDir::home().filePath(QStringLiteral(".xpipe/storage"));
-    if (QDir(defaultDir).exists()) {
+    if (const QString defaultDir = QDir::home().filePath(QStringLiteral(".xpipe/storage")); QDir(defaultDir).exists()) {
         m_path->setText(QDir::toNativeSeparators(defaultDir));
         inspect();
     } else {
@@ -99,7 +96,7 @@ void XpipeImportDialog::browse() {
     inspect();
 }
 
-void XpipeImportDialog::inspect() {
+void XpipeImportDialog::inspect() const {
     m_import->setEnabled(false);
     if (storageDir().isEmpty()) {
         m_summary->setText(QStringLiteral("Seleziona la cartella storage di XPipe."));
@@ -107,28 +104,27 @@ void XpipeImportDialog::inspect() {
         return;
     }
     QString error;
-    const XpipeInspection inspection = inspectXpipeVault(storageDir(), &error);
+    const auto [client, xpipeType, ssh, rdp, unsupported] = inspectXpipeVault(storageDir(), &error);
     if (!error.isEmpty()) {
         m_summary->setText(error);
         m_clientSource->clear();
         return;
     }
 
-    m_client->setCurrentIndex(qMax(0, m_client->findData(inspection.client)));
+    m_client->setCurrentIndex(qMax(0, m_client->findData(client)));
     m_clientSource->setText(
-        inspection.xpipeType.isEmpty()
-            ? QStringLiteral("Preferenze di XPipe non trovate: client dedotto dal sistema "
-                             "operativo. Correggilo se XPipe usava l'altro.")
-            : QStringLiteral("Rilevato dalle preferenze di XPipe (rdpClientType: %1).").arg(inspection.xpipeType));
+        xpipeType.isEmpty() ? QStringLiteral("Preferenze di XPipe non trovate: client dedotto dal sistema "
+                                             "operativo. Correggilo se XPipe usava l'altro.")
+                            : QStringLiteral("Rilevato dalle preferenze di XPipe (rdpClientType: %1).").arg(xpipeType));
 
-    QString summary = QStringLiteral("Trovate %1 connessioni SSH e %2 RDP.").arg(inspection.ssh).arg(inspection.rdp);
-    if (!inspection.unsupported.isEmpty()) {
+    QString summary = QStringLiteral("Trovate %1 connessioni SSH e %2 RDP.").arg(ssh).arg(rdp);
+    if (!unsupported.isEmpty()) {
         QStringList parts;
-        for (const auto &[kind, count] : inspection.unsupported) {
+        for (const auto &[kind, count] : unsupported) {
             parts << QStringLiteral("%1 %2").arg(kind).arg(count);
         }
         summary += QStringLiteral("\nNon importabili: %1.").arg(parts.join(QStringLiteral(", ")));
     }
     m_summary->setText(summary);
-    m_import->setEnabled(inspection.ssh + inspection.rdp > 0);
+    m_import->setEnabled(ssh + rdp > 0);
 }

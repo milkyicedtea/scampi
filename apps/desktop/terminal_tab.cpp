@@ -24,12 +24,12 @@
 // `{ ...; } 2>/dev/null`.
 namespace {
 
-constexpr const char *StatsCommand =
+constexpr auto StatsCommand =
     R"SH({ printf 'LOAD:%s\nCPU:%s\nMT:%s\nMA:%s\nDU:%s %s\nUP:%s\n' "$(awk '{print $1}' /proc/loadavg)" "$(nproc)" "$(awk '/MemTotal/{print $2}' /proc/meminfo)" "$(awk '/MemAvailable/{print $2}' /proc/meminfo)" "$(df / | awk 'NR==2{print $3}')" "$(df / | awk 'NR==2{print $4}')" "$(awk '{print int($1)}' /proc/uptime)" 2>/dev/null; awk 'NR>2 && !/lo:/{rx+=$2; tx+=$10} END{printf "NRX:%d\nNTX:%d\n", rx+0, tx+0}' /proc/net/dev 2>/dev/null; } 2>/dev/null)SH";
 
-constexpr const char *UsersCommand = R"SH({ who | awk '{print $1}' | sort -u | grep -v "^$(whoami)$"; } 2>/dev/null)SH";
+constexpr auto UsersCommand = R"SH({ who | awk '{print $1}' | sort -u | grep -v "^$(whoami)$"; } 2>/dev/null)SH";
 
-constexpr const char *OsCommand =
+constexpr auto OsCommand =
     R"SH({ grep PRETTY_NAME /etc/os-release 2>/dev/null | cut -d'"' -f2 || uname -s -r 2>/dev/null; } 2>/dev/null)SH";
 
 constexpr int StatsIntervalMs = 1000;
@@ -40,8 +40,8 @@ struct RemoteResult {
     QString error;
 };
 
-// Python's round(): ties go to the even neighbour.
-int pyRound(double value) { return static_cast<int>(std::nearbyint(value)); }
+// Python's round(): ties go to the even neighbor.
+int pyRound(const double value) { return static_cast<int>(std::nearbyint(value)); }
 
 // Python's str.split(None, 1) on a stripped string.
 QStringList splitFirstWord(const QString &text) {
@@ -61,18 +61,19 @@ QStringList splitFirstWord(const QString &text) {
 
 } // namespace
 
+namespace {
 struct TerminalStatsSection {
     QString label;
     double pct = -1.0; // < 0: no fill bar (Remmona's None)
     QString color; // empty: label color, no fill (Remmona's None)
 };
+}
 
 namespace {
 
 QVector<TerminalStatsSection> parseStats(const QString &raw, const Palette &p, qint64 &prevRx, qint64 &prevTx) {
     QHash<QString, QString> data;
-    const QStringList lines = raw.split(QLatin1Char('\n'));
-    for (const QString &line : lines) {
+    for (const QStringList lines = raw.split(QLatin1Char('\n')); const QString &line : lines) {
         const int separator = line.indexOf(QLatin1Char(':'));
         if (separator < 0) {
             continue;
@@ -80,7 +81,7 @@ QVector<TerminalStatsSection> parseStats(const QString &raw, const Palette &p, q
         data.insert(line.left(separator).trimmed(), line.mid(separator + 1).trimmed());
     }
 
-    const auto color = [&p](double pct) {
+    const auto color = [&p](const double pct) {
         if (pct < 0.60) {
             return p.green;
         }
@@ -89,7 +90,7 @@ QVector<TerminalStatsSection> parseStats(const QString &raw, const Palette &p, q
         }
         return p.red;
     };
-    const auto fmtNet = [](qint64 bps) {
+    const auto fmtNet = [](const qint64 bps) {
         if (bps >= 1024LL * 1024) {
             return QStringLiteral("%1M").arg(bps / 1024.0 / 1024.0, 0, 'f', 1);
         }
@@ -113,8 +114,7 @@ QVector<TerminalStatsSection> parseStats(const QString &raw, const Palette &p, q
         bool loadOk = false;
         const double load =
             data.contains(QStringLiteral("LOAD")) ? data.value(QStringLiteral("LOAD")).toDouble(&loadOk) : 0.0;
-        qint64 cpus = 0;
-        if (loadOk && integer(QStringLiteral("CPU"), cpus) && cpus != 0) {
+        if (qint64 cpus = 0; loadOk && integer(QStringLiteral("CPU"), cpus) && cpus != 0) {
             const double pct = std::min(1.0, load / static_cast<double>(cpus));
             sections.append(TerminalStatsSection{
                 .label = QStringLiteral("CPU %1%").arg(pyRound(pct * 100.0)),
@@ -125,9 +125,8 @@ QVector<TerminalStatsSection> parseStats(const QString &raw, const Palette &p, q
     }
 
     {
-        qint64 totalKb = 0;
         qint64 availKb = 0;
-        if (integer(QStringLiteral("MT"), totalKb) && integer(QStringLiteral("MA"), availKb)) {
+        if (qint64 totalKb = 0; integer(QStringLiteral("MT"), totalKb) && integer(QStringLiteral("MA"), availKb)) {
             const qint64 usedKb = totalKb - availKb;
             const double pct = totalKb != 0 ? static_cast<double>(usedKb) / totalKb : 0.0;
             const double usedGb = usedKb / 1024.0 / 1024.0;
@@ -141,8 +140,8 @@ QVector<TerminalStatsSection> parseStats(const QString &raw, const Palette &p, q
     }
 
     if (data.contains(QStringLiteral("DU"))) {
-        const QStringList parts = data.value(QStringLiteral("DU")).split(QLatin1Char(' '), Qt::SkipEmptyParts);
-        if (parts.size() >= 2) {
+        if (const QStringList parts = data.value(QStringLiteral("DU")).split(QLatin1Char(' '), Qt::SkipEmptyParts);
+            parts.size() >= 2) {
             bool usedOk = false;
             bool availOk = false;
             const qint64 du = parts.at(0).toLongLong(&usedOk);
@@ -160,9 +159,8 @@ QVector<TerminalStatsSection> parseStats(const QString &raw, const Palette &p, q
     }
 
     {
-        qint64 rx = 0;
         qint64 tx = 0;
-        if (integer(QStringLiteral("NRX"), rx) && integer(QStringLiteral("NTX"), tx)) {
+        if (qint64 rx = 0; integer(QStringLiteral("NRX"), rx) && integer(QStringLiteral("NTX"), tx)) {
             if (prevRx >= 0) {
                 const qint64 drx = std::max<qint64>(0, rx - prevRx);
                 const qint64 dtx = std::max<qint64>(0, tx - prevTx);
@@ -180,8 +178,7 @@ QVector<TerminalStatsSection> parseStats(const QString &raw, const Palette &p, q
     }
 
     {
-        qint64 secs = 0;
-        if (integer(QStringLiteral("UP"), secs)) {
+        if (qint64 secs = 0; integer(QStringLiteral("UP"), secs)) {
             const qint64 days = secs / 86400;
             qint64 rem = secs % 86400;
             const qint64 hours = rem / 3600;
@@ -271,19 +268,19 @@ protected:
         x += fm.horizontalAdvance(m_name);
 
         if (!m_host.isEmpty()) {
-            const QString sep = QStringLiteral("  (");
+            const auto sep = QStringLiteral("  (");
             painter.setPen(m_muted);
             painter.drawText(x, ty, sep);
             x += fm.horizontalAdvance(sep);
             painter.drawText(x, ty, m_host);
             x += fm.horizontalAdvance(m_host);
-            const QString close = QStringLiteral(")");
+            const auto close = QStringLiteral(")");
             painter.drawText(x, ty, close);
             x += fm.horizontalAdvance(close);
         }
 
         if (!m_os.isEmpty()) {
-            const QString sep = QStringLiteral("   —   ");
+            const auto sep = QStringLiteral("   —   ");
             painter.setPen(m_muted);
             painter.drawText(x, ty, sep);
             x += fm.horizontalAdvance(sep);
@@ -292,7 +289,7 @@ protected:
         }
 
         if (!m_users.isEmpty()) {
-            const QString label = QStringLiteral("altri utenti:  ");
+            const auto label = QStringLiteral("altri utenti:  ");
             const int rx = w - fm.horizontalAdvance(m_users) - 10;
             painter.setPen(m_muted);
             painter.drawText(rx - fm.horizontalAdvance(label), ty, label);
@@ -339,8 +336,8 @@ public:
         m_sections = sections;
         for (const TerminalStatsSection &section : sections) {
             const QStringList parts = splitFirstWord(section.label);
-            const QString metric = parts.isEmpty() ? QString() : parts.first();
-            if (isSparkMetric(metric) && section.pct >= 0) {
+            if (const QString metric = parts.isEmpty() ? QString() : parts.first();
+                isSparkMetric(metric) && section.pct >= 0) {
                 QVector<double> &history = m_history[metric];
                 history.append(section.pct);
                 while (history.size() > SparkSamples) {
@@ -366,18 +363,18 @@ protected:
         const int n = m_sections.size();
         const double secW = static_cast<double>(w) / n;
         const QFontMetrics fm = painter.fontMetrics();
-        const int barH = 3;
+        constexpr int barH = 3;
         const int textH = h - barH;
         const int ty = (textH + fm.ascent() - fm.descent()) / 2;
 
         for (int i = 0; i < n; ++i) {
-            const TerminalStatsSection &section = m_sections.at(i);
+            const auto &[label, pct, color] = m_sections.at(i);
             const int x = pyRound(i * secW);
             const int sw = pyRound((i + 1) * secW) - x;
 
             painter.fillRect(x, h - barH, sw, barH, m_barBg);
-            if (section.pct >= 0 && !section.color.isEmpty()) {
-                painter.fillRect(x, h - barH, pyRound(sw * section.pct), barH, QColor(section.color));
+            if (pct >= 0 && !color.isEmpty()) {
+                painter.fillRect(x, h - barH, pyRound(sw * pct), barH, QColor(color));
             }
 
             if (i > 0) {
@@ -385,7 +382,7 @@ protected:
                 painter.drawLine(x, 4, x, textH - 4);
             }
 
-            const QStringList parts = splitFirstWord(section.label);
+            const QStringList parts = splitFirstWord(label);
             const QString metric = parts.isEmpty() ? QString() : parts.first();
             const QString value = parts.size() > 1 ? QStringLiteral(" ") + parts.at(1) : QString();
 
@@ -393,17 +390,15 @@ protected:
             painter.drawText(x + 8, ty, metric);
 
             const int valX = x + 8 + fm.horizontalAdvance(metric);
-            painter.setPen(section.color.isEmpty() ? m_label : QColor(section.color));
+            painter.setPen(color.isEmpty() ? m_label : QColor(color));
             painter.drawText(valX, ty, value);
 
             // Sparkline in the right part of the section, when there is room.
-            if (isSparkMetric(metric) && !section.color.isEmpty()) {
+            if (isSparkMetric(metric) && !color.isEmpty()) {
                 const int textEnd = valX + fm.horizontalAdvance(value);
                 const double sparkW = std::min(52.0, sw * 0.30);
-                const double sparkX = x + sw - sparkW - 10.0;
-                if (sparkX > textEnd + 8) {
-                    drawSparkline(painter, metric, QColor(section.color), sparkX, 5.0, sparkW,
-                                  static_cast<double>(textH - 10));
+                if (const double sparkX = x + sw - sparkW - 10.0; sparkX > textEnd + 8) {
+                    drawSparkline(painter, metric, QColor(color), sparkX, 5.0, sparkW, static_cast<double>(textH - 10));
                 }
             }
         }
@@ -515,7 +510,7 @@ TerminalTab::TerminalTab(const ConnectionRecord &connection, const QString &pass
     connect(m_terminal, &TerminalWidget::connectionFailed, this, &TerminalTab::connectionFailed);
     connect(m_terminal, &TerminalWidget::notification, this, &TerminalTab::notification);
     connect(m_terminal, &TerminalWidget::passphraseRequired, this, &TerminalTab::passphraseRequired);
-    connect(m_terminal, &TerminalWidget::connectionStateChanged, this, [this](bool connected) {
+    connect(m_terminal, &TerminalWidget::connectionStateChanged, this, [this](const bool connected) {
         if (connected) {
             startPolling();
         } else {
@@ -531,18 +526,18 @@ TerminalTab::~TerminalTab() {
     const QVector<QFutureWatcherBase *> watchers = m_watchers;
     m_watchers.clear();
     for (QFutureWatcherBase *watcher : watchers) {
-        watcher->disconnect(this);
+        // watcher->disconnect(this);
         watcher->waitForFinished();
     }
 }
 
-void TerminalTab::start() { m_terminal->start(); }
+void TerminalTab::start() const { m_terminal->start(); }
 
-void TerminalTab::retryWithPassphrase(const QString &passphrase, bool jumpHost) {
+void TerminalTab::retryWithPassphrase(const QString &passphrase, const bool jumpHost) const {
     m_terminal->retryWithPassphrase(passphrase, jumpHost);
 }
 
-void TerminalTab::cancelPassphrasePrompt() { m_terminal->cancelPassphrasePrompt(); }
+void TerminalTab::cancelPassphrasePrompt() const { m_terminal->cancelPassphrasePrompt(); }
 
 qint64 TerminalTab::connectionId() const { return m_terminal->connectionId(); }
 
@@ -552,13 +547,13 @@ qint64 TerminalTab::sessionStartedAt() const { return m_terminal->sessionStarted
 
 ScampiSsh *TerminalTab::sshHandle() const { return m_terminal->sshHandle(); }
 
-void TerminalTab::setConnectionGroup(const QString &group) { m_infoBar->setGroup(group); }
+void TerminalTab::setConnectionGroup(const QString &group) const { m_infoBar->setGroup(group); }
 
-void TerminalTab::setTerminalOptions(const TerminalOptions &options) { m_terminal->setTerminalOptions(options); }
+void TerminalTab::setTerminalOptions(const TerminalOptions &options) const { m_terminal->setTerminalOptions(options); }
 
-void TerminalTab::setTerminalFont(const QFont &font) { m_terminal->setTerminalFont(font); }
+void TerminalTab::setTerminalFont(const QFont &font) const { m_terminal->setTerminalFont(font); }
 
-void TerminalTab::setColorSource(TerminalColorSource source, const QString &scheme) {
+void TerminalTab::setColorSource(const TerminalColorSource source, const QString &scheme) const {
     m_terminal->setColorSource(source, scheme);
 }
 
@@ -582,7 +577,7 @@ void TerminalTab::startPolling() {
     fetchOs();
 }
 
-void TerminalTab::stopPolling() {
+void TerminalTab::stopPolling() const {
     m_statsTimer->stop();
     m_usersTimer->stop();
     m_statsBar->setVisible(false);
@@ -590,13 +585,13 @@ void TerminalTab::stopPolling() {
 
 void TerminalTab::fetchStats() {
     m_statsFetching = true;
-    const bool started = runRemote(QString::fromUtf8(StatsCommand), [this](const QString &output, bool ok) {
+    const bool started = runRemote(QString::fromUtf8(StatsCommand), [this](const QString &output, const bool ok) {
         m_statsFetching = false;
         if (!ok) {
             return;
         }
-        const QVector<TerminalStatsSection> sections = parseStats(output, m_palette, m_netPrevRx, m_netPrevTx);
-        if (!sections.isEmpty()) {
+        if (const QVector<TerminalStatsSection> sections = parseStats(output, m_palette, m_netPrevRx, m_netPrevTx);
+            !sections.isEmpty()) {
             m_statsBar->updateStats(sections);
         }
     });
@@ -606,15 +601,13 @@ void TerminalTab::fetchStats() {
 }
 
 void TerminalTab::fetchUsers() {
-    runRemote(QString::fromUtf8(UsersCommand), [this](const QString &output, bool ok) {
+    runRemote(QString::fromUtf8(UsersCommand), [this](const QString &output, const bool ok) {
         if (!ok) {
             return;
         }
         QStringList names;
-        const QStringList lines = output.split(QLatin1Char('\n'));
-        for (const QString &line : lines) {
-            const QString name = line.trimmed();
-            if (!name.isEmpty()) {
+        for (const QStringList lines = output.split(QLatin1Char('\n')); const QString &line : lines) {
+            if (const QString name = line.trimmed(); !name.isEmpty()) {
                 names.append(name);
             }
         }
@@ -623,7 +616,7 @@ void TerminalTab::fetchUsers() {
 }
 
 void TerminalTab::fetchOs() {
-    runRemote(QString::fromUtf8(OsCommand), [this](const QString &output, bool ok) {
+    runRemote(QString::fromUtf8(OsCommand), [this](const QString &output, const bool ok) {
         if (!ok) {
             return;
         }
@@ -631,8 +624,7 @@ void TerminalTab::fetchOs() {
         if (trimmed.isEmpty()) {
             return;
         }
-        const QString os = trimmed.split(QLatin1Char('\n')).first().trimmed();
-        if (!os.isEmpty()) {
+        if (const QString os = trimmed.split(QLatin1Char('\n')).first().trimmed(); !os.isEmpty()) {
             m_infoBar->setOs(os);
         }
     });
@@ -646,10 +638,10 @@ bool TerminalTab::runRemote(const QString &command, std::function<void(const QSt
     auto *watcher = new QFutureWatcher<RemoteResult>(this);
     m_watchers.append(watcher);
     connect(watcher, &QFutureWatcher<RemoteResult>::finished, this, [this, watcher, done = std::move(done)] {
-        const RemoteResult result = watcher->result();
+        const auto [output, error] = watcher->result();
         m_watchers.removeOne(watcher);
         watcher->deleteLater();
-        done(result.output, result.error.isEmpty());
+        done(output, error.isEmpty());
     });
     watcher->setFuture(QtConcurrent::run([session, command] {
         RemoteResult result;
