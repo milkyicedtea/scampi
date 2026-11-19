@@ -1175,8 +1175,21 @@ void MainWindow::showSftpTab(ScampiSsh *session, const QString &name) {
     }
     const QString title = QStringLiteral("SFTP: %1").arg(name);
     auto *browser = new SftpBrowserWidget(session, title, m_tabs);
+    browser->applyPalette(m_palette);
+    browser->setMirrorSearch(m_settings.sftpMirrorSearch);
     connect(browser, &SftpBrowserWidget::statusMessage, this, [this](const QString &message, const bool error) {
         showToast(message, error ? ToastKind::Error : ToastKind::Info);
+    });
+    connect(browser, &SftpBrowserWidget::mirrorSearchChanged, this, [this, browser](const bool enabled) {
+        m_settings.sftpMirrorSearch = enabled;
+        saveSettings(QJsonObject{{QStringLiteral("sftp_mirror_search"), enabled}});
+        // A setting, not per-tab state: keep every open browser in sync.
+        for (int i = 1; i < m_tabs->count(); ++i) {
+            if (auto *other = qobject_cast<SftpBrowserWidget *>(m_tabs->widget(i));
+                other != nullptr && other != browser) {
+                other->setMirrorSearch(enabled);
+            }
+        }
     });
     const int index = m_tabs->addTab(browser, title);
     m_tabs->setCurrentIndex(index);
@@ -1635,6 +1648,8 @@ void MainWindow::applyTheme() {
     for (int i = 0; i < m_tabs->count(); ++i) {
         if (auto *tab = qobject_cast<TerminalTab *>(m_tabs->widget(i))) {
             tab->applyPalette(m_palette);
+        } else if (auto *browser = qobject_cast<SftpBrowserWidget *>(m_tabs->widget(i))) {
+            browser->applyPalette(m_palette);
         }
     }
     applyMenuIcons();

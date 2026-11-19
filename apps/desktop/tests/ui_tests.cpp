@@ -13,6 +13,7 @@
 #include <QFile>
 #include <QFontDatabase>
 #include <QFrame>
+#include <QGraphicsEffect>
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QLabel>
@@ -109,6 +110,7 @@ private slots:
     void dashboardDoesNotRebuildOnSessionRefresh();
     void dashboardShowsNetworkChipsAndTailscaleAction();
     void sftpBrowserSupportsDragAndDrop();
+    void sftpBrowserPanesFilterAndKeyboard();
     void bitwardenDialogLoadsSavedSettings();
     void menuAndStatusIconsLoad();
     void mainWindowMenuActionsHaveIcons();
@@ -579,6 +581,19 @@ void UiTests::sftpBrowserSupportsDragAndDrop() {
     QCOMPARE(local->selectionMode(), QAbstractItemView::ExtendedSelection);
     QCOMPARE(remote->selectionMode(), QAbstractItemView::ExtendedSelection);
 
+    auto *localPath = browser.findChild<QLineEdit *>(QStringLiteral("sftpLocalPath"));
+    auto *localUp = browser.findChild<QToolButton *>(QStringLiteral("sftpLocalUp"));
+    auto *remoteUp = browser.findChild<QToolButton *>(QStringLiteral("sftpRemoteUp"));
+    QVERIFY(localPath != nullptr);
+    QVERIFY(localUp != nullptr);
+    QVERIFY(remoteUp != nullptr);
+    QVERIFY2(!remoteUp->isEnabled(), "remote parent button enabled before any listing");
+    QCOMPARE(localPath->text(), QDir(home.path()).absolutePath());
+    QTest::mouseClick(localUp, Qt::LeftButton);
+    QDir parent(home.path());
+    QVERIFY(parent.cdUp());
+    QCOMPARE(localPath->text(), parent.absolutePath());
+
     auto *item = new QTreeWidgetItem(local);
     item->setText(0, QStringLiteral("row"));
     QCoreApplication::processEvents();
@@ -617,6 +632,82 @@ void UiTests::sftpBrowserSupportsDragAndDrop() {
     QVERIFY2(!sendDrop(remote, 2), "remote item dropped on the remote pane");
 }
 
+void UiTests::sftpBrowserPanesFilterAndKeyboard() {
+    QTemporaryDir home;
+    QVERIFY(home.isValid());
+    ScopedEnv homeEnv("HOME", home.path().toUtf8());
+    QVERIFY(QDir(home.path()).mkdir(QStringLiteral("alpha")));
+    for (const QString &name : {QStringLiteral("beta.txt"), QStringLiteral("gamma.txt")}) {
+        QFile file(home.filePath(name));
+        QVERIFY(file.open(QIODevice::WriteOnly));
+    }
+
+    SftpBrowserWidget browser(nullptr, QStringLiteral("Test"));
+    browser.resize(1000, 700);
+    browser.show();
+    QCoreApplication::processEvents();
+
+    auto *localPane = browser.findChild<QWidget *>(QStringLiteral("sftpLocalPane"));
+    auto *remotePane = browser.findChild<QWidget *>(QStringLiteral("sftpRemotePane"));
+    auto *local = browser.findChild<QTreeWidget *>(QStringLiteral("sftpLocalTree"));
+    auto *localPath = browser.findChild<QLineEdit *>(QStringLiteral("sftpLocalPath"));
+    auto *localSearch = browser.findChild<QToolButton *>(QStringLiteral("sftpLocalSearch"));
+    auto *localFilter = browser.findChild<QLineEdit *>(QStringLiteral("sftpLocalFilter"));
+    auto *remoteFilter = browser.findChild<QLineEdit *>(QStringLiteral("sftpRemoteFilter"));
+    auto *mirror = browser.findChild<QAction *>(QStringLiteral("sftpMirrorSearch"));
+    QVERIFY(localPane != nullptr && remotePane != nullptr && local != nullptr && localPath != nullptr);
+    QVERIFY(localSearch != nullptr && localFilter != nullptr && remoteFilter != nullptr && mirror != nullptr);
+    QCOMPARE(local->topLevelItemCount(), 3);
+
+    // The pane with focus is the one keyboard actions use; the other one is dimmed.
+    QFocusEvent focusIn(QEvent::FocusIn, Qt::MouseFocusReason);
+    QCoreApplication::sendEvent(local, &focusIn);
+    QVERIFY(!localPane->graphicsEffect()->isEnabled());
+    QVERIFY(remotePane->graphicsEffect()->isEnabled());
+
+    auto visibleNames = [local] {
+        QStringList names;
+        for (int i = 0; i < local->topLevelItemCount(); ++i) {
+            if (!local->topLevelItem(i)->isHidden()) {
+                names.append(local->topLevelItem(i)->data(0, Qt::UserRole + 3).toString());
+            }
+        }
+        return names;
+    };
+
+    // Searching filters only the pane it was typed in, and never leaves hidden rows selected.
+    local->topLevelItem(1)->setSelected(true);
+    localSearch->setChecked(true);
+    QVERIFY(localFilter->isVisibleTo(&browser));
+    QTest::keyClicks(localFilter, QStringLiteral("GAM"));
+    QCOMPARE(visibleNames(), QStringList{QStringLiteral("gamma.txt")});
+    QVERIFY(local->selectedItems().isEmpty());
+    QVERIFY(!remoteFilter->isVisibleTo(&browser));
+
+    // Mirror search copies the query to the other pane and keeps them in sync.
+    mirror->setChecked(true);
+    QVERIFY(remoteFilter->isVisibleTo(&browser));
+    QCOMPARE(remoteFilter->text(), QStringLiteral("GAM"));
+    QTest::keyClicks(localFilter, QStringLiteral("m"));
+    QCOMPARE(remoteFilter->text(), QStringLiteral("GAMm"));
+
+    // Escape closes the search on both mirrored panes and shows every row again.
+    QTest::keyClick(localFilter, Qt::Key_Escape);
+    QVERIFY(!localFilter->isVisibleTo(&browser));
+    QVERIFY(!remoteFilter->isVisibleTo(&browser));
+    QVERIFY(localFilter->text().isEmpty());
+    QCOMPARE(visibleNames().size(), 3);
+
+    // Enter on a single selected folder opens it.
+    QTreeWidgetItem *alpha = local->topLevelItem(0);
+    QCOMPARE(alpha->data(0, Qt::UserRole + 3).toString(), QStringLiteral("alpha"));
+    local->clearSelection();
+    local->setCurrentItem(alpha);
+    alpha->setSelected(true);
+    QTest::keyClick(local, Qt::Key_Return);
+    QCOMPARE(localPath->text(), QDir(home.filePath(QStringLiteral("alpha"))).absolutePath());
+}
+
 void UiTests::bitwardenDialogLoadsSavedSettings() {
     SettingsRecord settings;
     settings.bitwardenCloud = false;
@@ -648,6 +739,9 @@ void UiTests::menuAndStatusIconsLoad() {
         QStringLiteral("shield"),      QStringLiteral("keyboard"),
         QStringLiteral("clock"),       QStringLiteral("copy"),
         QStringLiteral("pencil"),      QStringLiteral("trash"),
+        QStringLiteral("corner-left-up"), QStringLiteral("file-plus"),
+        QStringLiteral("link"),        QStringLiteral("lock"),
+        QStringLiteral("external-link"),
     };
     for (const QString &name : names) {
         const QPixmap pixmap =

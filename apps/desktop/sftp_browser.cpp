@@ -1,40 +1,93 @@
 #include "sftp_browser.h"
 
+#include <QAction>
 #include <QComboBox>
+#include <QCryptographicHash>
 #include <QDataStream>
 #include <QDateTime>
+#include <QDesktopServices>
+#include <QDialog>
+#include <QDialogButtonBox>
 #include <QDir>
+#include <QDrag>
 #include <QDragMoveEvent>
+#include <QFile>
 #include <QFileInfo>
+#include <QFocusEvent>
 #include <QFont>
+#include <QFormLayout>
 #include <QFutureWatcher>
+#include <QGraphicsOpacityEffect>
+#include <QHBoxLayout>
 #include <QHeaderView>
-#include <QInputDialog>
 #include <QIODevice>
-#include <QMimeData>
-#include <QSet>
+#include <QInputDialog>
+#include <QKeyEvent>
 #include <QLabel>
 #include <QLineEdit>
+#include <QMenu>
 #include <QMessageBox>
+#include <QMimeData>
+#include <QPainter>
+#include <QPixmap>
+#include <QProcess>
 #include <QProgressBar>
 #include <QPushButton>
+#include <QSet>
 #include <QSplitter>
+#include <QStandardPaths>
 #include <QTableWidget>
 #include <QTimer>
+#include <QToolButton>
 #include <QTreeWidget>
 #include <QUrl>
 #include <QVBoxLayout>
 #include <QtConcurrent/QtConcurrentRun>
 
 #include <algorithm>
+#include <array>
 #include <exception>
 #include <functional>
+#include <tuple>
 #include <utility>
 
 namespace {
 
+constexpr int kPathRole = Qt::UserRole;
+constexpr int kDirRole = Qt::UserRole + 1;
+constexpr int kSymlinkRole = Qt::UserRole + 2;
+constexpr int kNameRole = Qt::UserRole + 3;
+
+constexpr auto kSftpDragMimeType = "application/x-scampi-sftp-items";
+constexpr quint32 kSftpDragMagic = 0x53465450; // "SFTP"
+constexpr quint32 kSftpDragMaxEntries = 100000;
+constexpr int kSftpItemPadding = 7;
+constexpr int kSftpDragLabelMaxWidth = 320;
+constexpr int kSftpDragPaddingX = 10;
+constexpr int kSftpDragPaddingY = 5;
+constexpr qreal kInactivePaneOpacity = 0.55;
+constexpr int kOpenCacheDays = 7;
+
+// Owner, group, other read/write/execute, in `ls -l` order; bit i is octal 0400 >> i.
+constexpr std::array<QFileDevice::Permission, 9> kPermissionBits{
+    QFileDevice::ReadOwner, QFileDevice::WriteOwner, QFileDevice::ExeOwner,
+    QFileDevice::ReadGroup, QFileDevice::WriteGroup, QFileDevice::ExeGroup,
+    QFileDevice::ReadOther, QFileDevice::WriteOther, QFileDevice::ExeOther,
+};
+
 QString joinRemotePath(const QString &directory, const QString &name) {
     return directory.endsWith(QLatin1Char('/')) ? directory + name : directory + QLatin1Char('/') + name;
+}
+
+// Parent of a canonical absolute remote path; "/" is its own parent.
+QString remoteParent(const QString &path) {
+    const qsizetype slash = path.lastIndexOf(QLatin1Char('/'));
+    return slash <= 0 ? QStringLiteral("/") : path.left(slash);
+}
+
+bool validEntryName(const QString &name) {
+    return !name.isEmpty() && name != QStringLiteral(".") && name != QStringLiteral("..") &&
+        !name.contains(QLatin1Char('/')) && !name.contains(QChar(u'\0'));
 }
 
 QString formatSize(const qint64 size) {
@@ -48,6 +101,46 @@ QString formatSize(const qint64 size) {
         return QStringLiteral("%1 MB").arg(size / 1024.0 / 1024.0, 0, 'f', 1);
     }
     return QStringLiteral("%1 GB").arg(size / 1024.0 / 1024.0 / 1024.0, 0, 'f', 1);
+}
+
+QString localPermissionString(const QFileInfo &info) {
+    QString text;
+    text.reserve(10);
+    if (info.isSymLink()) {
+        text.append(QLatin1Char('l'));
+    } else {
+        text.append(info.isDir() ? QLatin1Char('d') : QLatin1Char('-'));
+    }
+    const QFileDevice::Permissions permissions = info.permissions();
+    constexpr std::array<char, 3> kLetters{'r', 'w', 'x'};
+    for (std::size_t i = 0; i < kPermissionBits.size(); ++i) {
+        text.append(permissions.testFlag(kPermissionBits.at(i)) ? QLatin1Char(kLetters.at(i % 3)) : QLatin1Char('-'));
+    }
+    return text;
+}
+
+// Octal mode from an `ls -l` style string such as "drwxr-xr-x"; -1 when it can't be parsed.
+int modeFromPermissionString(const QString &text) {
+    if (text.size() < 10) {
+        return -1;
+    }
+    int mode = 0;
+    for (int i = 0; i < 9; ++i) {
+        if (text.at(i + 1) != QLatin1Char('-')) {
+            mode |= 0400 >> i;
+        }
+    }
+    return mode;
+}
+
+QFileDevice::Permissions permissionsFromMode(const int mode) {
+    QFileDevice::Permissions permissions;
+    for (std::size_t i = 0; i < kPermissionBits.size(); ++i) {
+        if ((mode & (0400 >> i)) != 0) {
+            permissions |= kPermissionBits.at(i);
+        }
+    }
+    return permissions;
 }
 
 QTreeWidgetItem *makeItem(QTreeWidget *tree, const QString &name, const QString &path, const qint64 size,
@@ -66,16 +159,12 @@ QTreeWidgetItem *makeItem(QTreeWidget *tree, const QString &name, const QString 
     item->setText(3,
                   modified > 0 ? QDateTime::fromSecsSinceEpoch(modified).toString(QStringLiteral("yyyy-MM-dd HH:mm"))
                                : QString());
-    item->setData(0, Qt::UserRole, path);
-    item->setData(0, Qt::UserRole + 1, isDir);
-    item->setData(0, Qt::UserRole + 2, isSymlink);
+    item->setData(0, kPathRole, path);
+    item->setData(0, kDirRole, isDir);
+    item->setData(0, kSymlinkRole, isSymlink);
+    item->setData(0, kNameRole, name);
     return item;
 }
-
-constexpr auto kSftpDragMimeType = "application/x-scampi-sftp-items";
-constexpr quint32 kSftpDragMagic = 0x53465450; // "SFTP"
-constexpr quint32 kSftpDragMaxEntries = 100000;
-constexpr int kSftpItemPadding = 7;
 
 enum class SftpDragSource : quint8 {
     Local = 1,
@@ -87,18 +176,26 @@ SftpDropEntry dropEntryForItem(const QTreeWidgetItem *item) {
     if (item == nullptr) {
         return entry;
     }
-    entry.path = item->data(0, Qt::UserRole).toString();
-    entry.isDir = item->data(0, Qt::UserRole + 1).toBool();
-    entry.isSymlink = item->data(0, Qt::UserRole + 2).toBool();
+    entry.path = item->data(0, kPathRole).toString();
+    entry.isDir = item->data(0, kDirRole).toBool();
+    entry.isSymlink = item->data(0, kSymlinkRole).toBool();
     return entry;
+}
+
+QList<QTreeWidgetItem *> selectedEntryItems(const QTreeWidget *tree) {
+    QList<QTreeWidgetItem *> items;
+    for (const QList<QTreeWidgetItem *> selected = tree->selectedItems(); QTreeWidgetItem *item : selected) {
+        if (!item->data(0, kPathRole).toString().isEmpty()) {
+            items.append(item);
+        }
+    }
+    return items;
 }
 
 QVector<SftpDropEntry> selectedDropEntries(const QTreeWidget *tree) {
     QVector<SftpDropEntry> entries;
-    for (const QList<QTreeWidgetItem *> selected = tree->selectedItems(); const QTreeWidgetItem *item : selected) {
-        if (const SftpDropEntry entry = dropEntryForItem(item); !entry.path.isEmpty()) {
-            entries.append(entry);
-        }
+    for (const QList<QTreeWidgetItem *> items = selectedEntryItems(tree); const QTreeWidgetItem *item : items) {
+        entries.append(dropEntryForItem(item));
     }
     return entries;
 }
@@ -165,10 +262,79 @@ void styleSftpTree(QTreeWidget *tree) {
     tree->setStyleSheet(QStringLiteral("QTreeWidget::item { padding: %1px 4px; }").arg(kSftpItemPadding));
 }
 
+// Local copy for "open": per session and remote path, so two servers never share a file.
+QString openCachePath(const ScampiSsh *session, const QString &remotePath) {
+    const QDir root(
+        QDir(QStandardPaths::writableLocation(QStandardPaths::CacheLocation)).filePath(QStringLiteral("sftp-open")));
+    const QDateTime cutoff = QDateTime::currentDateTime().addDays(-kOpenCacheDays);
+    for (const QFileInfoList entries = root.entryInfoList(QDir::Dirs | QDir::NoDotAndDotDot);
+         const QFileInfo &entry : entries) {
+        if (entry.lastModified() < cutoff) {
+            QDir(entry.absoluteFilePath()).removeRecursively();
+        }
+    }
+    const QByteArray key = QByteArray::number(reinterpret_cast<quintptr>(session), 16) + '\n' + remotePath.toUtf8();
+    const QString folder =
+        QString::fromLatin1(QCryptographicHash::hash(key, QCryptographicHash::Sha1).toHex().left(16));
+    return root.filePath(folder + QLatin1Char('/') + QFileInfo(remotePath).fileName());
+}
+
+// Start the user's terminal emulator in `directory`: $TERMINAL first, then common emulators.
+bool launchLocalTerminal(const QString &directory) {
+    using Candidate = std::pair<QString, QStringList>;
+    QVector<Candidate> candidates;
+    if (const QStringList configured = QProcess::splitCommand(qEnvironmentVariable("TERMINAL"));
+        !configured.isEmpty()) {
+        candidates.append({configured.first(), configured.mid(1)});
+    }
+    const Candidate konsole{QStringLiteral("konsole"), {QStringLiteral("--workdir"), directory}};
+    if (qEnvironmentVariable("XDG_CURRENT_DESKTOP").contains(QStringLiteral("KDE"), Qt::CaseInsensitive)) {
+        candidates.append(konsole);
+    }
+    candidates.append({QStringLiteral("x-terminal-emulator"), {}});
+    candidates.append({QStringLiteral("kgx"), {QStringLiteral("--working-directory"), directory}});
+    candidates.append({QStringLiteral("gnome-terminal"), {QStringLiteral("--working-directory=") + directory}});
+    candidates.append(konsole);
+    candidates.append({QStringLiteral("xfce4-terminal"), {QStringLiteral("--working-directory=") + directory}});
+    candidates.append({QStringLiteral("kitty"), {QStringLiteral("--directory"), directory}});
+    candidates.append({QStringLiteral("alacritty"), {QStringLiteral("--working-directory"), directory}});
+    candidates.append({QStringLiteral("wezterm"), {QStringLiteral("start"), QStringLiteral("--cwd"), directory}});
+    candidates.append({QStringLiteral("foot"), {QStringLiteral("--working-directory=") + directory}});
+    candidates.append({QStringLiteral("ghostty"), {QStringLiteral("--working-directory=") + directory}});
+    candidates.append({QStringLiteral("xterm"), {}});
+    return std::ranges::any_of(candidates, [&directory](const Candidate &candidate) {
+        const QString executable = QStandardPaths::findExecutable(candidate.first);
+        return !executable.isEmpty() && QProcess::startDetached(executable, candidate.second, directory);
+    });
+}
+
+bool askSymlink(QWidget *parent, QString *name, QString *target) {
+    QDialog dialog(parent);
+    dialog.setWindowTitle(QStringLiteral("Nuovo collegamento simbolico"));
+    auto *layout = new QFormLayout(&dialog);
+    auto *nameEdit = new QLineEdit(&dialog);
+    auto *targetEdit = new QLineEdit(&dialog);
+    targetEdit->setPlaceholderText(QStringLiteral("percorso a cui punta il collegamento"));
+    layout->addRow(QStringLiteral("Nome:"), nameEdit);
+    layout->addRow(QStringLiteral("Destinazione:"), targetEdit);
+    auto *buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dialog);
+    QObject::connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
+    QObject::connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+    layout->addRow(buttons);
+    if (dialog.exec() != QDialog::Accepted) {
+        return false;
+    }
+    *name = nameEdit->text().trimmed();
+    *target = targetEdit->text().trimmed();
+    return !name->isEmpty() && !target->isEmpty();
+}
+
 class SftpTreeWidget : public QTreeWidget {
 public:
     using DropHandler = std::function<void(const QVector<SftpDropEntry> &, const QString &)>;
     using DirectoryProvider = std::function<QString()>;
+    using KeyHandler = std::function<bool(const QKeyEvent *)>;
+    using FocusHandler = std::function<void()>;
 
     SftpTreeWidget(const SftpDragSource source, QWidget *parent)
         : QTreeWidget(parent)
@@ -179,13 +345,33 @@ public:
         setDefaultDropAction(Qt::CopyAction);
         setDropIndicatorShown(false);
         setSelectionMode(QAbstractItemView::ExtendedSelection);
+        setContextMenuPolicy(Qt::CustomContextMenu);
     }
 
     void setDropHandler(DropHandler handler) { m_dropHandler = std::move(handler); }
 
     void setDirectoryProvider(DirectoryProvider provider) { m_directoryProvider = std::move(provider); }
 
+    void setKeyHandler(KeyHandler handler) { m_keyHandler = std::move(handler); }
+
+    void setFocusHandler(FocusHandler handler) { m_focusHandler = std::move(handler); }
+
 protected:
+    void keyPressEvent(QKeyEvent *event) override {
+        if (m_keyHandler != nullptr && m_keyHandler(event)) {
+            event->accept();
+            return;
+        }
+        QTreeWidget::keyPressEvent(event);
+    }
+
+    void focusInEvent(QFocusEvent *event) override {
+        QTreeWidget::focusInEvent(event);
+        if (m_focusHandler != nullptr) {
+            m_focusHandler();
+        }
+    }
+
     [[nodiscard]] QMimeData *mimeData(const QList<QTreeWidgetItem *> &items) const override {
         QVector<SftpDropEntry> entries;
         entries.reserve(items.size());
@@ -208,6 +394,20 @@ protected:
             mime->setUrls(urls);
         }
         return mime;
+    }
+
+    // Drag a compact chip (icon + name, or per-kind counts) instead of the whole rendered rows.
+    void startDrag(const Qt::DropActions supportedActions) override {
+        const QList<QTreeWidgetItem *> items = selectedItems();
+        QMimeData *mime = mimeData(items);
+        if (mime == nullptr) {
+            return;
+        }
+        auto *drag = new QDrag(this);
+        drag->setMimeData(mime);
+        drag->setPixmap(dragPixmap(items));
+        drag->setHotSpot(QPoint(-12, -12));
+        drag->exec(supportedActions & Qt::CopyAction, Qt::CopyAction);
     }
 
     [[nodiscard]] Qt::DropActions supportedDropActions() const override { return Qt::CopyAction; }
@@ -238,8 +438,8 @@ protected:
         }
         QString destination = m_directoryProvider != nullptr ? m_directoryProvider() : QString();
         const QTreeWidgetItem *item = itemAt(event->position().toPoint());
-        if (item != nullptr && item->data(0, Qt::UserRole + 1).toBool()) {
-            if (const QString path = item->data(0, Qt::UserRole).toString(); !path.isEmpty()) {
+        if (item != nullptr && item->data(0, kDirRole).toBool()) {
+            if (const QString path = item->data(0, kPathRole).toString(); !path.isEmpty()) {
                 destination = path;
             }
         }
@@ -251,6 +451,54 @@ protected:
     }
 
 private:
+    [[nodiscard]] QPixmap dragPixmap(const QList<QTreeWidgetItem *> &items) const {
+        const QTreeWidgetItem *single = nullptr;
+        int directories = 0;
+        int files = 0;
+        for (const QTreeWidgetItem *item : items) {
+            if (item->data(0, kPathRole).toString().isEmpty()) {
+                continue;
+            }
+            single = item;
+            if (item->data(0, kDirRole).toBool()) {
+                ++directories;
+            } else {
+                ++files;
+            }
+        }
+        QString label;
+        if (directories + files == 1) {
+            label = single->text(0);
+        } else {
+            QStringList parts;
+            if (directories > 0) {
+                parts.append(directories == 1 ? QStringLiteral("📁 1 cartella")
+                                              : QStringLiteral("📁 %1 cartelle").arg(directories));
+            }
+            if (files > 0) {
+                parts.append(QStringLiteral("📄 %1 file").arg(files));
+            }
+            label = parts.join(QStringLiteral("  ·  "));
+        }
+        const QFontMetrics metrics(font());
+        label = metrics.elidedText(label, Qt::ElideMiddle, kSftpDragLabelMaxWidth);
+        const QSize size(metrics.horizontalAdvance(label) + (2 * kSftpDragPaddingX),
+                         metrics.height() + (2 * kSftpDragPaddingY));
+        const qreal ratio = devicePixelRatioF();
+        QPixmap pixmap(size * ratio);
+        pixmap.setDevicePixelRatio(ratio);
+        pixmap.fill(Qt::transparent);
+        QPainter painter(&pixmap);
+        painter.setRenderHint(QPainter::Antialiasing);
+        painter.setPen(palette().color(QPalette::Highlight));
+        painter.setBrush(palette().color(QPalette::Base));
+        painter.drawRoundedRect(QRectF(0.5, 0.5, size.width() - 1.0, size.height() - 1.0), 6.0, 6.0);
+        painter.setPen(palette().color(QPalette::Text));
+        painter.setFont(font());
+        painter.drawText(QRect(QPoint(0, 0), size), Qt::AlignCenter, label);
+        return pixmap;
+    }
+
     bool acceptsDrop(const QMimeData *mime) const {
         auto source = SftpDragSource::Local;
         QVector<SftpDropEntry> entries;
@@ -260,21 +508,34 @@ private:
     SftpDragSource m_source;
     DropHandler m_dropHandler;
     DirectoryProvider m_directoryProvider;
+    KeyHandler m_keyHandler;
+    FocusHandler m_focusHandler;
 };
+
+void stampTime(QTableWidgetItem *item) {
+    const QDateTime now = QDateTime::currentDateTime();
+    item->setText(now.toString(QStringLiteral("HH:mm:ss")));
+    item->setToolTip(now.toString(QStringLiteral("yyyy-MM-dd HH:mm:ss")));
+}
+
+SftpPane otherPane(const SftpPane pane) { return pane == SftpPane::Local ? SftpPane::Remote : SftpPane::Local; }
 
 } // namespace
 
 struct SftpTransferJob {
     quint64 id = 0;
     bool upload = false;
-    QString source;
-    QString destination;
+    bool openWhenDone = false;
+    QString local;
+    QString remote;
     int slot = -1;
     int row = -1;
     ScampiTransfer *transfer = nullptr;
     QFutureWatcherBase *watcher = nullptr;
     QProgressBar *progress = nullptr;
     QTableWidgetItem *statusItem = nullptr;
+    QTableWidgetItem *startedItem = nullptr;
+    QTableWidgetItem *endedItem = nullptr;
     bool cancelled = false;
 };
 
@@ -282,8 +543,9 @@ SftpBrowserWidget::SftpBrowserWidget(ScampiSsh *session, const QString &title, Q
     : QWidget(parent)
     , m_session(session) {
     setupUi(title);
+    setActivePane(SftpPane::Remote);
     loadLocal(QDir::homePath());
-    loadRemote(".");
+    loadRemote(QStringLiteral("."));
 }
 
 SftpBrowserWidget::~SftpBrowserWidget() {
@@ -312,7 +574,51 @@ SftpBrowserWidget::~SftpBrowserWidget() {
 
 ScampiSsh *SftpBrowserWidget::sshHandle() const { return m_session; }
 
-QString SftpBrowserWidget::currentRemotePath() const { return m_remotePath->text(); }
+QString SftpBrowserWidget::currentRemotePath() const { return m_remote.directory; }
+
+void SftpBrowserWidget::applyPalette(const Palette &palette) {
+    m_palette = palette;
+    applyIcons();
+}
+
+void SftpBrowserWidget::setMirrorSearch(const bool enabled) { m_mirrorSearch->setChecked(enabled); }
+
+QIcon SftpBrowserWidget::icon(const QString &name) const { return themedIcon(name, m_palette.subtext0, 16); }
+
+void SftpBrowserWidget::applyIcons() {
+    const Palette &p = m_palette;
+    m_upload->setIcon(icon(QStringLiteral("upload")));
+    m_download->setIcon(icon(QStringLiteral("download")));
+    // Square icon buttons matching the app's QPushButton look; the split search
+    // button keeps a narrow arrow segment for its «Ricerca speculare» menu.
+    const QString style = QStringLiteral("QToolButton { background-color: %1; border: 1px solid %2; border-radius: 6px;"
+                                         " padding: 0px; }"
+                                         " QToolButton:hover { background-color: %2; }"
+                                         " QToolButton:checked { background-color: %2; border-color: %3; }"
+                                         " QToolButton:disabled { background-color: %4; border-color: %1; }"
+                                         " QToolButton::menu-indicator { image: none; width: 0px; }"
+                                         " QToolButton[popupMode=\"1\"] { padding-right: 12px; }"
+                                         " QToolButton::menu-button { border: none; border-left: 1px solid %2;"
+                                         " width: 12px; }")
+                              .arg(p.surface0, p.surface1, p.blue, p.mantle);
+    for (const SftpPane pane : {SftpPane::Local, SftpPane::Remote}) {
+        const PaneUi &ui = paneUi(pane);
+        ui.up->setIcon(icon(QStringLiteral("corner-left-up")));
+        ui.refresh->setIcon(icon(QStringLiteral("refresh")));
+        ui.create->setIcon(icon(QStringLiteral("plus")));
+        ui.search->setIcon(icon(QStringLiteral("search")));
+        ui.terminal->setIcon(icon(QStringLiteral("terminal")));
+        ui.container->setStyleSheet(style);
+    }
+}
+
+SftpBrowserWidget::PaneUi &SftpBrowserWidget::paneUi(const SftpPane pane) {
+    return pane == SftpPane::Local ? m_local : m_remote;
+}
+
+const SftpBrowserWidget::PaneUi &SftpBrowserWidget::paneUi(const SftpPane pane) const {
+    return pane == SftpPane::Local ? m_local : m_remote;
+}
 
 void SftpBrowserWidget::setupUi(const QString &title) {
     auto *layout = new QVBoxLayout(this);
@@ -328,20 +634,12 @@ void SftpBrowserWidget::setupUi(const QString &title) {
     toolbarLayout->addWidget(label);
     toolbarLayout->addStretch();
 
-    auto *upload = new QPushButton(QStringLiteral("↑ Carica"), toolbar);
-    auto *download = new QPushButton(QStringLiteral("↓ Scarica"), toolbar);
-    auto *mkdir = new QPushButton(QStringLiteral("+ Cartella"), toolbar);
-    auto *rename = new QPushButton(QStringLiteral("Rinomina"), toolbar);
-    auto *permissions = new QPushButton(QStringLiteral("Permessi"), toolbar);
-    auto *remove = new QPushButton(QStringLiteral("Elimina"), toolbar);
-    auto *refresh = new QPushButton(QStringLiteral("⟳"), toolbar);
-    toolbarLayout->addWidget(upload);
-    toolbarLayout->addWidget(download);
-    toolbarLayout->addWidget(mkdir);
-    toolbarLayout->addWidget(rename);
-    toolbarLayout->addWidget(permissions);
-    toolbarLayout->addWidget(remove);
-    toolbarLayout->addWidget(refresh);
+    m_upload = new QPushButton(QStringLiteral("Carica"), toolbar);
+    m_upload->setToolTip(QStringLiteral("Carica la selezione locale nella cartella remota"));
+    m_download = new QPushButton(QStringLiteral("Scarica"), toolbar);
+    m_download->setToolTip(QStringLiteral("Scarica la selezione remota nella cartella locale"));
+    toolbarLayout->addWidget(m_upload);
+    toolbarLayout->addWidget(m_download);
     toolbarLayout->addSpacing(8);
     toolbarLayout->addWidget(new QLabel(QStringLiteral("Symlink:"), toolbar));
     m_symlinks = new QComboBox(toolbar);
@@ -355,62 +653,14 @@ void SftpBrowserWidget::setupUi(const QString &title) {
     toolbarLayout->addWidget(m_policy);
     layout->addWidget(toolbar);
 
+    // Shared by both panes' search buttons: typing in one filter mirrors into the other.
+    m_mirrorSearch = new QAction(QStringLiteral("Ricerca speculare (entrambi i pannelli)"), this);
+    m_mirrorSearch->setObjectName(QStringLiteral("sftpMirrorSearch"));
+    m_mirrorSearch->setCheckable(true);
+
     auto *splitter = new QSplitter(Qt::Horizontal, this);
-
-    auto *localPane = new QWidget(splitter);
-    auto *localLayout = new QVBoxLayout(localPane);
-    localLayout->setContentsMargins(0, 0, 0, 0);
-    localLayout->setSpacing(4);
-    auto *localNav = new QHBoxLayout();
-    localNav->setContentsMargins(6, 4, 6, 0);
-    m_localPath = new QLineEdit(localPane);
-    localNav->addWidget(m_localPath);
-    localLayout->addLayout(localNav);
-    m_localTree = new SftpTreeWidget(SftpDragSource::Local, localPane);
-    m_localTree->setObjectName(QStringLiteral("sftpLocalTree"));
-    m_localTree->setHeaderLabels({
-        QStringLiteral("Nome"),
-        QStringLiteral("Dimensione"),
-        QStringLiteral("Permessi"),
-        QStringLiteral("Modificato"),
-    });
-    m_localTree->setRootIsDecorated(false);
-    m_localTree->setColumnWidth(0, 200);
-    styleSftpTree(m_localTree);
-    auto *localTree = static_cast<SftpTreeWidget *>(m_localTree);
-    localTree->setDirectoryProvider([this] { return m_localPath->text(); });
-    localTree->setDropHandler([this](const QVector<SftpDropEntry> &entries, const QString &directory) {
-        downloadEntries(entries, directory);
-    });
-    localLayout->addWidget(m_localTree);
-    splitter->addWidget(localPane);
-
-    auto *remotePane = new QWidget(splitter);
-    auto *remoteLayout = new QVBoxLayout(remotePane);
-    remoteLayout->setContentsMargins(0, 0, 0, 0);
-    remoteLayout->setSpacing(4);
-    auto *remoteNav = new QHBoxLayout();
-    remoteNav->setContentsMargins(6, 4, 6, 0);
-    m_remotePath = new QLineEdit(remotePane);
-    remoteNav->addWidget(m_remotePath);
-    remoteLayout->addLayout(remoteNav);
-    m_remoteTree = new SftpTreeWidget(SftpDragSource::Remote, remotePane);
-    m_remoteTree->setObjectName(QStringLiteral("sftpRemoteTree"));
-    m_remoteTree->setHeaderLabels({
-        QStringLiteral("Nome"),
-        QStringLiteral("Dimensione"),
-        QStringLiteral("Permessi"),
-        QStringLiteral("Modificato"),
-    });
-    m_remoteTree->setRootIsDecorated(false);
-    m_remoteTree->setColumnWidth(0, 200);
-    styleSftpTree(m_remoteTree);
-    auto *remoteTree = static_cast<SftpTreeWidget *>(m_remoteTree);
-    remoteTree->setDirectoryProvider([this] { return m_remotePath->text(); });
-    remoteTree->setDropHandler(
-        [this](const QVector<SftpDropEntry> &entries, const QString &directory) { uploadEntries(entries, directory); });
-    remoteLayout->addWidget(m_remoteTree);
-    splitter->addWidget(remotePane);
+    splitter->addWidget(buildPane(SftpPane::Local, splitter));
+    splitter->addWidget(buildPane(SftpPane::Remote, splitter));
     splitter->setSizes({500, 500});
     layout->addWidget(splitter, 1);
 
@@ -430,15 +680,25 @@ void SftpBrowserWidget::setupUi(const QString &title) {
     transferHeader->addWidget(m_cancelAll);
     transferLayout->addLayout(transferHeader);
 
-    m_transferTable = new QTableWidget(0, 4, m_transferPanel);
-    m_transferTable->setHorizontalHeaderLabels(
-        {QStringLiteral("Direzione"), QStringLiteral("File"), QStringLiteral("Progresso"), QStringLiteral("Stato")});
+    m_transferTable = new QTableWidget(0, 6, m_transferPanel);
+    m_transferTable->setObjectName(QStringLiteral("sftpTransferTable"));
+    m_transferTable->setHorizontalHeaderLabels({
+        QStringLiteral("Direzione"),
+        QStringLiteral("File"),
+        QStringLiteral("Progresso"),
+        QStringLiteral("Stato"),
+        QStringLiteral("Inizio"),
+        QStringLiteral("Fine"),
+    });
     m_transferTable->setSelectionBehavior(QAbstractItemView::SelectRows);
     m_transferTable->setSelectionMode(QAbstractItemView::SingleSelection);
     m_transferTable->setEditTriggers(QAbstractItemView::NoEditTriggers);
     m_transferTable->verticalHeader()->setVisible(false);
-    m_transferTable->horizontalHeader()->setSectionResizeMode(0, QHeaderView::ResizeToContents);
-    m_transferTable->horizontalHeader()->setStretchLastSection(true);
+    QHeaderView *transferHeaderView = m_transferTable->horizontalHeader();
+    transferHeaderView->setSectionResizeMode(0, QHeaderView::ResizeToContents);
+    transferHeaderView->setSectionResizeMode(3, QHeaderView::Stretch);
+    transferHeaderView->setSectionResizeMode(4, QHeaderView::ResizeToContents);
+    transferHeaderView->setSectionResizeMode(5, QHeaderView::ResizeToContents);
     m_transferTable->setColumnWidth(1, 220);
     m_transferTable->setColumnWidth(2, 170);
     m_transferTable->setMaximumHeight(128);
@@ -450,25 +710,19 @@ void SftpBrowserWidget::setupUi(const QString &title) {
     m_status->setStyleSheet(QStringLiteral("padding: 4px 8px;"));
     layout->addWidget(m_status);
 
-    connect(m_localPath, &QLineEdit::returnPressed, this, [this] { loadLocal(m_localPath->text()); });
-    connect(m_remotePath, &QLineEdit::returnPressed, this, [this] { loadRemote(m_remotePath->text()); });
-    connect(m_localTree, &QTreeWidget::itemDoubleClicked, this, [this](const QTreeWidgetItem *item) {
-        if (item->data(0, Qt::UserRole + 1).toBool()) {
-            loadLocal(item->data(0, Qt::UserRole).toString());
+    connect(m_upload, &QPushButton::clicked, this, [this] { transferSelection(SftpPane::Local); });
+    connect(m_download, &QPushButton::clicked, this, [this] { transferSelection(SftpPane::Remote); });
+    connect(m_mirrorSearch, &QAction::toggled, this, [this](const bool mirrored) {
+        if (!mirrored) {
+            return;
         }
+        const PaneUi &source = paneUi(m_activePane);
+        PaneUi &target = paneUi(otherPane(m_activePane));
+        target.search->setChecked(source.search->isChecked());
+        target.filter->setText(source.filter->text());
     });
-    connect(m_remoteTree, &QTreeWidget::itemDoubleClicked, this, [this](const QTreeWidgetItem *item) {
-        if (item->data(0, Qt::UserRole + 1).toBool()) {
-            loadRemote(item->data(0, Qt::UserRole).toString());
-        }
-    });
-    connect(upload, &QPushButton::clicked, this, &SftpBrowserWidget::uploadSelection);
-    connect(download, &QPushButton::clicked, this, &SftpBrowserWidget::downloadSelection);
-    connect(mkdir, &QPushButton::clicked, this, &SftpBrowserWidget::createRemoteDirectory);
-    connect(rename, &QPushButton::clicked, this, &SftpBrowserWidget::renameRemoteSelection);
-    connect(permissions, &QPushButton::clicked, this, &SftpBrowserWidget::chmodRemoteSelection);
-    connect(remove, &QPushButton::clicked, this, &SftpBrowserWidget::deleteRemoteSelection);
-    connect(refresh, &QPushButton::clicked, this, [this] { loadRemote(m_remotePath->text()); });
+    // Only user clicks are reported, so applying the saved value doesn't write it back.
+    connect(m_mirrorSearch, &QAction::triggered, this, &SftpBrowserWidget::mirrorSearchChanged);
     connect(m_policy, &QComboBox::currentIndexChanged, this, [this](int) {
         m_concurrency = m_policy->currentData().toInt();
         startNextTransfers();
@@ -482,6 +736,174 @@ void SftpBrowserWidget::setupUi(const QString &title) {
     m_transferTimer->setInterval(100);
     connect(m_transferTimer, &QTimer::timeout, this, &SftpBrowserWidget::pollTransfers);
     m_transferTimer->start();
+    applyIcons();
+}
+
+QWidget *SftpBrowserWidget::buildPane(const SftpPane pane, QWidget *parent) {
+    const bool remote = pane == SftpPane::Remote;
+    const QString prefix = remote ? QStringLiteral("sftpRemote") : QStringLiteral("sftpLocal");
+    PaneUi &ui = paneUi(pane);
+
+    ui.container = new QWidget(parent);
+    ui.container->setObjectName(prefix + QStringLiteral("Pane"));
+    // The pane without focus is dimmed so it is always clear which one Enter/F2/Delete act on.
+    ui.dim = new QGraphicsOpacityEffect(ui.container);
+    ui.dim->setOpacity(kInactivePaneOpacity);
+    ui.dim->setEnabled(false);
+    ui.container->setGraphicsEffect(ui.dim);
+    auto *paneLayout = new QVBoxLayout(ui.container);
+    paneLayout->setContentsMargins(0, 0, 0, 0);
+    paneLayout->setSpacing(4);
+
+    auto *nav = new QHBoxLayout();
+    nav->setContentsMargins(6, 4, 6, 0);
+    nav->setSpacing(4);
+    auto iconButton = [&ui, &prefix](const QString &name, const QString &toolTip) {
+        auto *button = new QToolButton(ui.container);
+        button->setObjectName(prefix + name);
+        button->setToolTip(toolTip);
+        button->setCursor(Qt::PointingHandCursor);
+        button->setIconSize(QSize(16, 16));
+        button->setFixedSize(32, 32);
+        return button;
+    };
+    ui.up = iconButton(QStringLiteral("Up"), QStringLiteral("Cartella superiore"));
+    ui.up->setEnabled(false);
+    nav->addWidget(ui.up);
+    ui.path = new QLineEdit(ui.container);
+    ui.path->setObjectName(prefix + QStringLiteral("Path"));
+    ui.path->installEventFilter(this);
+    nav->addWidget(ui.path, 1);
+    ui.refresh = iconButton(QStringLiteral("Refresh"), QStringLiteral("Aggiorna"));
+    nav->addWidget(ui.refresh);
+    ui.create =
+        iconButton(QStringLiteral("New"), QStringLiteral("Nuovo: nella cartella selezionata o in quella corrente"));
+    ui.create->setPopupMode(QToolButton::InstantPopup);
+    auto *createMenu = new QMenu(ui.create);
+    ui.create->setMenu(createMenu);
+    nav->addWidget(ui.create);
+    ui.search = iconButton(QStringLiteral("Search"), QStringLiteral("Filtra per nome (freccia: ricerca speculare)"));
+    ui.search->setCheckable(true);
+    ui.search->setPopupMode(QToolButton::MenuButtonPopup);
+    ui.search->setFixedSize(44, 32);
+    auto *searchMenu = new QMenu(ui.search);
+    searchMenu->addAction(m_mirrorSearch);
+    ui.search->setMenu(searchMenu);
+    nav->addWidget(ui.search);
+    ui.terminal = iconButton(QStringLiteral("Terminal"), QStringLiteral("Apri nel terminale"));
+    nav->addWidget(ui.terminal);
+    paneLayout->addLayout(nav);
+
+    ui.filter = new QLineEdit(ui.container);
+    ui.filter->setObjectName(prefix + QStringLiteral("Filter"));
+    ui.filter->setPlaceholderText(QStringLiteral("Filtra per nome…"));
+    ui.filter->setClearButtonEnabled(true);
+    ui.filter->installEventFilter(this);
+    ui.filter->hide();
+    auto *filterRow = new QHBoxLayout();
+    filterRow->setContentsMargins(6, 0, 6, 0);
+    filterRow->addWidget(ui.filter);
+    paneLayout->addLayout(filterRow);
+
+    auto *tree = new SftpTreeWidget(remote ? SftpDragSource::Remote : SftpDragSource::Local, ui.container);
+    ui.tree = tree;
+    tree->setObjectName(prefix + QStringLiteral("Tree"));
+    tree->setHeaderLabels({
+        QStringLiteral("Nome"),
+        QStringLiteral("Dimensione"),
+        QStringLiteral("Permessi"),
+        QStringLiteral("Modificato"),
+    });
+    tree->setRootIsDecorated(false);
+    tree->setColumnWidth(0, 200);
+    styleSftpTree(tree);
+    tree->setDirectoryProvider([this, pane] { return paneUi(pane).directory; });
+    tree->setDropHandler([this, remote](const QVector<SftpDropEntry> &entries, const QString &directory) {
+        if (remote) {
+            uploadEntries(entries, directory);
+        } else {
+            downloadEntries(entries, directory);
+        }
+    });
+    tree->setFocusHandler([this, pane] { setActivePane(pane); });
+    tree->setKeyHandler([this, pane](const QKeyEvent *event) {
+        if ((event->modifiers() & ~Qt::KeypadModifier) != Qt::NoModifier) {
+            return false;
+        }
+        switch (event->key()) {
+        case Qt::Key_Return:
+        case Qt::Key_Enter:
+            openSelection(pane);
+            return true;
+        case Qt::Key_Delete:
+            deleteSelection(pane);
+            return true;
+        case Qt::Key_F2:
+            renameSelection(pane);
+            return true;
+        default:
+            return false;
+        }
+    });
+    paneLayout->addWidget(tree, 1);
+
+    if (remote) {
+        connect(ui.path, &QLineEdit::returnPressed, this, [this] {
+            const QString typed = m_remote.path->text().trimmed();
+            loadRemote(typed.startsWith(QLatin1Char('/')) || m_remote.directory.isEmpty()
+                           ? typed
+                           : joinRemotePath(m_remote.directory, typed));
+        });
+    } else {
+        connect(ui.path, &QLineEdit::returnPressed, this, [this] { loadLocal(m_local.path->text()); });
+    }
+    connect(ui.up, &QToolButton::clicked, this, [this, pane] { goUp(pane); });
+    connect(ui.refresh, &QToolButton::clicked, this, [this, pane] { reload(pane); });
+    connect(createMenu, &QMenu::aboutToShow, this, [this, pane, createMenu] {
+        createMenu->clear();
+        populateNewMenu(createMenu, pane, targetDirectory(pane, singleSelectedFolder(pane)));
+    });
+    connect(ui.search, &QToolButton::toggled, this,
+            [this, pane](const bool visible) { setSearchVisible(pane, visible); });
+    connect(ui.filter, &QLineEdit::textChanged, this, [this, pane] { applyFilter(pane); });
+    connect(ui.filter, &QLineEdit::textEdited, this, [this, pane](const QString &text) {
+        if (m_mirrorSearch->isChecked()) {
+            PaneUi &other = paneUi(otherPane(pane));
+            other.search->setChecked(true);
+            other.filter->setText(text);
+        }
+    });
+    connect(ui.terminal, &QToolButton::clicked, this,
+            [this, pane] { openTerminal(pane, targetDirectory(pane, singleSelectedFolder(pane))); });
+    connect(tree, &QTreeWidget::itemDoubleClicked, this, [this, pane] { openSelection(pane); });
+    connect(tree, &QWidget::customContextMenuRequested, this,
+            [this, pane](const QPoint &position) { showContextMenu(pane, position); });
+    return ui.container;
+}
+
+bool SftpBrowserWidget::eventFilter(QObject *watched, QEvent *event) {
+    for (const SftpPane pane : {SftpPane::Local, SftpPane::Remote}) {
+        const PaneUi &ui = paneUi(pane);
+        if (watched != ui.path && watched != ui.filter) {
+            continue;
+        }
+        if (event->type() == QEvent::FocusIn) {
+            setActivePane(pane);
+        } else if (watched == ui.filter && event->type() == QEvent::KeyPress &&
+                   static_cast<QKeyEvent *>(event)->key() == Qt::Key_Escape) {
+            ui.search->setChecked(false);
+            ui.tree->setFocus();
+            return true;
+        }
+        break;
+    }
+    return QWidget::eventFilter(watched, event);
+}
+
+void SftpBrowserWidget::setActivePane(const SftpPane pane) {
+    m_activePane = pane;
+    m_local.dim->setEnabled(pane != SftpPane::Local);
+    m_remote.dim->setEnabled(pane != SftpPane::Remote);
 }
 
 void SftpBrowserWidget::trackWatcher(QFutureWatcherBase *watcher) { m_watchers.append(watcher); }
@@ -491,17 +913,21 @@ void SftpBrowserWidget::untrackWatcher(QFutureWatcherBase *watcher) { m_watchers
 void SftpBrowserWidget::loadLocal(const QString &path) {
     const QDir directory(path);
     if (!directory.exists()) {
+        m_local.path->setText(m_local.directory);
         showError(QStringLiteral("Directory locale non trovata: %1").arg(path));
         return;
     }
-    m_localPath->setText(directory.absolutePath());
-    m_localTree->clear();
+    m_local.directory = directory.absolutePath();
+    m_local.path->setText(m_local.directory);
+    m_local.up->setEnabled(!directory.isRoot());
+    m_local.tree->clear();
     const QFileInfoList entries = directory.entryInfoList(QDir::AllEntries | QDir::NoDotAndDotDot | QDir::Hidden,
                                                           QDir::DirsFirst | QDir::Name | QDir::IgnoreCase);
     for (const QFileInfo &entry : entries) {
-        makeItem(m_localTree, entry.fileName(), entry.absoluteFilePath(), entry.size(), entry.isDir(), QString(), 0,
-                 entry.isSymLink());
+        makeItem(m_local.tree, entry.fileName(), entry.absoluteFilePath(), entry.size(), entry.isDir(),
+                 localPermissionString(entry), entry.lastModified().toSecsSinceEpoch(), entry.isSymLink());
     }
+    applyFilter(SftpPane::Local);
 }
 
 void SftpBrowserWidget::loadRemote(const QString &path) {
@@ -509,7 +935,7 @@ void SftpBrowserWidget::loadRemote(const QString &path) {
         return;
     }
     setBusy(true, QStringLiteral("Lettura %1…").arg(path));
-    m_remotePath->setText(path);
+    m_remote.path->setText(path);
     ScampiSsh *session = m_session;
     auto *watcher = new QFutureWatcher<SftpListResult>(this);
     trackWatcher(watcher);
@@ -518,58 +944,432 @@ void SftpBrowserWidget::loadRemote(const QString &path) {
         untrackWatcher(watcher);
         watcher->deleteLater();
         setBusy(false,
-                result.error.isEmpty() ? QStringLiteral("%1 elementi").arg(result.entries.size())
+                result.error.isEmpty() ? QStringLiteral("%1 elementi").arg(result.listing.entries.size())
                                        : QStringLiteral("Errore SFTP"));
         if (!result.error.isEmpty()) {
+            m_remote.path->setText(m_remote.directory);
             showError(result.error);
             return;
         }
-        populateRemote(result);
+        m_remote.directory = result.listing.path;
+        m_remote.path->setText(m_remote.directory);
+        m_remote.up->setEnabled(m_remote.directory != QStringLiteral("/"));
+        populateRemote(result.listing.entries);
     });
     watcher->setFuture(QtConcurrent::run([session, path] {
         SftpListResult result;
-        try {
-            result.entries = sftpList(session, path, &result.error);
-        } catch (const std::exception &error) {
-            result.error = QString::fromUtf8(error.what());
-        }
+        result.listing = sftpList(session, path, &result.error);
         return result;
     }));
 }
 
-void SftpBrowserWidget::populateRemote(const SftpListResult &result) const {
-    m_remoteTree->clear();
-    for (const auto &[name, path, size, isDir, isSymlink, permissions, modified] : result.entries) {
-        makeItem(m_remoteTree, name, path, size, isDir, permissions, modified, isSymlink);
+void SftpBrowserWidget::reload(const SftpPane pane) {
+    if (pane == SftpPane::Local) {
+        loadLocal(m_local.directory);
+    } else {
+        loadRemote(m_remote.directory.isEmpty() ? QStringLiteral(".") : m_remote.directory);
     }
 }
 
-void SftpBrowserWidget::uploadSelection() {
-    if (m_busy || m_session == nullptr) {
-        return;
+void SftpBrowserWidget::goUp(const SftpPane pane) {
+    if (pane == SftpPane::Local) {
+        if (QDir directory(m_local.directory); directory.cdUp()) {
+            loadLocal(directory.absolutePath());
+        }
+    } else if (!m_remote.directory.isEmpty() && m_remote.directory != QStringLiteral("/")) {
+        loadRemote(remoteParent(m_remote.directory));
     }
-    const QVector<SftpDropEntry> entries = selectedDropEntries(m_localTree);
-    if (entries.isEmpty()) {
-        showError(QStringLiteral("Seleziona almeno un file locale."));
-        return;
-    }
-    uploadEntries(entries, m_remotePath->text());
 }
 
-void SftpBrowserWidget::downloadSelection() {
-    if (m_busy || m_session == nullptr) {
+void SftpBrowserWidget::populateRemote(const QVector<SftpEntryRecord> &entries) const {
+    m_remote.tree->clear();
+    for (const auto &[name, path, size, isDir, isSymlink, permissions, modified] : entries) {
+        makeItem(m_remote.tree, name, path, size, isDir, permissions, modified, isSymlink);
+    }
+    applyFilter(SftpPane::Remote);
+}
+
+void SftpBrowserWidget::applyFilter(const SftpPane pane) const {
+    const PaneUi &ui = paneUi(pane);
+    const QString text = ui.filter->text().trimmed();
+    for (int i = 0; i < ui.tree->topLevelItemCount(); ++i) {
+        QTreeWidgetItem *item = ui.tree->topLevelItem(i);
+        const bool hidden = !text.isEmpty() && !item->data(0, kNameRole).toString().contains(text, Qt::CaseInsensitive);
+        item->setHidden(hidden);
+        if (hidden) {
+            // Keyboard actions work on the selection: never act on rows the filter hides.
+            item->setSelected(false);
+        }
+    }
+}
+
+void SftpBrowserWidget::setSearchVisible(const SftpPane pane, const bool visible) {
+    PaneUi &ui = paneUi(pane);
+    ui.search->setChecked(visible);
+    ui.filter->setVisible(visible);
+    if (visible) {
+        if (m_activePane == pane) {
+            ui.filter->setFocus();
+        }
+    } else {
+        ui.filter->clear();
+    }
+    if (m_mirrorSearch->isChecked()) {
+        paneUi(otherPane(pane)).search->setChecked(visible);
+    }
+}
+
+QTreeWidgetItem *SftpBrowserWidget::singleSelectedFolder(const SftpPane pane) const {
+    const QList<QTreeWidgetItem *> selected = selectedEntryItems(paneUi(pane).tree);
+    return selected.size() == 1 && selected.first()->data(0, kDirRole).toBool() ? selected.first() : nullptr;
+}
+
+QString SftpBrowserWidget::targetDirectory(const SftpPane pane, const QTreeWidgetItem *item) const {
+    if (item != nullptr && item->data(0, kDirRole).toBool()) {
+        return item->data(0, kPathRole).toString();
+    }
+    return paneUi(pane).directory;
+}
+
+bool SftpBrowserWidget::remoteReady() const { return !m_busy && m_session != nullptr && !m_remote.directory.isEmpty(); }
+
+void SftpBrowserWidget::showContextMenu(const SftpPane pane, const QPoint &position) {
+    const PaneUi &ui = paneUi(pane);
+    setActivePane(pane);
+    QTreeWidgetItem *item = ui.tree->itemAt(position);
+    if (item == nullptr) {
+        ui.tree->clearSelection();
+    } else if (!item->isSelected()) {
+        ui.tree->clearSelection();
+        ui.tree->setCurrentItem(item);
+        item->setSelected(true);
+    }
+    const int selected = static_cast<int>(selectedEntryItems(ui.tree).size());
+    const bool remote = pane == SftpPane::Remote;
+    const bool ready = !remote || remoteReady();
+    const QString directory = targetDirectory(pane, item);
+
+    QMenu menu(this);
+    auto addAction = [this, &menu](const QString &iconName, const QString &text, const QKeySequence &shortcut,
+                                   const bool enabled) {
+        QAction *action = menu.addAction(icon(iconName), text);
+        if (!shortcut.isEmpty()) {
+            action->setShortcut(shortcut);
+            action->setShortcutVisibleInContextMenu(true);
+        }
+        action->setEnabled(enabled);
+        return action;
+    };
+    QAction *open = addAction(QStringLiteral("external-link"), QStringLiteral("Apri"), QKeySequence(Qt::Key_Return),
+                              selected > 0 && ready);
+    QAction *transfer =
+        addAction(remote ? QStringLiteral("download") : QStringLiteral("upload"),
+                  remote ? QStringLiteral("Scarica") : QStringLiteral("Carica"), {}, selected > 0 && remoteReady());
+    menu.addSeparator();
+    QMenu *create = menu.addMenu(icon(QStringLiteral("plus")), QStringLiteral("Nuovo"));
+    populateNewMenu(create, pane, directory);
+    create->setEnabled(ready && !directory.isEmpty());
+    QAction *rename = addAction(QStringLiteral("pencil"), QStringLiteral("Rinomina"), QKeySequence(Qt::Key_F2),
+                                selected == 1 && ready);
+    QAction *permissions = addAction(QStringLiteral("lock"), QStringLiteral("Permessi…"), {}, selected > 0 && ready);
+    QAction *remove =
+        addAction(QStringLiteral("trash"), remote ? QStringLiteral("Elimina") : QStringLiteral("Sposta nel cestino"),
+                  QKeySequence(Qt::Key_Delete), selected > 0 && ready);
+    menu.addSeparator();
+    QAction *terminal =
+        addAction(QStringLiteral("terminal"), QStringLiteral("Apri nel terminale"), {}, ready && !directory.isEmpty());
+    QAction *refresh = addAction(QStringLiteral("refresh"), QStringLiteral("Aggiorna"), {}, true);
+
+    connect(open, &QAction::triggered, this, [this, pane] { openSelection(pane); });
+    connect(transfer, &QAction::triggered, this, [this, pane] { transferSelection(pane); });
+    connect(rename, &QAction::triggered, this, [this, pane] { renameSelection(pane); });
+    connect(permissions, &QAction::triggered, this, [this, pane] { chmodSelection(pane); });
+    connect(remove, &QAction::triggered, this, [this, pane] { deleteSelection(pane); });
+    connect(terminal, &QAction::triggered, this, [this, pane, directory] { openTerminal(pane, directory); });
+    connect(refresh, &QAction::triggered, this, [this, pane] { reload(pane); });
+    menu.exec(ui.tree->viewport()->mapToGlobal(position));
+}
+
+void SftpBrowserWidget::populateNewMenu(QMenu *menu, const SftpPane pane, const QString &directory) {
+    const bool enabled = (pane == SftpPane::Local || remoteReady()) && !directory.isEmpty();
+    const auto kinds = std::to_array<std::tuple<QString, QString, SftpNewKind>>({
+        {QStringLiteral("folder-plus"), QStringLiteral("Cartella"), SftpNewKind::Directory},
+        {QStringLiteral("file-plus"), QStringLiteral("File"), SftpNewKind::File},
+        {QStringLiteral("link"), QStringLiteral("Collegamento simbolico"), SftpNewKind::Symlink},
+    });
+    for (const auto &[iconName, text, kind] : kinds) {
+        QAction *action = menu->addAction(icon(iconName), text);
+        action->setEnabled(enabled);
+        connect(action, &QAction::triggered, this,
+                [this, pane, kind, directory] { createEntry(pane, kind, directory); });
+    }
+}
+
+void SftpBrowserWidget::transferSelection(const SftpPane pane) {
+    if (!remoteReady()) {
         return;
     }
-    const QVector<SftpDropEntry> entries = selectedDropEntries(m_remoteTree);
+    const QVector<SftpDropEntry> entries = selectedDropEntries(paneUi(pane).tree);
     if (entries.isEmpty()) {
-        showError(QStringLiteral("Seleziona almeno un file remoto."));
+        showError(pane == SftpPane::Local ? QStringLiteral("Seleziona almeno un file locale.")
+                                          : QStringLiteral("Seleziona almeno un file remoto."));
         return;
     }
-    downloadEntries(entries, m_localPath->text());
+    if (pane == SftpPane::Local) {
+        uploadEntries(entries, m_remote.directory);
+    } else {
+        downloadEntries(entries, m_local.directory);
+    }
+}
+
+void SftpBrowserWidget::openSelection(const SftpPane pane) {
+    const QVector<SftpDropEntry> entries = selectedDropEntries(paneUi(pane).tree);
+    if (entries.isEmpty()) {
+        return;
+    }
+    const bool remote = pane == SftpPane::Remote;
+    if (entries.size() == 1 && entries.first().isDir) {
+        if (remote) {
+            loadRemote(entries.first().path);
+        } else {
+            loadLocal(entries.first().path);
+        }
+        return;
+    }
+    QVector<SftpDropEntry> files;
+    std::ranges::copy_if(entries, std::back_inserter(files), [](const SftpDropEntry &entry) { return !entry.isDir; });
+    if (files.isEmpty()) {
+        showStatus(QStringLiteral("Le cartelle si aprono una alla volta: selezionane una sola."));
+        return;
+    }
+    if (!remote) {
+        for (const SftpDropEntry &file : std::as_const(files)) {
+            if (!QDesktopServices::openUrl(QUrl::fromLocalFile(file.path))) {
+                showError(QStringLiteral("Nessun programma disponibile per aprire %1").arg(file.path));
+                return;
+            }
+        }
+        return;
+    }
+    if (!remoteReady()) {
+        return;
+    }
+    for (const SftpDropEntry &file : std::as_const(files)) {
+        enqueueTransfer(false, openCachePath(m_session, file.path), file.path, true);
+    }
+    showStatus(files.size() == 1 ? QStringLiteral("Apertura di %1…").arg(QFileInfo(files.first().path).fileName())
+                                 : QStringLiteral("Apertura di %1 file…").arg(files.size()));
+}
+
+void SftpBrowserWidget::renameSelection(const SftpPane pane) {
+    const bool remote = pane == SftpPane::Remote;
+    if (remote && !remoteReady()) {
+        return;
+    }
+    const QList<QTreeWidgetItem *> selected = selectedEntryItems(paneUi(pane).tree);
+    if (selected.size() != 1) {
+        showStatus(selected.isEmpty() ? QStringLiteral("Seleziona l'elemento da rinominare.")
+                                      : QStringLiteral("Seleziona un solo elemento da rinominare."));
+        return;
+    }
+    const QString oldPath = selected.first()->data(0, kPathRole).toString();
+    const QString oldName = selected.first()->data(0, kNameRole).toString();
+    bool accepted = false;
+    const QString newName = QInputDialog::getText(this, QStringLiteral("Rinomina"), QStringLiteral("Nuovo nome:"),
+                                                  QLineEdit::Normal, oldName, &accepted)
+                                .trimmed();
+    if (!accepted || newName.isEmpty() || newName == oldName) {
+        return;
+    }
+    if (!validEntryName(newName)) {
+        showError(QStringLiteral("Nome non valido: %1").arg(newName));
+        return;
+    }
+    if (remote) {
+        QString error;
+        if (!sftpRename(m_session, oldPath, joinRemotePath(remoteParent(oldPath), newName), &error)) {
+            showError(error);
+            return;
+        }
+    } else {
+        const QString newPath = QFileInfo(oldPath).dir().filePath(newName);
+        if (QFileInfo::exists(newPath)) {
+            showError(QStringLiteral("Esiste già: %1").arg(newPath));
+            return;
+        }
+        if (!QDir().rename(oldPath, newPath)) {
+            showError(QStringLiteral("Impossibile rinominare %1").arg(oldPath));
+            return;
+        }
+    }
+    reload(pane);
+}
+
+void SftpBrowserWidget::deleteSelection(const SftpPane pane) {
+    const bool remote = pane == SftpPane::Remote;
+    if (remote && !remoteReady()) {
+        return;
+    }
+    const QList<QTreeWidgetItem *> selected = selectedEntryItems(paneUi(pane).tree);
+    if (selected.isEmpty()) {
+        return;
+    }
+    const QString subject = selected.size() == 1
+        ? QStringLiteral("«%1»").arg(selected.first()->data(0, kNameRole).toString())
+        : QStringLiteral("%1 elementi").arg(selected.size());
+    const QString question = remote ? QStringLiteral("Eliminare definitivamente %1 dal server?").arg(subject)
+                                    : QStringLiteral("Spostare %1 nel cestino?").arg(subject);
+    if (QMessageBox::question(this, remote ? QStringLiteral("Elimina") : QStringLiteral("Sposta nel cestino"), question,
+                              QMessageBox::Yes | QMessageBox::No, QMessageBox::No) != QMessageBox::Yes) {
+        return;
+    }
+    for (const QTreeWidgetItem *item : selected) {
+        const QString path = item->data(0, kPathRole).toString();
+        if (remote) {
+            if (QString error; !sftpDelete(m_session, path, &error)) {
+                showError(error);
+                break;
+            }
+        } else if (!QFile::moveToTrash(path)) {
+            showError(QStringLiteral("Impossibile spostare nel cestino: %1").arg(path));
+            break;
+        }
+    }
+    reload(pane);
+}
+
+void SftpBrowserWidget::chmodSelection(const SftpPane pane) {
+    const bool remote = pane == SftpPane::Remote;
+    if (remote && !remoteReady()) {
+        return;
+    }
+    const QList<QTreeWidgetItem *> selected = selectedEntryItems(paneUi(pane).tree);
+    if (selected.isEmpty()) {
+        showStatus(QStringLiteral("Seleziona gli elementi di cui cambiare i permessi."));
+        return;
+    }
+    const int current = modeFromPermissionString(selected.first()->text(2));
+    const QString subject = selected.size() == 1 ? selected.first()->data(0, kNameRole).toString()
+                                                 : QStringLiteral("%1 elementi").arg(selected.size());
+    bool accepted = false;
+    const QString value =
+        QInputDialog::getText(this, QStringLiteral("Permessi"),
+                              QStringLiteral("Permessi ottali per %1 (es. 644):").arg(subject), QLineEdit::Normal,
+                              QString::number(current >= 0 ? current : 0644, 8), &accepted)
+            .trimmed();
+    if (!accepted || value.isEmpty()) {
+        return;
+    }
+    bool ok = false;
+    const uint mode = value.toUInt(&ok, 8);
+    const uint maximum = remote ? 07777 : 0777;
+    if (!ok || mode > maximum) {
+        showError(QStringLiteral("Permessi non validi. Usa un valore ottale tra 0 e %1.").arg(maximum, 0, 8));
+        return;
+    }
+    for (const QTreeWidgetItem *item : selected) {
+        const QString path = item->data(0, kPathRole).toString();
+        if (remote) {
+            if (QString error; !sftpChmod(m_session, path, mode, &error)) {
+                showError(error);
+                break;
+            }
+        } else if (!QFile::setPermissions(path, permissionsFromMode(static_cast<int>(mode)))) {
+            showError(QStringLiteral("Impossibile cambiare i permessi di %1").arg(path));
+            break;
+        }
+    }
+    reload(pane);
+}
+
+void SftpBrowserWidget::createEntry(const SftpPane pane, const SftpNewKind kind, const QString &directory) {
+    const bool remote = pane == SftpPane::Remote;
+    if ((remote && !remoteReady()) || directory.isEmpty()) {
+        return;
+    }
+    QString name;
+    QString target;
+    if (kind == SftpNewKind::Symlink) {
+        if (!askSymlink(this, &name, &target)) {
+            return;
+        }
+    } else {
+        bool accepted = false;
+        name = QInputDialog::getText(this,
+                                     kind == SftpNewKind::Directory ? QStringLiteral("Nuova cartella")
+                                                                    : QStringLiteral("Nuovo file"),
+                                     QStringLiteral("Nome:"), QLineEdit::Normal, QString(), &accepted)
+                   .trimmed();
+        if (!accepted || name.isEmpty()) {
+            return;
+        }
+    }
+    if (!validEntryName(name)) {
+        showError(QStringLiteral("Nome non valido: %1").arg(name));
+        return;
+    }
+    QString error;
+    bool created = false;
+    if (remote) {
+        const QString path = joinRemotePath(directory, name);
+        switch (kind) {
+        case SftpNewKind::Directory:
+            created = sftpMkdir(m_session, path, &error);
+            break;
+        case SftpNewKind::File:
+            created = sftpCreateFile(m_session, path, &error);
+            break;
+        case SftpNewKind::Symlink:
+            created = sftpSymlink(m_session, path, target, &error);
+            break;
+        }
+    } else {
+        const QString path = QDir(directory).filePath(name);
+        switch (kind) {
+        case SftpNewKind::Directory:
+            created = QDir(directory).mkdir(name);
+            break;
+        case SftpNewKind::File: {
+            QFile file(path);
+            created = file.open(QIODevice::WriteOnly | QIODevice::NewOnly);
+            break;
+        }
+        case SftpNewKind::Symlink:
+            created = QFile::link(target, path);
+            break;
+        }
+        if (!created) {
+            error = QStringLiteral("Impossibile creare %1").arg(path);
+        }
+    }
+    if (!created) {
+        showError(error);
+        return;
+    }
+    reload(pane);
+}
+
+void SftpBrowserWidget::openTerminal(const SftpPane pane, const QString &directory) {
+    if (directory.isEmpty()) {
+        return;
+    }
+    if (pane == SftpPane::Remote) {
+        if (remoteReady()) {
+            emit remoteTerminalRequested(directory);
+        }
+        return;
+    }
+    if (!launchLocalTerminal(directory)) {
+        showError(QStringLiteral("Nessun emulatore di terminale trovato. Imposta la variabile TERMINAL."));
+    }
 }
 
 void SftpBrowserWidget::uploadEntries(const QVector<SftpDropEntry> &entries, const QString &remoteDirectory) {
     if (m_busy || m_session == nullptr) {
+        return;
+    }
+    if (remoteDirectory.isEmpty()) {
+        showError(QStringLiteral("Directory remota non ancora caricata."));
         return;
     }
     QSet<QString> visited;
@@ -610,7 +1410,7 @@ void SftpBrowserWidget::downloadEntries(const QVector<SftpDropEntry> &entries, c
         if (isDir) {
             downloadDirectoryRecursive(path, local, visited);
         } else {
-            enqueueTransfer(false, path, local);
+            enqueueTransfer(false, local, path);
         }
         queued++;
     }
@@ -661,13 +1461,16 @@ void SftpBrowserWidget::downloadDirectoryRecursive(const QString &remoteDir, con
     }
     visited.insert(remoteDir);
     QString error;
-    const QVector<SftpEntryRecord> entries = sftpList(m_session, remoteDir, &error);
+    const SftpListing listing = sftpList(m_session, remoteDir, &error);
     if (!error.isEmpty()) {
         showError(error);
         return;
     }
-    // QDir().mkpath(localDir);
-    for (const SftpEntryRecord &entry : entries) {
+    if (!QDir().mkpath(localDir)) {
+        showError(QStringLiteral("Impossibile creare la directory locale: %1").arg(localDir));
+        return;
+    }
+    for (const SftpEntryRecord &entry : listing.entries) {
         if (entry.isSymlink && !followSymlinks()) {
             continue;
         }
@@ -675,7 +1478,7 @@ void SftpBrowserWidget::downloadDirectoryRecursive(const QString &remoteDir, con
         if (entry.isDir) {
             downloadDirectoryRecursive(entry.path, local, visited);
         } else {
-            enqueueTransfer(false, entry.path, local);
+            enqueueTransfer(false, local, entry.path);
         }
     }
 }
@@ -696,21 +1499,24 @@ bool SftpBrowserWidget::ensureRemoteDirectory(const QString &path) {
 
 bool SftpBrowserWidget::followSymlinks() const { return m_symlinks != nullptr && m_symlinks->currentData().toBool(); }
 
-void SftpBrowserWidget::enqueueTransfer(const bool upload, const QString &source, const QString &destination) {
+void SftpBrowserWidget::enqueueTransfer(const bool upload, const QString &local, const QString &remote,
+                                        const bool openWhenDone) {
     if (m_session == nullptr) {
         return;
     }
     auto *job = new SftpTransferJob;
     job->id = m_nextJob++;
     job->upload = upload;
-    job->source = source;
-    job->destination = destination;
+    job->openWhenDone = openWhenDone;
+    job->local = local;
+    job->remote = remote;
     job->row = m_transferTable->rowCount();
     m_transferTable->insertRow(job->row);
     m_transferTable->setItem(job->row, 0,
                              new QTableWidgetItem(upload ? QStringLiteral("↑ Upload") : QStringLiteral("↓ Download")));
-    auto *nameItem = new QTableWidgetItem(QFileInfo(source).fileName());
-    nameItem->setToolTip(QStringLiteral("%1 → %2").arg(source, destination));
+    auto *nameItem = new QTableWidgetItem(QFileInfo(local).fileName());
+    nameItem->setToolTip(upload ? QStringLiteral("%1 → %2").arg(local, remote)
+                                : QStringLiteral("%1 → %2").arg(remote, local));
     m_transferTable->setItem(job->row, 1, nameItem);
     job->progress = new QProgressBar(m_transferTable);
     job->progress->setRange(0, 0);
@@ -719,6 +1525,10 @@ void SftpBrowserWidget::enqueueTransfer(const bool upload, const QString &source
     m_transferTable->setCellWidget(job->row, 2, job->progress);
     job->statusItem = new QTableWidgetItem(QStringLiteral("In coda"));
     m_transferTable->setItem(job->row, 3, job->statusItem);
+    job->startedItem = new QTableWidgetItem;
+    m_transferTable->setItem(job->row, 4, job->startedItem);
+    job->endedItem = new QTableWidgetItem;
+    m_transferTable->setItem(job->row, 5, job->endedItem);
     m_jobs.append(job);
     m_pending.append(job);
     m_transferPanel->show();
@@ -736,6 +1546,7 @@ void SftpBrowserWidget::startNextTransfers() {
         job->slot = nextFreeSlot();
         job->transfer = newSftpTransfer();
         job->statusItem->setText(QStringLiteral("Avvio…"));
+        stampTime(job->startedItem);
         m_active.append(job);
         auto *watcher = new QFutureWatcher<TransferStatus>(this);
         job->watcher = watcher;
@@ -751,11 +1562,11 @@ void SftpBrowserWidget::startNextTransfers() {
         ScampiTransfer *transfer = job->transfer;
         const int slot = job->slot;
         const bool upload = job->upload;
-        const QString source = job->source;
-        const QString destination = job->destination;
-        watcher->setFuture(QtConcurrent::run([session, slot, upload, source, destination, transfer] {
+        const QString local = job->local;
+        const QString remote = job->remote;
+        watcher->setFuture(QtConcurrent::run([session, slot, upload, local, remote, transfer] {
             QString error;
-            if (!startSftpTransfer(session, slot, upload, source, destination, transfer, &error)) {
+            if (!startSftpTransfer(session, slot, upload, local, remote, transfer, &error)) {
                 TransferStatus status;
                 status.done = true;
                 status.error = std::move(error);
@@ -809,6 +1620,7 @@ void SftpBrowserWidget::finishTransfer(SftpTransferJob *job, const TransferStatu
         freeSftpTransfer(job->transfer);
         job->transfer = nullptr;
     }
+    stampTime(job->endedItem);
     if (status.cancelled || job->cancelled) {
         job->statusItem->setText(QStringLiteral("Annullato"));
         job->progress->setRange(0, 100);
@@ -822,12 +1634,15 @@ void SftpBrowserWidget::finishTransfer(SftpTransferJob *job, const TransferStatu
         job->statusItem->setText(QStringLiteral("Completato"));
         job->progress->setRange(0, 1000);
         job->progress->setValue(1000);
+        if (job->openWhenDone && !QDesktopServices::openUrl(QUrl::fromLocalFile(job->local))) {
+            emit statusMessage(QStringLiteral("Nessun programma disponibile per aprire %1").arg(job->local), true);
+        }
     }
     updateQueueLabel();
     startNextTransfers();
     if (m_pending.isEmpty() && m_active.isEmpty()) {
-        loadRemote(m_remotePath->text());
-        loadLocal(m_localPath->text());
+        loadRemote(m_remote.directory);
+        loadLocal(m_local.directory);
     }
 }
 
@@ -840,6 +1655,7 @@ void SftpBrowserWidget::cancelSelectedTransfer() {
     job->cancelled = true;
     if (m_pending.removeAll(job) > 0) {
         job->statusItem->setText(QStringLiteral("Annullato"));
+        stampTime(job->endedItem);
         job->progress->setRange(0, 100);
         job->progress->setValue(0);
     } else if (job->transfer != nullptr) {
@@ -853,6 +1669,7 @@ void SftpBrowserWidget::cancelAllTransfers() {
     for (SftpTransferJob *job : std::as_const(m_pending)) {
         job->cancelled = true;
         job->statusItem->setText(QStringLiteral("Annullato"));
+        stampTime(job->endedItem);
         job->progress->setRange(0, 100);
         job->progress->setValue(0);
     }
@@ -904,113 +1721,14 @@ SftpTransferJob *SftpBrowserWidget::jobForRow(const int row) const {
     return nullptr;
 }
 
-void SftpBrowserWidget::createRemoteDirectory() {
-    if (m_busy || m_session == nullptr) {
-        return;
-    }
-    bool accepted = false;
-    const QString name =
-        QInputDialog::getText(this, QStringLiteral("Nuova directory"), QStringLiteral("Nome directory:"),
-                              QLineEdit::Normal, QString(), &accepted);
-    if (!accepted || name.trimmed().isEmpty()) {
-        return;
-    }
-    const QString path = m_remotePath->text().endsWith(QLatin1Char('/'))
-        ? m_remotePath->text() + name.trimmed()
-        : m_remotePath->text() + QLatin1Char('/') + name.trimmed();
-    QString error;
-    if (!sftpMkdir(m_session, path, &error)) {
-        showError(error);
-        return;
-    }
-    loadRemote(m_remotePath->text());
-}
-
-void SftpBrowserWidget::deleteRemoteSelection() {
-    if (m_busy || m_session == nullptr) {
-        return;
-    }
-    const QList<QTreeWidgetItem *> selected = m_remoteTree->selectedItems();
-    if (selected.isEmpty()) {
-        return;
-    }
-    if (QMessageBox::question(this, QStringLiteral("Elimina"),
-                              QStringLiteral("Eliminare %1 elementi remoti?").arg(selected.size()),
-                              QMessageBox::Yes | QMessageBox::No, QMessageBox::No) != QMessageBox::Yes) {
-        return;
-    }
-    QString error;
-    for (const QTreeWidgetItem *item : selected) {
-        if (!sftpDelete(m_session, item->data(0, Qt::UserRole).toString(), &error)) {
-            showError(error);
-            break;
-        }
-    }
-    loadRemote(m_remotePath->text());
-}
-
-void SftpBrowserWidget::renameRemoteSelection() {
-    if (m_busy || m_session == nullptr) {
-        return;
-    }
-    const QTreeWidgetItem *item = m_remoteTree->currentItem();
-    if (item == nullptr) {
-        return;
-    }
-    const QString oldPath = item->data(0, Qt::UserRole).toString();
-    bool accepted = false;
-    const QString newName = QInputDialog::getText(this, QStringLiteral("Rinomina"), QStringLiteral("Nuovo nome:"),
-                                                  QLineEdit::Normal, QFileInfo(oldPath).fileName(), &accepted);
-    if (!accepted || newName.trimmed().isEmpty()) {
-        return;
-    }
-    const QString parent = QFileInfo(oldPath).path();
-    const QString newPath = QDir(parent).filePath(newName.trimmed());
-    QString error;
-    if (!sftpRename(m_session, oldPath, newPath, &error)) {
-        showError(error);
-        return;
-    }
-    loadRemote(m_remotePath->text());
-}
-
-void SftpBrowserWidget::chmodRemoteSelection() {
-    if (m_busy || m_session == nullptr) {
-        return;
-    }
-    const QTreeWidgetItem *item = m_remoteTree->currentItem();
-    if (item == nullptr) {
-        return;
-    }
-    const QString path = item->data(0, Qt::UserRole).toString();
-    bool accepted = false;
-    const QString value =
-        QInputDialog::getText(this, QStringLiteral("Permessi"),
-                              QStringLiteral("Permessi ottali per %1 (es. 644):").arg(QFileInfo(path).fileName()),
-                              QLineEdit::Normal, QStringLiteral("644"), &accepted);
-    if (!accepted || value.trimmed().isEmpty()) {
-        return;
-    }
-    bool ok = false;
-    const uint mode = value.trimmed().toUInt(&ok, 8);
-    if (!ok || mode > 07777) {
-        showError(QStringLiteral("Permessi non validi. Usa un valore ottale tra 0 e 7777."));
-        return;
-    }
-    QString error;
-    if (!sftpChmod(m_session, path, mode, &error)) {
-        showError(error);
-        return;
-    }
-    loadRemote(m_remotePath->text());
-}
-
 void SftpBrowserWidget::setBusy(const bool busy, const QString &message) {
     m_busy = busy;
     if (!message.isEmpty()) {
         m_status->setText(message);
     }
 }
+
+void SftpBrowserWidget::showStatus(const QString &message) const { m_status->setText(message); }
 
 void SftpBrowserWidget::showError(const QString &message) {
     m_status->setText(message);

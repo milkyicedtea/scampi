@@ -4,12 +4,17 @@
         <file alias="icons/alert-triangle.svg">../../assets/icons/alert-triangle.svg</file>
         <file alias="icons/clock.svg">../../assets/icons/clock.svg</file>
         <file alias="icons/copy.svg">../../assets/icons/copy.svg</file>
+        <file alias="icons/corner-left-up.svg">../../assets/icons/corner-left-up.svg</file>
         <file alias="icons/download.svg">../../assets/icons/download.svg</file>
+        <file alias="icons/external-link.svg">../../assets/icons/external-link.svg</file>
+        <file alias="icons/file-plus.svg">../../assets/icons/file-plus.svg</file>
         <file alias="icons/folder-plus.svg">../../assets/icons/folder-plus.svg</file>
         <file alias="icons/folder.svg">../../assets/icons/folder.svg</file>
         <file alias="icons/info.svg">../../assets/icons/info.svg</file>
         <file alias="icons/key.svg">../../assets/icons/key.svg</file>
         <file alias="icons/keyboard.svg">../../assets/icons/keyboard.svg</file>
+        <file alias="icons/link.svg">../../assets/icons/link.svg</file>
+        <file alias="icons/lock.svg">../../assets/icons/lock.svg</file>
         <file alias="icons/monitor.svg">../../assets/icons/monitor.svg</file>
         <file alias="icons/moon.svg">../../assets/icons/moon.svg</file>
         <file alias="icons/panel-left.svg">../../assets/icons/panel-left.svg</file>
