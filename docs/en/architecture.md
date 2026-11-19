@@ -124,7 +124,10 @@ Host-key policy:
   written to Bitwarden.
 
 SFTP listings reject `.`/`..`, names containing path separators, absolute paths,
-and empty names before they reach the UI.
+and empty names before they reach the UI. The requested directory is resolved
+with the server's `realpath` first, so the browser always shows and builds on an
+absolute path (`.` becomes the remote home), and entries come back sorted
+directories first, then by name ignoring case.
 
 Tunnels create a local listener and one direct-tcpip channel per accepted local
 connection. Byte counters are updated per chunk. Stopping a tunnel aborts its

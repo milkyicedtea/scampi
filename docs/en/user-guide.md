@@ -196,12 +196,36 @@ Opening a terminal for the same connection reuses that background session —
 the shell already exists — instead of authenticating twice. The browser
 supports:
 
-- directory navigation and refresh
-- upload and download
-- rename, delete, and new directory
-- a transfer queue with progress and cancellation
+- directory navigation; next to each path: parent directory (↰), refresh (⟳),
+  **+ Nuovo** (folder, empty file, or symbolic link), search (🔍), and open in
+  terminal (>_). The remote pane starts in the remote home and always shows
+  absolute paths
+- the pane with focus is shown at full opacity, the other one is dimmed:
+  keyboard actions apply to the focused pane
+- keys: Enter opens (a single folder is entered; selected files open in their
+  default program, remote files are first downloaded to a cache folder), F2
+  renames (exactly one item), Delete deletes (remote: permanently, after
+  confirmation; local: moved to the trash)
+- a right-click context menu with every operation: open, upload/download, new,
+  rename, permissions, delete, open in terminal, refresh. Right-clicking an item
+  selects it; «Nuovo» creates inside a right-clicked folder, or next to a
+  right-clicked file
+- search filters the current folder by name in the pane where you typed; the
+  search button's menu enables «Ricerca speculare» to filter both panes with
+  the same text (remembered across restarts and applied to every SFTP tab).
+  Escape closes the search
+- open in terminal: on the remote pane a new terminal tab starts in that folder
+  on the same SSH connection (no new login); on the local pane it launches
+  `$TERMINAL` or the first common terminal emulator found
+- upload and download, by button, context menu, or by dragging between the
+  panes
+- a transfer queue with progress, start/end times, and cancellation
 - drag-and-drop and clipboard-paste upload
 - filename validation before the request reaches the server
+
+Terminals opened from the SFTP browser share the connection: closing the
+original terminal tab keeps the connection alive in the background while they
+are open; disconnecting it (Ctrl+D) ends them too.
 
 SFTP uses a separate channel on the authenticated SSH session. It does not
 block terminal input or output.

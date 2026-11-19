@@ -194,12 +194,35 @@ Aprendo un terminale per la stessa connessione viene riusata quella sessione in
 background — la shell esiste già — senza autenticarsi due volte. Il browser
 supporta:
 
-- navigazione directory e refresh
-- upload e download
-- rinomina, eliminazione e nuova directory
-- coda trasferimenti con progresso e annullamento
+- navigazione directory; accanto a ogni percorso: cartella superiore (↰),
+  aggiorna (⟳), **+ Nuovo** (cartella, file vuoto o collegamento simbolico),
+  ricerca (🔍) e apri nel terminale (>_). Il pannello remoto parte dalla home
+  remota e mostra sempre percorsi assoluti
+- il pannello con il focus è a piena opacità, l'altro è attenuato: le azioni da
+  tastiera si applicano al pannello attivo
+- tasti: Invio apre (una singola cartella viene aperta; i file selezionati si
+  aprono con il programma predefinito, quelli remoti dopo il download in una
+  cartella cache), F2 rinomina (un solo elemento), Canc elimina (remoto:
+  definitivamente, dopo conferma; locale: nel cestino)
+- menu contestuale (tasto destro) con tutte le operazioni: apri,
+  carica/scarica, nuovo, rinomina, permessi, elimina, apri nel terminale,
+  aggiorna. Il tasto destro seleziona l'elemento; «Nuovo» crea dentro la
+  cartella cliccata, o accanto al file cliccato
+- la ricerca filtra per nome la cartella corrente nel pannello in cui scrivi; dal
+  menu del pulsante ricerca, «Ricerca speculare» applica lo stesso testo a
+  entrambi i pannelli (la scelta viene salvata e vale per tutte le schede
+  SFTP). Esc chiude la ricerca
+- apri nel terminale: nel pannello remoto apre una nuova scheda terminale in
+  quella cartella sulla stessa connessione SSH (senza nuovo login); nel pannello
+  locale avvia `$TERMINAL` o il primo emulatore di terminale comune trovato
+- upload e download, da pulsante, menu contestuale o trascinando tra i pannelli
+- coda trasferimenti con progresso, orari di inizio/fine e annullamento
 - upload drag-and-drop e da appunti
 - validazione del nome prima della richiesta al server
+
+I terminali aperti dal browser SFTP condividono la connessione: chiudendo la
+scheda terminale originale la connessione resta attiva in background finché
+sono aperti; disconnettendola (Ctrl+D) terminano anche loro.
 
 SFTP usa un canale separato sulla sessione SSH autenticata e non blocca il
 terminale.

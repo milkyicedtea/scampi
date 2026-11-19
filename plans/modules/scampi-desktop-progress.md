@@ -378,3 +378,89 @@ Output against the migrated Python data: `connections: 1`.
 - Verified through build + existing UI tests; the live connect path needs a
   real SSH server and a window, so it remains manual.
 
+## 2026-11-19 (SFTP browser fixes)
+
+- Fixed: downloads never worked. `startNextTransfers` passed the job's
+  source/destination straight into `startSftpTransfer(local, remote)`, so a
+  download asked the server for the local path. `SftpTransferJob` now stores
+  `local`/`remote` explicitly and `enqueueTransfer(upload, local, remote)` is
+  direction-agnostic.
+- Folder downloads create the local directory (empty folders included).
+- Remote listings run `realpath` before `read_dir`: `SftpClient::list` returns
+  `SftpListing { path, entries }`, the browser shows the absolute directory
+  (`.` → remote home) and entry paths are absolute. Entries are sorted
+  directories first, then by name ignoring case, matching the local pane.
+- Both panes track the last loaded directory (`m_localDirectory`,
+  `m_remoteDirectory`), so unsubmitted path edits never redirect transfers; a
+  failed load restores the field. Relative remote paths typed in the field
+  resolve against the current directory.
+- Added a parent-directory (↰) button to each pane; disabled at `/`.
+- Transfer table gained «Inizio»/«Fine» columns after «Stato» (HH:mm:ss,
+  full date in the tooltip); cancelled queued jobs get an end time only.
+- Drags show a compact chip instead of the rendered rows: the name column
+  (icon + name) for one item, «📁 N cartelle · 📄 M file» for several.
+- `sftpList(..., &error)` now reports bridge errors through `error` instead of
+  throwing, which the UI-thread callers (`downloadDirectoryRecursive`,
+  `ensureRemoteDirectory`) relied on.
+- Verified with the fake-server listing test (canonical path, order, absolute
+  entry paths), `UiTests::sftpBrowserSupportsDragAndDrop` (parent button),
+  `just test`, and `just lint`. Live transfers need a real server: manual.
+
+## 2026-11-19 (SFTP browser operations and terminal-at-path)
+
+- Cause of «Rinomina/Permessi do nothing» (user saw no dialog): the toolbar
+  buttons acted on the remote tree's `currentItem()` only, so with a local
+  selection they returned silently. Every operation now acts on an explicit
+  pane (`SftpPane`) — the focused one for keys, the clicked one for the menu —
+  and reports a status message when the selection doesn't fit.
+- Both panes support every operation. Local delete uses `QFile::moveToTrash`;
+  remote delete is permanent. Both ask for confirmation.
+- Keys (`SftpTreeWidget::keyPressEvent`): Enter opens (exactly one folder is
+  entered; otherwise every selected file opens in its default program, remote
+  ones after downloading into `<cache>/sftp-open/<hash(session, path)>/`,
+  pruned after 7 days); F2 renames exactly one item; Delete deletes the
+  selection. Double-click does the same as Enter.
+- Right-click selects the clicked item (keeping an existing multi-selection
+  that contains it) and opens a menu with open, upload/download, «Nuovo»,
+  rename, permissions, delete, open in terminal, refresh. «Nuovo» targets the
+  clicked folder, or the current folder for a file/empty space; the path-bar
+  «+ Nuovo» button uses a single selected folder the same way.
+- Remote «Nuovo» adds empty file (`SftpRequest::CreateFile`,
+  CREATE|EXCLUDE) and symlink (`SftpRequest::Symlink`, arguments sent in
+  OpenSSH's reversed order). Permissions are prefilled from the first selected
+  item and apply to the whole selection.
+- Search: per-pane filter row toggled by the 🔍 button; its dropdown
+  «Ricerca speculare» mirrors the text into the other pane. Hidden rows are
+  deselected so keys never act on invisible entries. Escape closes it.
+- The pane without focus is dimmed with a `QGraphicsOpacityEffect` (0.55).
+- Toolbar trimmed to Carica/Scarica + symlink/transfer policy; refresh, new,
+  search and terminal buttons sit next to each path.
+- «Apri nel terminale» on the remote pane: `SshSession::open_shell` opens a new
+  PTY channel on the authenticated connection running
+  `cd -- '<dir>' 2>/dev/null; exec "${SHELL:-/bin/sh}" -l` (nothing typed, so
+  nothing in shell history), exposed as `scampi_ssh_open_shell` →
+  `sshOpenShell` → `TerminalTab::startShell`. Child shells forward
+  exec/SFTP/tunnel commands to the parent worker; closing one closes only its
+  channel. MainWindow keeps the parent alive (hidden owner) while child
+  terminals or SFTP browsers use it; Ctrl+D on the parent ends the children.
+  Local pane: `$TERMINAL`, then common emulators with their working-dir flag.
+- Verified: fake-server tests for child shells (quoted `cd`, echo isolation,
+  parent freed first, tunnels through a child) and SFTP wire arguments
+  (create-file flags, symlink order, rename, setstat); new
+  `UiTests::sftpBrowserPanesFilterAndKeyboard` (focus dimming, filter,
+  mirror, Escape, Enter into a folder); `just test`, `just lint`. Real-server
+  behaviour (child shells, opening files, terminal emulators) is manual.
+- Follow-up: the path-bar buttons were text glyphs (`↰`, `⟳`, `🔍`, `>_`) that
+  rendered inconsistently (⟳ fell back to «0»). They are now 32 px icon-only
+  `QToolButton`s using the themed Lucide SVGs (new: `corner-left-up`,
+  `file-plus`, `link`, `lock`, `external-link`), styled like the
+  app's buttons; Carica/Scarica, the «Nuovo» menu and the context menu got
+  icons too. `SftpBrowserWidget::applyPalette` re-tints them; MainWindow calls
+  it on creation and on theme change. Checked with an offscreen render.
+- «Ricerca speculare» showed no check mark: a checkable `QAction` with an icon
+  draws the icon in the indicator slot. The action has no icon now, so the
+  check is visible. The choice is saved as `sftp_mirror_search` in
+  `settings.toml` (`Settings`, `SettingsPatch`, `SettingsRecord`): MainWindow
+  applies it to new browsers (`setMirrorSearch`, no signal) and on the user's
+  toggle (`mirrorSearchChanged`, emitted from `triggered`) saves it and syncs
+  every open browser.

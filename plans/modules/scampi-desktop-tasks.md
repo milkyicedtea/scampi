@@ -28,6 +28,13 @@
       SFTP tab. Opening a terminal afterwards promotes that session instead of
       authenticating twice.
 - [x] Add drag-and-drop transfers between the SFTP local and remote panes, with larger rows.
+- [x] Fix SFTP downloads, canonical sorted remote listings, parent-directory
+      buttons, transfer start/end times, and a compact drag chip.
+- [x] SFTP browser: Enter/F2/Delete keys, right-click context menu with every
+      operation, per-pane «+ Nuovo» (folder/file/symlink), refresh and search
+      beside the path (optional mirror search), focused-pane dimming, and
+      «Apri nel terminale» (remote: new shell on the same connection; local:
+      system terminal emulator).
 - [x] Add reachability badges and the online filter.
 - [x] Add dashboard sections and LAN/VPN network strip.
 - [x] Add RDP UI on top of external FreeRDP.
