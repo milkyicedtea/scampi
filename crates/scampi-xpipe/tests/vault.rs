@@ -357,8 +357,9 @@ fn detects_rdp_client_from_preferences_then_os() {
     ] {
         write(&preferences, &json!({"rdpClientType": {"type": kind}}));
         let detected = detect_rdp_client(&storage);
-        assert_eq!(detected.client, client, "{kind}");
-        assert_eq!(detected.xpipe_type.as_deref(), Some(kind));
+        let expected_type = Some(kind);
+        assert_eq!(detected.client, client, "client for {}", kind);
+        assert_eq!(detected.xpipe_type.as_deref(), expected_type);
     }
 }
 
