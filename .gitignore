@@ -13,6 +13,7 @@ build-arch/
 build-clang/
 build-release/
 build-windows/
+cmake-build-output/
 dist/
 stage/
 target/
