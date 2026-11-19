@@ -173,7 +173,54 @@ enum Command {
         local_port: u16,
         reply: mpsc::Sender<Option<TunnelTraffic>>,
     },
+    OpenShell(Box<ChildShell>),
     Close,
+}
+
+/// State of an extra PTY shell opened on an existing authenticated session.
+///
+/// The parent worker opens the channel; a pump task then owns this value.
+/// Dropping it (pump end, failed open, parent runtime shutdown) marks the
+/// child disconnected unless an error was already recorded.
+struct ChildShell {
+    commands: tokio_mpsc::UnboundedReceiver<Command>,
+    output: mpsc::Sender<Vec<u8>>,
+    status: Arc<AtomicU8>,
+    error: Arc<SessionError>,
+    cols: u32,
+    rows: u32,
+    start_dir: Option<String>,
+    parent: tokio_mpsc::UnboundedSender<Command>,
+}
+
+impl ChildShell {
+    fn fail(&self, message: String) {
+        store_error(&self.error, message);
+        self.status.store(STATUS_ERROR, Ordering::SeqCst);
+    }
+}
+
+impl Drop for ChildShell {
+    fn drop(&mut self) {
+        let _ = self
+            .status
+            .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |value| {
+                (value != STATUS_ERROR).then_some(STATUS_DISCONNECTED)
+            });
+    }
+}
+
+/// Remote command for a child shell starting in `directory`. Exec'ing the
+/// login shell keeps the `cd` out of the interactive shell's history.
+pub fn child_shell_command(directory: &str) -> String {
+    format!(
+        "cd -- {} 2>/dev/null; exec \"${{SHELL:-/bin/sh}}\" -l",
+        posix_single_quote(directory)
+    )
+}
+
+fn posix_single_quote(value: &str) -> String {
+    format!("'{}'", value.replace('\'', "'\\''"))
 }
 
 struct TunnelOpen {
@@ -281,6 +328,14 @@ pub struct SftpEntry {
     pub modified: Option<u64>,
 }
 
+/// One remote directory listing: `path` is the server-canonicalized absolute
+/// directory, `entries` are sorted directories first, then by name ignoring case.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct SftpListing {
+    pub path: String,
+    pub entries: Vec<SftpEntry>,
+}
+
 type SftpReply<T> = mpsc::Sender<std::result::Result<T, String>>;
 
 /// A handle that runs one-off remote commands on the authenticated session.
@@ -331,7 +386,7 @@ pub struct SftpClient {
 }
 
 impl SftpClient {
-    pub fn list(&self, path: &str) -> std::result::Result<Vec<SftpEntry>, String> {
+    pub fn list(&self, path: &str) -> std::result::Result<SftpListing, String> {
         let (reply, receiver) = mpsc::channel();
         self.send(SftpRequest::List {
             path: path.to_owned(),
@@ -376,6 +431,27 @@ impl SftpClient {
             reply,
         })?;
         receive_sftp(receiver, Duration::from_secs(60))
+    }
+
+    /// Create an empty file, failing if `path` already exists.
+    pub fn create_file(&self, path: &str) -> std::result::Result<(), String> {
+        let (reply, receiver) = mpsc::channel();
+        self.send(SftpRequest::CreateFile {
+            path: path.to_owned(),
+            reply,
+        })?;
+        receive_sftp(receiver, Duration::from_secs(30))
+    }
+
+    /// Create the symbolic link `link` pointing at `target`.
+    pub fn symlink(&self, link: &str, target: &str) -> std::result::Result<(), String> {
+        let (reply, receiver) = mpsc::channel();
+        self.send(SftpRequest::Symlink {
+            link: link.to_owned(),
+            target: target.to_owned(),
+            reply,
+        })?;
+        receive_sftp(receiver, Duration::from_secs(30))
     }
 
     pub fn upload(&self, local: &Path, remote: &str) -> std::result::Result<(), String> {
@@ -432,7 +508,7 @@ impl SftpClient {
 enum SftpRequest {
     List {
         path: String,
-        reply: SftpReply<Vec<SftpEntry>>,
+        reply: SftpReply<SftpListing>,
     },
     Mkdir {
         path: String,
@@ -450,6 +526,15 @@ enum SftpRequest {
     },
     Delete {
         path: String,
+        reply: SftpReply<()>,
+    },
+    CreateFile {
+        path: String,
+        reply: SftpReply<()>,
+    },
+    Symlink {
+        link: String,
+        target: String,
         reply: SftpReply<()>,
     },
     Upload {
@@ -540,6 +625,48 @@ impl SshSession {
             sftp: Some(SftpClient { sender: sftp_tx }),
             thread: Some(thread),
         })
+    }
+
+    /// Open another PTY shell on this already authenticated connection.
+    ///
+    /// Returns immediately in `STATUS_CONNECTING`. The child has its own
+    /// terminal stream and closes only its own channel; exec, SFTP and tunnel
+    /// requests on it are served by this connection. It becomes
+    /// `STATUS_DISCONNECTED` when its shell exits or this connection ends.
+    pub fn open_shell(&self, cols: u32, rows: u32, start_dir: Option<&str>) -> SshSession {
+        let (command_tx, command_rx) = tokio_mpsc::unbounded_channel();
+        let (output_tx, output_rx) = mpsc::channel();
+        let status = Arc::new(AtomicU8::new(STATUS_CONNECTING));
+        let error = Arc::new(SessionError::default());
+        let child = ChildShell {
+            commands: command_rx,
+            output: output_tx,
+            status: Arc::clone(&status),
+            error: Arc::clone(&error),
+            cols: cols.max(2),
+            rows: rows.max(1),
+            start_dir: start_dir
+                .filter(|value| !value.is_empty())
+                .map(str::to_owned),
+            parent: self.commands.clone(),
+        };
+        if let Err(failed) = self.commands.send(Command::OpenShell(Box::new(child))) {
+            drop(failed);
+            store_error(&error, "sessione SSH terminata".to_owned());
+            status.store(STATUS_ERROR, Ordering::SeqCst);
+        }
+        SshSession {
+            commands: command_tx,
+            output: Mutex::new(output_rx),
+            pending: Mutex::new(VecDeque::new()),
+            status,
+            error,
+            host_keys: self.host_keys.clone(),
+            tmux_wheel: Arc::new(AtomicBool::new(false)),
+            known_hosts_path: self.known_hosts_path.clone(),
+            sftp: self.sftp.clone(),
+            thread: None,
+        }
     }
 
     pub fn status(&self) -> u8 {
@@ -646,7 +773,7 @@ impl SshSession {
         // names the attach command may have selected.
     }
 
-    pub fn sftp_list(&self, path: &str) -> std::result::Result<Vec<SftpEntry>, String> {
+    pub fn sftp_list(&self, path: &str) -> std::result::Result<SftpListing, String> {
         self.sftp
             .as_ref()
             .ok_or_else(|| "SFTP non disponibile su questa sessione".to_owned())?
@@ -1229,6 +1356,15 @@ async fn run_async(
                             bytes_out: counters.bytes_out.load(Ordering::Relaxed),
                         });
                         let _ = reply.send(traffic);
+                    }
+                    Some(Command::OpenShell(child)) => {
+                        match start_child_shell(&session, &config.term, &child).await {
+                            Ok(channel) => {
+                                child.status.store(STATUS_CONNECTED, Ordering::SeqCst);
+                                tokio::spawn(child_shell_pump(channel, child));
+                            }
+                            Err(error) => child.fail(format!("{error:#}")),
+                        }
                     }
                     Some(Command::Close) | None => {
                         let _ = write_half.eof().await;
@@ -1836,6 +1972,79 @@ async fn remote_tmux_version(session: &client::Handle<ClientHandler>) -> Option<
         .flatten()
 }
 
+async fn start_child_shell(
+    session: &client::Handle<ClientHandler>,
+    term: &str,
+    child: &ChildShell,
+) -> Result<russh::Channel<client::Msg>> {
+    let channel = session
+        .channel_open_session()
+        .await
+        .context("could not open SSH session channel")?;
+    channel
+        .request_pty(false, term, child.cols, child.rows, 0, 0, &[])
+        .await
+        .context("could not request a remote PTY")?;
+    match child.start_dir.as_deref() {
+        Some(directory) => channel
+            .exec(true, child_shell_command(directory))
+            .await
+            .context("could not start the remote shell")?,
+        None => channel
+            .request_shell(true)
+            .await
+            .context("could not request a remote shell")?,
+    }
+    Ok(channel)
+}
+
+/// Serve one child shell: terminal traffic stays on its own channel, every
+/// other request goes to the parent connection's worker. Ends (and marks the
+/// child disconnected via `ChildShell::drop`) when the channel or child closes.
+async fn child_shell_pump(channel: russh::Channel<client::Msg>, mut child: Box<ChildShell>) {
+    let (mut read_half, write_half) = channel.split();
+    loop {
+        tokio::select! {
+            command = child.commands.recv() => {
+                match command {
+                    Some(Command::Write(data)) => {
+                        if write_half.data_bytes(data).await.is_err() {
+                            break;
+                        }
+                    }
+                    Some(Command::Resize { cols, rows }) => {
+                        if write_half.window_change(cols, rows, 0, 0).await.is_err() {
+                            break;
+                        }
+                    }
+                    Some(Command::Scroll { .. }) => {}
+                    Some(Command::Close) | None => {
+                        let _ = write_half.eof().await;
+                        let _ = write_half.close().await;
+                        break;
+                    }
+                    Some(other) => {
+                        if child.parent.send(other).is_err() {
+                            break;
+                        }
+                    }
+                }
+            }
+            message = read_half.wait() => {
+                match message {
+                    Some(ChannelMsg::Data { data } | ChannelMsg::ExtendedData { data, .. })
+                        if child.output.send(data.to_vec()).is_err() =>
+                    {
+                        break;
+                    }
+                    Some(ChannelMsg::Eof | ChannelMsg::Close) | None => break,
+                    _ => {}
+                }
+            }
+        }
+    }
+}
+
 async fn open_sftp(session: &client::Handle<ClientHandler>) -> Result<SftpSession> {
     let channel = session
         .channel_open_session()
@@ -1864,8 +2073,13 @@ async fn sftp_worker(sftp: SftpSession, mut requests: tokio_mpsc::UnboundedRecei
         match request {
             SftpRequest::List { path, reply } => {
                 let result = async {
+                    let directory = sftp.canonicalize(path).await.map_err(|e| e.to_string())?;
                     let mut entries = Vec::new();
-                    for entry in sftp.read_dir(&path).await.map_err(|e| e.to_string())? {
+                    for entry in sftp
+                        .read_dir(directory.as_str())
+                        .await
+                        .map_err(|e| e.to_string())?
+                    {
                         let name = entry.file_name();
                         if !is_safe_entry_name(&name) {
                             continue;
@@ -1881,7 +2095,11 @@ async fn sftp_worker(sftp: SftpSession, mut requests: tokio_mpsc::UnboundedRecei
                             modified: metadata.mtime.map(u64::from),
                         });
                     }
-                    Ok(entries)
+                    sort_entries(&mut entries);
+                    Ok(SftpListing {
+                        path: directory,
+                        entries,
+                    })
                 }
                 .await;
                 let _ = reply.send(result);
@@ -1907,6 +2125,37 @@ async fn sftp_worker(sftp: SftpSession, mut requests: tokio_mpsc::UnboundedRecei
             }
             SftpRequest::Delete { path, reply } => {
                 let result = remove_recursive(&sftp, &path).await;
+                let _ = reply.send(result);
+            }
+            SftpRequest::CreateFile { path, reply } => {
+                let result = async {
+                    // EXCLUDE makes the server fail on existing paths, so an
+                    // existing file is never truncated.
+                    let mut file = sftp
+                        .open_with_flags(
+                            &path,
+                            OpenFlags::CREATE | OpenFlags::EXCLUDE | OpenFlags::WRITE,
+                        )
+                        .await
+                        .map_err(|e| format!("{path}: {e}"))?;
+                    file.shutdown().await.map_err(|e| format!("{path}: {e}"))
+                }
+                .await;
+                let _ = reply.send(result);
+            }
+            SftpRequest::Symlink {
+                link,
+                target,
+                reply,
+            } => {
+                // OpenSSH's sftp-server reverses SSH_FXP_SYMLINK arguments
+                // (documented in OpenSSH's PROTOCOL file): it reads the
+                // target first. russh-sftp writes its first argument first,
+                // so the target goes first to create `link` -> `target`.
+                let result = sftp
+                    .symlink(&target, &link)
+                    .await
+                    .map_err(|e| format!("{link}: {e}"));
                 let _ = reply.send(result);
             }
             SftpRequest::Upload {
@@ -1970,6 +2219,22 @@ async fn sftp_worker(sftp: SftpSession, mut requests: tokio_mpsc::UnboundedRecei
             }
         }
     }
+}
+
+/// Directories first, then by name ignoring case (ties broken by exact name),
+/// matching the local pane's `QDir::DirsFirst | Name | IgnoreCase` order.
+fn sort_entries(entries: &mut [SftpEntry]) {
+    entries.sort_by(|a, b| {
+        b.is_dir
+            .cmp(&a.is_dir)
+            .then_with(|| {
+                a.name
+                    .chars()
+                    .flat_map(char::to_lowercase)
+                    .cmp(b.name.chars().flat_map(char::to_lowercase))
+            })
+            .then_with(|| a.name.cmp(&b.name))
+    });
 }
 
 async fn transfer_file(
@@ -2345,6 +2610,12 @@ impl SftpRequest {
                 let _ = reply.send(Err(error));
             }
             SftpRequest::Delete { reply, .. } => {
+                let _ = reply.send(Err(error));
+            }
+            SftpRequest::CreateFile { reply, .. } => {
+                let _ = reply.send(Err(error));
+            }
+            SftpRequest::Symlink { reply, .. } => {
                 let _ = reply.send(Err(error));
             }
             SftpRequest::Upload { reply, .. } => {

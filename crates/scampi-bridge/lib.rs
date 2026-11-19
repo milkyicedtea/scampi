@@ -1828,23 +1828,49 @@ pub extern "C" fn scampi_ssh_connect_json(config_json: *const c_char) -> *mut Sc
         });
     }
     match SshSession::connect(config) {
-        Ok(session) => {
-            let sftp = session.sftp_client();
-            let sftp_factory = session.sftp_factory();
-            let exec = session.exec_client();
-            Box::into_raw(Box::new(ScampiSsh {
-                session: std::sync::Mutex::new(session),
-                sftp,
-                sftp_factory,
-                transfer_clients: std::sync::Mutex::new(Vec::new()),
-                exec,
-            }))
-        }
+        Ok(session) => ssh_handle(session),
         Err(error) => {
             log::warn!("SSH session start: {error}");
             ptr::null_mut()
         }
     }
+}
+
+fn ssh_handle(session: SshSession) -> *mut ScampiSsh {
+    let sftp = session.sftp_client();
+    let sftp_factory = session.sftp_factory();
+    let exec = session.exec_client();
+    Box::into_raw(Box::new(ScampiSsh {
+        session: std::sync::Mutex::new(session),
+        sftp,
+        sftp_factory,
+        transfer_clients: std::sync::Mutex::new(Vec::new()),
+        exec,
+    }))
+}
+
+/// Open another PTY shell on `parent`'s authenticated connection, starting
+/// in `start_dir` (null/empty: remote default). The returned handle is
+/// independent: closing or freeing it never affects `parent`, and it only
+/// becomes disconnected if `parent`'s connection ends first.
+#[unsafe(no_mangle)]
+pub extern "C" fn scampi_ssh_open_shell(
+    parent: *mut ScampiSsh,
+    cols: u32,
+    rows: u32,
+    start_dir: *const c_char,
+) -> *mut ScampiSsh {
+    if parent.is_null() {
+        return ptr::null_mut();
+    }
+    let Ok(start_dir) = read_c_string(start_dir, "start_dir") else {
+        return ptr::null_mut();
+    };
+    let child = match unsafe { (*parent).session.lock() } {
+        Ok(session) => session.open_shell(cols, rows, start_dir.as_deref()),
+        Err(_) => return ptr::null_mut(),
+    };
+    ssh_handle(child)
 }
 
 #[unsafe(no_mangle)]
@@ -2141,6 +2167,42 @@ pub extern "C" fn scampi_sftp_mkdir(handle: *mut ScampiSsh, path: *const c_char)
         let sftp =
             unsafe { (*handle).sftp.as_ref() }.ok_or_else(|| "SFTP non disponibile".to_owned())?;
         sftp.mkdir(&path)
+    })
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn scampi_sftp_create_file(
+    handle: *mut ScampiSsh,
+    path: *const c_char,
+) -> *mut c_char {
+    ffi_guard(|| {
+        if handle.is_null() {
+            return Err("null SSH session".to_owned());
+        }
+        let path = read_c_string(path, "path")?.ok_or_else(|| "missing SFTP path".to_owned())?;
+        let sftp =
+            unsafe { (*handle).sftp.as_ref() }.ok_or_else(|| "SFTP non disponibile".to_owned())?;
+        sftp.create_file(&path)
+    })
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn scampi_sftp_symlink(
+    handle: *mut ScampiSsh,
+    link_path: *const c_char,
+    target: *const c_char,
+) -> *mut c_char {
+    ffi_guard(|| {
+        if handle.is_null() {
+            return Err("null SSH session".to_owned());
+        }
+        let link =
+            read_c_string(link_path, "link_path")?.ok_or_else(|| "missing link path".to_owned())?;
+        let target =
+            read_c_string(target, "target")?.ok_or_else(|| "missing link target".to_owned())?;
+        let sftp =
+            unsafe { (*handle).sftp.as_ref() }.ok_or_else(|| "SFTP non disponibile".to_owned())?;
+        sftp.symlink(&link, &target)
     })
 }
 

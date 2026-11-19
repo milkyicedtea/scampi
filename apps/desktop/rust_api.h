@@ -94,6 +94,9 @@ typedef enum ScampiSshStatus {
 } ScampiSshStatus;
 
 ScampiSsh *scampi_ssh_connect_json(const char *config_json);
+// Extra shell on parent's authenticated connection; start_dir may be NULL/empty.
+// Closing/freeing the returned handle never affects the parent.
+ScampiSsh *scampi_ssh_open_shell(ScampiSsh *parent, uint32_t cols, uint32_t rows, const char *start_dir);
 uint8_t scampi_ssh_status(const ScampiSsh *handle);
 char *scampi_ssh_error(const ScampiSsh *handle);
 int32_t scampi_ssh_error_kind(const ScampiSsh *handle);
@@ -115,6 +118,8 @@ char *scampi_sftp_transfer_start(ScampiSsh *handle, uint32_t slot, const char *o
                                  const char *remote_path, ScampiTransfer *transfer);
 char *scampi_sftp_list(ScampiSsh *handle, const char *path);
 char *scampi_sftp_mkdir(ScampiSsh *handle, const char *path);
+char *scampi_sftp_create_file(ScampiSsh *handle, const char *path);
+char *scampi_sftp_symlink(ScampiSsh *handle, const char *link_path, const char *target);
 char *scampi_sftp_chmod(ScampiSsh *handle, const char *path, uint32_t mode);
 char *scampi_sftp_rename(ScampiSsh *handle, const char *old_path, const char *new_path);
 char *scampi_sftp_delete(ScampiSsh *handle, const char *path);

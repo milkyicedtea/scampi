@@ -533,6 +533,13 @@ ScampiSsh *sshConnect(const QJsonObject &config) {
     return scampi_ssh_connect_json(json.constData());
 }
 
+ScampiSsh *sshOpenShell(ScampiSsh *parent, const int cols, const int rows, const QString &directory) {
+    const QByteArray value = directory.toUtf8();
+    return scampi_ssh_open_shell(parent, cols > 0 ? static_cast<uint32_t>(cols) : 0U,
+                                 rows > 0 ? static_cast<uint32_t>(rows) : 0U,
+                                 value.isEmpty() ? nullptr : value.constData());
+}
+
 int sshErrorKind(const ScampiSsh *session) {
     return session == nullptr ? SCAMPI_SSH_ERROR_NONE : scampi_ssh_error_kind(session);
 }
@@ -647,26 +654,35 @@ void cancelSftpTransfer(ScampiTransfer *transfer) {
     }
 }
 
-QVector<SftpEntryRecord> sftpList(ScampiSsh *session, const QString &path, QString *error) {
+SftpListing sftpList(ScampiSsh *session, const QString &path, QString *error) {
     const QByteArray value = path.toUtf8();
-    const QJsonObject response = parseResponse(takeString(scampi_sftp_list(session, value.constData())));
-    QVector<SftpEntryRecord> entries;
-    for (const QJsonArray items = response.value(QStringLiteral("data")).toArray(); const auto &item : items) {
-        const QJsonObject object = item.toObject();
-        SftpEntryRecord entry;
-        entry.name = text(object, "name");
-        entry.path = text(object, "path");
-        entry.size = integer(object, "size");
-        entry.isDir = boolean(object, "is_dir");
-        entry.isSymlink = boolean(object, "is_symlink");
-        entry.permissions = text(object, "permissions");
-        entry.modified = integer(object, "modified");
-        entries.append(entry);
+    SftpListing listing;
+    try {
+        const QJsonObject data = responseData(parseResponse(takeString(scampi_sftp_list(session, value.constData()))));
+        listing.path = text(data, "path");
+        for (const QJsonArray items = data.value(QStringLiteral("entries")).toArray(); const auto &item : items) {
+            const QJsonObject object = item.toObject();
+            SftpEntryRecord entry;
+            entry.name = text(object, "name");
+            entry.path = text(object, "path");
+            entry.size = integer(object, "size");
+            entry.isDir = boolean(object, "is_dir");
+            entry.isSymlink = boolean(object, "is_symlink");
+            entry.permissions = text(object, "permissions");
+            entry.modified = integer(object, "modified");
+            listing.entries.append(entry);
+        }
+    } catch (const std::exception &exception) {
+        if (error == nullptr) {
+            throw;
+        }
+        *error = QString::fromUtf8(exception.what());
+        return {};
     }
     if (error != nullptr) {
         error->clear();
     }
-    return entries;
+    return listing;
 }
 
 namespace {
@@ -701,6 +717,17 @@ QString takeJson(char *raw) {
 bool sftpMkdir(ScampiSsh *session, const QString &path, QString *error) {
     const QByteArray value = path.toUtf8();
     return sftpResult(takeJson(scampi_sftp_mkdir(session, value.constData())), error);
+}
+
+bool sftpCreateFile(ScampiSsh *session, const QString &path, QString *error) {
+    const QByteArray value = path.toUtf8();
+    return sftpResult(takeJson(scampi_sftp_create_file(session, value.constData())), error);
+}
+
+bool sftpSymlink(ScampiSsh *session, const QString &linkPath, const QString &target, QString *error) {
+    const QByteArray linkValue = linkPath.toUtf8();
+    const QByteArray targetValue = target.toUtf8();
+    return sftpResult(takeJson(scampi_sftp_symlink(session, linkValue.constData(), targetValue.constData())), error);
 }
 
 bool sftpChmod(ScampiSsh *session, const QString &path, const uint32_t mode, QString *error) {

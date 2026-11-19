@@ -163,6 +163,11 @@ struct SftpEntryRecord {
     qint64 modified = 0;
 };
 
+struct SftpListing {
+    QString path; // server-canonical absolute directory
+    QVector<SftpEntryRecord> entries;
+};
+
 struct NetworkInfoRecord {
     bool detailed = false;
     bool viaVpn = false;
@@ -225,6 +230,7 @@ bool importManagedKey(const QString &source, const QString &destination, const Q
 QString exportManagedPublicKey(const QString &path, QString *error = nullptr);
 bool deleteManagedKey(const QString &path, QString *error = nullptr);
 ScampiSsh *sshConnect(const QJsonObject &config);
+ScampiSsh *sshOpenShell(ScampiSsh *parent, int cols, int rows, const QString &directory);
 int sshErrorKind(const ScampiSsh *session);
 QString sshExec(ScampiSsh *session, const QString &command, QString *error = nullptr);
 QVector<QString> pasteUpload(ScampiSsh *session, const QVector<PasteUploadItem> &items, QString *error = nullptr);
@@ -235,8 +241,10 @@ bool startSftpTransfer(ScampiSsh *session, int slot, bool upload, const QString 
 TransferStatus sftpTransferStatus(ScampiTransfer *transfer);
 TransferStatus waitSftpTransfer(ScampiTransfer *transfer);
 void cancelSftpTransfer(ScampiTransfer *transfer);
-QVector<SftpEntryRecord> sftpList(ScampiSsh *session, const QString &path, QString *error = nullptr);
+SftpListing sftpList(ScampiSsh *session, const QString &path, QString *error = nullptr);
 bool sftpMkdir(ScampiSsh *session, const QString &path, QString *error = nullptr);
+bool sftpCreateFile(ScampiSsh *session, const QString &path, QString *error = nullptr);
+bool sftpSymlink(ScampiSsh *session, const QString &linkPath, const QString &target, QString *error = nullptr);
 bool sftpChmod(ScampiSsh *session, const QString &path, uint32_t mode, QString *error = nullptr);
 bool sftpRename(ScampiSsh *session, const QString &oldPath, const QString &newPath, QString *error = nullptr);
 bool sftpDelete(ScampiSsh *session, const QString &path, QString *error = nullptr);

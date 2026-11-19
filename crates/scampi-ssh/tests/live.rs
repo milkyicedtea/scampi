@@ -86,9 +86,10 @@ fn live_ssh_exec_and_sftp_read() {
         .expect("remote exec failed");
     assert_eq!(output.trim(), "scampi-live");
 
-    let entries = session.sftp_list(".").expect("SFTP listing failed");
+    let listing = session.sftp_list(".").expect("SFTP listing failed");
+    assert!(listing.path.starts_with('/'), "listing path not canonical");
     assert!(
-        entries.iter().any(|entry| !entry.name.is_empty()),
+        listing.entries.iter().any(|entry| !entry.name.is_empty()),
         "SFTP listing was empty"
     );
 
