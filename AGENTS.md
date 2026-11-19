@@ -15,6 +15,7 @@ For version control practices, see the `COMMIT.md` file.
 - When possible (e.g., for non-blocking tasks or tasks that don't depend on each other), using multiple agents is welcome and often recommended to speed up the work.
 - Track tasks in `plans/modules/<module>-tasks.md` (whole modules) or `plans/features/<feature>-tasks.md` (cross-cutting features), with progress in the sibling `-progress.md`.
 - Use `cargo` from the system itself; never run tests or builds through Docker containers.
+- Use the `just` recipes (`just build`, `just test`, `just lint`, `just fmt`, …; `just --list` shows them all) for building, formatting, and verification. Call `cargo`, `cmake`, `ctest`, `clang-tidy`, etc. directly only when no recipe covers the need (e.g. running a single test or a narrower check).
 - Never use browser/window testing unless explicitly asked. Verify UI-related behavior through type checks and non-browser/window tests.
 - Never start the API or frontend during verification. The developer runs application services.
 - No CSS files — inline styles only.
