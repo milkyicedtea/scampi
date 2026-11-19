@@ -19,6 +19,7 @@ class QTimer;
 class ConnectionListWidget;
 class DashboardWidget;
 class TerminalTab;
+template <typename T> class QFutureWatcher;
 
 class MainWindow : public QMainWindow {
     Q_OBJECT
@@ -101,7 +102,10 @@ private:
     void pollReachability();
     void refreshReachability();
     void syncDashboardReachability() const;
+    // Starts a networkInfo() fetch on a worker thread; while one runs, at most one
+    // more is queued. `ip`/`tailscale` can stall for seconds: never on the UI thread.
     void refreshNetwork();
+    void applyNetworkInfo(const NetworkInfoRecord &info);
     void refreshDashboardSessions() const;
 
 protected:
@@ -141,5 +145,9 @@ private:
     bool m_bitwardenSyncRunning = false;
     bool m_bitwardenSyncPending = false;
     NetworkInfoRecord m_network;
+    QFutureWatcher<NetworkInfoRecord> *m_networkWatcher = nullptr;
+    bool m_networkFetching = false;
+    bool m_networkRefreshQueued = false;
+    bool m_networkInitialized = false;
     QHash<QAction *, QString> m_menuIcons;
 };

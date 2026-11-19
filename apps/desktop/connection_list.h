@@ -52,7 +52,8 @@ public:
     void selectConnection(qint64 id);
     [[nodiscard]] qint64 selectedConnectionId() const;
     void focusSearch();
-    void setReachability(qint64 id, Reachability status);
+    // One poll's events: unchanged statuses are skipped, badges/filters run once.
+    void setReachability(const QVector<ReachabilityEvent> &events);
     void setConnectionStatus(qint64 id, bool active);
     void setCollapsedGroups(const QSet<qint64> &collapsed);
     // Reachable (verified or not) plus open sessions.

@@ -723,11 +723,22 @@ void ConnectionListWidget::updateGroupBadges() {
     }
 }
 
-void ConnectionListWidget::setReachability(qint64 id, Reachability status) {
-    m_reachability[id] = status;
-    if (QTreeWidgetItem *item = m_items.value(id, nullptr)) {
-        item->setData(0, ReachabilityRole, static_cast<int>(status));
-        updateTooltip(item);
+void ConnectionListWidget::setReachability(const QVector<ReachabilityEvent> &events) {
+    // The checker re-reports every target each round; most events change nothing.
+    bool changed = false;
+    for (const auto &[id, status] : events) {
+        if (m_reachability.value(id, Reachability::Unknown) == status) {
+            continue;
+        }
+        changed = true;
+        m_reachability[id] = status;
+        if (QTreeWidgetItem *item = m_items.value(id, nullptr)) {
+            item->setData(0, ReachabilityRole, static_cast<int>(status));
+            updateTooltip(item);
+        }
+    }
+    if (!changed) {
+        return;
     }
     updateGroupBadges();
     m_tree->viewport()->update();

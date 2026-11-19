@@ -11,6 +11,7 @@
 #include <QCoreApplication>
 #include <QEvent>
 #include <QFile>
+#include <QElapsedTimer>
 #include <QFontDatabase>
 #include <QFrame>
 #include <QGraphicsEffect>
@@ -114,6 +115,7 @@ private slots:
     void bitwardenDialogLoadsSavedSettings();
     void menuAndStatusIconsLoad();
     void mainWindowMenuActionsHaveIcons();
+    void mainWindowNetworkRefreshDoesNotBlock();
     void terminalStartsDisconnected();
     void terminalKeepsTabForTheShell();
     void toastSitsAboveStatusBarOnOneLine();
@@ -320,9 +322,11 @@ void UiTests::sideBarGroupsAndFilters() {
     QVERIFY(groupItem->isHidden());
     search->clear();
 
-    list.setReachability(10, Reachability::Reachable);
-    list.setReachability(11, Reachability::Mismatch);
-    list.setReachability(12, Reachability::Unverified);
+    list.setReachability({
+        {.id = 10, .status = Reachability::Reachable},
+        {.id = 11, .status = Reachability::Mismatch},
+        {.id = 12, .status = Reachability::Unverified},
+    });
     QCOMPARE(list.onlineConnectionIds(), QSet<qint64>({10, 12}));
     QCOMPARE(list.unverifiedConnectionIds(), QSet<qint64>({12}));
     QCOMPARE(list.mismatchConnectionIds(), QSet<qint64>({11}));
@@ -369,6 +373,21 @@ void UiTests::sideBarGroupsAndFilters() {
     QVERIFY(groupItem->child(1)->isHidden());
     QVERIFY(!groupItem->child(2)->isHidden());
     ssh->click();
+
+    // The next round repeats unchanged statuses next to the one that changed;
+    // badges and the online filter follow the change.
+    online->click();
+    list.setReachability({
+        {.id = 10, .status = Reachability::Unreachable},
+        {.id = 11, .status = Reachability::Mismatch},
+        {.id = 12, .status = Reachability::Unverified},
+    });
+    QCOMPARE(list.onlineConnectionIds(), QSet<qint64>({12}));
+    QCOMPARE(groupItem->data(0, OnlineCountRole).toInt(), 1);
+    QCOMPARE(groupItem->child(0)->data(0, ReachabilityRole).toInt(), static_cast<int>(Reachability::Unreachable));
+    QVERIFY(groupItem->child(0)->isHidden());
+    QVERIFY(!groupItem->child(2)->isHidden());
+    online->click();
 
     list.setConnectionStatus(12, true);
     QVERIFY(list.onlineConnectionIds().contains(12));
@@ -759,6 +778,39 @@ void UiTests::menuAndStatusIconsLoad() {
         }
         QVERIFY2(hasInk, qPrintable(name));
     }
+}
+
+void UiTests::mainWindowNetworkRefreshDoesNotBlock() {
+#ifndef Q_OS_LINUX
+    QSKIP("network info runs `ip` on Linux only");
+#endif
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    ScopedEnv dataHome("XDG_DATA_HOME", dir.path().toUtf8());
+    ScopedEnv configHome("XDG_CONFIG_HOME", dir.path().toUtf8());
+    // A slow `ip` (1.5 s per call, under the bridge's 2 s timeout) used to stall
+    // the constructor and every periodic network refresh on the UI thread.
+    const QString bin = dir.filePath(QStringLiteral("bin"));
+    QVERIFY(QDir().mkpath(bin));
+    QFile stub(QDir(bin).filePath(QStringLiteral("ip")));
+    QVERIFY(stub.open(QIODevice::WriteOnly));
+    stub.write("#!/bin/sh\nsleep 1.5\n");
+    stub.close();
+    QVERIFY(stub.setPermissions(QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner));
+    ScopedEnv path("PATH", (bin + QLatin1Char(':') + qEnvironmentVariable("PATH")).toUtf8());
+
+    QElapsedTimer timer;
+    timer.start();
+    MainWindow window(dir.filePath(QStringLiteral("scampi.db")));
+    const qint64 construction = timer.elapsed();
+    QVERIFY2(construction < 1000, qPrintable(QStringLiteral("constructor took %1 ms").arg(construction)));
+
+    auto *refresh = window.findChild<QToolButton *>(QStringLiteral("refreshButton"));
+    QVERIFY(refresh != nullptr);
+    timer.restart();
+    refresh->click();
+    const qint64 click = timer.elapsed();
+    QVERIFY2(click < 500, qPrintable(QStringLiteral("refresh took %1 ms").arg(click)));
 }
 
 void UiTests::mainWindowMenuActionsHaveIcons() {

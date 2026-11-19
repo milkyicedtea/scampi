@@ -243,6 +243,15 @@ MainWindow::MainWindow(QString databasePath, QWidget *parent)
     m_reachabilityTimer->setInterval(1000);
     connect(m_reachabilityTimer, &QTimer::timeout, this, &MainWindow::pollReachability);
     m_reachabilityTimer->start();
+    m_networkWatcher = new QFutureWatcher<NetworkInfoRecord>(this);
+    connect(m_networkWatcher, &QFutureWatcher<NetworkInfoRecord>::finished, this, [this] {
+        m_networkFetching = false;
+        applyNetworkInfo(m_networkWatcher->result());
+        if (m_networkRefreshQueued) {
+            m_networkRefreshQueued = false;
+            refreshNetwork();
+        }
+    });
     m_networkTimer = new QTimer(this);
     m_networkTimer->setInterval(10000);
     connect(m_networkTimer, &QTimer::timeout, this, &MainWindow::refreshNetwork);
@@ -1808,11 +1817,12 @@ void MainWindow::chooseTerminalFont() {
 }
 
 void MainWindow::pollReachability() {
-    for (const QVector<ReachabilityEvent> events = ::pollReachability(m_reachability);
-         const auto &[id, status] : events) {
-        m_sidebar->setReachability(id, status);
-        m_pendingReachability.remove(id);
+    const QVector<ReachabilityEvent> events = ::pollReachability(m_reachability);
+    m_sidebar->setReachability(events);
+    for (const ReachabilityEvent &event : events) {
+        m_pendingReachability.remove(event.id);
     }
+    // Also on empty polls: session changes reach the dashboard through here too.
     syncDashboardReachability();
     if (m_pendingReachability.isEmpty()) {
         m_dashboard->setChecking(false);
@@ -1834,11 +1844,20 @@ void MainWindow::refreshReachability() {
 }
 
 void MainWindow::refreshNetwork() {
-    const NetworkInfoRecord previous = m_network;
-    m_network = networkInfo();
-    if (m_dashboard != nullptr) {
-        m_dashboard->setNetworkInfo(m_network);
+    if (m_networkFetching) {
+        m_networkRefreshQueued = true;
+        return;
     }
+    m_networkFetching = true;
+    m_networkWatcher->setFuture(QtConcurrent::run(networkInfo));
+}
+
+void MainWindow::applyNetworkInfo(const NetworkInfoRecord &info) {
+    const NetworkInfoRecord previous = m_network;
+    const bool initialized = m_networkInitialized;
+    m_network = info;
+    m_networkInitialized = true;
+    m_dashboard->setNetworkInfo(m_network);
     const bool changed = previous.detailed != m_network.detailed || previous.hasLan != m_network.hasLan ||
         previous.lanName != m_network.lanName || previous.lanIp != m_network.lanIp ||
         previous.hasVpn != m_network.hasVpn || previous.vpnName != m_network.vpnName ||
@@ -1848,7 +1867,8 @@ void MainWindow::refreshNetwork() {
                                    : QStringLiteral("Rete assente"));
     }
     updateTailscaleButton();
-    if (changed) {
+    // The first result lands after loadSnapshot() already queued a round.
+    if (changed && initialized) {
         refreshReachability();
     }
 }
