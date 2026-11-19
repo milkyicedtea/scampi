@@ -40,6 +40,7 @@ public:
     [[nodiscard]] qint64 connectionId() const;
     [[nodiscard]] bool isConnected() const;
     [[nodiscard]] qint64 sessionStartedAt() const;
+    [[nodiscard]] bool usesTmux() const;
     [[nodiscard]] ScampiSsh *sshHandle() const;
     void setTerminalOptions(const TerminalOptions &options);
     void setTerminalFont(const QFont &font);

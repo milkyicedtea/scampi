@@ -391,6 +391,8 @@ ScampiSsh *TerminalWidget::sshHandle() const { return m_ssh; }
 
 qint64 TerminalWidget::sessionStartedAt() const { return m_sessionStartedAt; }
 
+bool TerminalWidget::usesTmux() const { return m_ssh != nullptr && scampi_ssh_uses_tmux(m_ssh) != 0; }
+
 void TerminalWidget::start() {
     if (m_connected) {
         m_connected = false;

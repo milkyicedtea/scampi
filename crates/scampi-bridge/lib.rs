@@ -1889,6 +1889,17 @@ pub extern "C" fn scampi_ssh_status(handle: *const ScampiSsh) -> u8 {
 }
 
 #[unsafe(no_mangle)]
+pub extern "C" fn scampi_ssh_uses_tmux(handle: *const ScampiSsh) -> i32 {
+    if handle.is_null() {
+        return 0;
+    }
+    match unsafe { (*handle).session.lock() } {
+        Ok(session) => i32::from(session.uses_tmux()),
+        Err(_) => 0,
+    }
+}
+
+#[unsafe(no_mangle)]
 pub extern "C" fn scampi_ssh_error(handle: *const ScampiSsh) -> *mut c_char {
     if handle.is_null() {
         return into_c_string("null SSH session");

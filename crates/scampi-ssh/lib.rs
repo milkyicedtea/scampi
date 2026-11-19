@@ -575,6 +575,7 @@ pub struct SshSession {
     error: Arc<SessionError>,
     host_keys: HostKeySlots,
     tmux_wheel: Arc<AtomicBool>,
+    tmux_available: Arc<AtomicBool>,
     known_hosts_path: Option<PathBuf>,
     sftp: Option<SftpClient>,
     thread: Option<JoinHandle<()>>,
@@ -593,9 +594,11 @@ impl SshSession {
         let thread_status = Arc::clone(&status);
         let thread_error = Arc::clone(&error);
         let tmux_wheel = Arc::new(AtomicBool::new(false));
+        let tmux_available = Arc::new(AtomicBool::new(false));
         let slots = WorkerSlots {
             host_keys: host_keys.clone(),
             tmux_wheel: Arc::clone(&tmux_wheel),
+            tmux_available: Arc::clone(&tmux_available),
         };
         let known_hosts_path = config.known_hosts_path.clone();
         let thread = thread::Builder::new()
@@ -621,6 +624,7 @@ impl SshSession {
             error,
             host_keys,
             tmux_wheel,
+            tmux_available,
             known_hosts_path,
             sftp: Some(SftpClient { sender: sftp_tx }),
             thread: Some(thread),
@@ -663,6 +667,7 @@ impl SshSession {
             error,
             host_keys: self.host_keys.clone(),
             tmux_wheel: Arc::new(AtomicBool::new(false)),
+            tmux_available: Arc::new(AtomicBool::new(false)),
             known_hosts_path: self.known_hosts_path.clone(),
             sftp: self.sftp.clone(),
             thread: None,
@@ -671,6 +676,11 @@ impl SshSession {
 
     pub fn status(&self) -> u8 {
         self.status.load(Ordering::SeqCst)
+    }
+
+    /// True when the remote target had tmux and the shell was attached to it.
+    pub fn uses_tmux(&self) -> bool {
+        self.tmux_available.load(Ordering::SeqCst)
     }
 
     pub fn error(&self) -> Option<String> {
@@ -933,6 +943,8 @@ struct WorkerSlots {
     host_keys: HostKeySlots,
     /// Set once the target's tmux can scroll through copy-mode.
     tmux_wheel: Arc<AtomicBool>,
+    /// Set once the target has a working tmux on the exec PATH.
+    tmux_available: Arc<AtomicBool>,
 }
 
 struct ClientHandler {
@@ -1167,6 +1179,9 @@ async fn run_async(
 
     if config.tmux_session.is_some() {
         let version = remote_tmux_version(&session).await;
+        slots
+            .tmux_available
+            .store(version.is_some(), Ordering::SeqCst);
         slots.tmux_wheel.store(
             version.is_some() && tmux_supports_copy_mode_wheel(version.as_deref()),
             Ordering::SeqCst,

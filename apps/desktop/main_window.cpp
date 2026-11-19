@@ -1933,7 +1933,7 @@ void MainWindow::refreshDashboardSessions() const {
                 sessions.append(SessionInfo{
                     .connectionId = terminal->connectionId(),
                     .startedAt = terminal->sessionStartedAt(),
-                    .tmux = true,
+                    .tmux = terminal->usesTmux(),
                 });
             }
         } else if (const auto *rdp = qobject_cast<RDPWidget *>(m_tabs->widget(i)); rdp != nullptr && rdp->isRunning()) {

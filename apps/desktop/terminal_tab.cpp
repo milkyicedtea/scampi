@@ -552,6 +552,8 @@ bool TerminalTab::isConnected() const { return m_terminal->isConnected(); }
 
 qint64 TerminalTab::sessionStartedAt() const { return m_terminal->sessionStartedAt(); }
 
+bool TerminalTab::usesTmux() const { return m_terminal->usesTmux(); }
+
 ScampiSsh *TerminalTab::sshHandle() const { return m_terminal->sshHandle(); }
 
 bool TerminalTab::isChildShell() const { return m_childShell; }

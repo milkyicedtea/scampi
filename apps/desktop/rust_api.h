@@ -98,6 +98,8 @@ ScampiSsh *scampi_ssh_connect_json(const char *config_json);
 // Closing/freeing the returned handle never affects the parent.
 ScampiSsh *scampi_ssh_open_shell(ScampiSsh *parent, uint32_t cols, uint32_t rows, const char *start_dir);
 uint8_t scampi_ssh_status(const ScampiSsh *handle);
+// 1 when the remote target had tmux and the terminal runs inside it.
+int32_t scampi_ssh_uses_tmux(const ScampiSsh *handle);
 char *scampi_ssh_error(const ScampiSsh *handle);
 int32_t scampi_ssh_error_kind(const ScampiSsh *handle);
 // Values returned by scampi_ssh_error_kind.

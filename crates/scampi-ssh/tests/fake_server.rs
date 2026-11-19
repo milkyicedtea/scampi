@@ -87,6 +87,13 @@ impl server::Handler for EchoServer {
             .lock()
             .unwrap()
             .push(String::from_utf8_lossy(data).into_owned());
+        // Like a target without tmux: the probe exits 127 and the channel closes.
+        if data == b"tmux -V" {
+            session.channel_success(channel)?;
+            session.exit_status_request(channel, 127)?;
+            session.close(channel)?;
+            return Ok(());
+        }
         self.echo_channels.lock().await.insert(channel);
         session.channel_success(channel)?;
         Ok(())
@@ -568,6 +575,25 @@ fn connected_session(server: &FakeServer, dir: &std::path::Path) -> SshSession {
         session.error()
     );
     session
+}
+
+#[test]
+fn tmux_session_without_remote_tmux_reports_no_tmux() {
+    let server = FakeServer::start(true);
+    let dir = tempfile::tempdir().unwrap();
+    let known_hosts = known_hosts_with(&server, dir.path());
+    let session = SshSession::connect(
+        server
+            .config("secret", &known_hosts)
+            .with_tmux_session("scampi-1"),
+    )
+    .unwrap();
+    assert!(
+        wait_for(&session, STATUS_CONNECTED),
+        "error={:?}",
+        session.error()
+    );
+    assert!(!session.uses_tmux());
 }
 
 #[test]
