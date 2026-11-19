@@ -16,3 +16,6 @@ russh = "0.63"
 serde.workspace = true
 sha2 = "0.10"
 tokio = { version = "1", features = ["rt", "net", "sync", "time"] }
+
+[dev-dependencies]
+tokio = { version = "1", features = ["macros", "rt", "sync", "test-util", "time"] }

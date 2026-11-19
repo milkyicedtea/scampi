@@ -16,6 +16,8 @@ const VPN_PREFIXES: &[&str] = &[
     "tun", "tap", "wg", "ppp", "ovpn", "proton", "nordlynx", "ipsec", "vti",
 ];
 const TAILSCALE_PREFIX: &str = "tailscale";
+/// `ip` answers in milliseconds; a hung one must not stall the caller for long.
+const IP_COMMAND_TIMEOUT: Duration = Duration::from_secs(2);
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct Iface {
@@ -677,17 +679,16 @@ fn parse_ifconfig(text: &str) -> Vec<Iface> {
 pub fn collect_netinfo() -> NetInfo {
     #[cfg(target_os = "linux")]
     {
-        let addr = Command::new("ip").args(["-j", "addr"]).output();
-        let route = Command::new("ip")
-            .args(["-j", "route", "show", "default"])
-            .output();
+        let addr =
+            run_command_with_timeout(Command::new("ip").args(["-j", "addr"]), IP_COMMAND_TIMEOUT);
+        let route = run_command_with_timeout(
+            Command::new("ip").args(["-j", "route", "show", "default"]),
+            IP_COMMAND_TIMEOUT,
+        );
         let addr_json = addr
-            .ok()
             .filter(|output| output.status.success())
             .map(|output| String::from_utf8_lossy(&output.stdout).into_owned());
-        let route_json = route
-            .ok()
-            .map(|output| String::from_utf8_lossy(&output.stdout).into_owned());
+        let route_json = route.map(|output| String::from_utf8_lossy(&output.stdout).into_owned());
         collect_netinfo_from(
             NetPlatform::Linux,
             addr_json.as_deref(),
@@ -803,5 +804,29 @@ mod tests {
         assert_eq!(info.lan.unwrap().gateway.as_deref(), Some("192.168.1.1"));
         assert_eq!(info.vpn.unwrap().name, "tun0");
         assert!(info.via_vpn);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn hung_command_is_killed_at_the_timeout() {
+        let started = std::time::Instant::now();
+        let output = run_command_with_timeout(
+            Command::new("sh").args(["-c", "exec sleep 5"]),
+            Duration::from_millis(200),
+        );
+        assert!(output.is_none());
+        assert!(started.elapsed() < Duration::from_secs(2));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn fast_command_returns_its_output() {
+        let output = run_command_with_timeout(
+            Command::new("sh").args(["-c", "printf ok"]),
+            Duration::from_secs(2),
+        )
+        .unwrap();
+        assert!(output.status.success());
+        assert_eq!(output.stdout, b"ok");
     }
 }
