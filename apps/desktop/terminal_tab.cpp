@@ -533,6 +533,13 @@ TerminalTab::~TerminalTab() {
 
 void TerminalTab::start() const { m_terminal->start(); }
 
+void TerminalTab::startShell(ScampiSsh *parent, const QString &directory) {
+    m_childShell = true;
+    m_terminal->startShell(parent, directory);
+    // A shell that could not even start does not depend on its parent.
+    m_parentSession = m_terminal->sshHandle() != nullptr ? parent : nullptr;
+}
+
 void TerminalTab::retryWithPassphrase(const QString &passphrase, const bool jumpHost) const {
     m_terminal->retryWithPassphrase(passphrase, jumpHost);
 }
@@ -546,6 +553,12 @@ bool TerminalTab::isConnected() const { return m_terminal->isConnected(); }
 qint64 TerminalTab::sessionStartedAt() const { return m_terminal->sessionStartedAt(); }
 
 ScampiSsh *TerminalTab::sshHandle() const { return m_terminal->sshHandle(); }
+
+bool TerminalTab::isChildShell() const { return m_childShell; }
+
+ScampiSsh *TerminalTab::parentSession() const { return m_parentSession; }
+
+void TerminalTab::detachParentSession() { m_parentSession = nullptr; }
 
 void TerminalTab::setConnectionGroup(const QString &group) const { m_infoBar->setGroup(group); }
 

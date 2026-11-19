@@ -62,13 +62,18 @@ private:
     bool connectionCredentials(const ConnectionRecord &connection, QString *password, JumpHostRecord *jump,
                                QString *passphrase);
     bool promoteSftpOnlySession(qint64 id);
-    void addTerminalTab(TerminalTab *terminal, const ConnectionRecord &connection);
+    // `directory` marks a child shell: its title gets the remote path.
+    void addTerminalTab(TerminalTab *terminal, const ConnectionRecord &connection, const QString &directory = {});
     void attachTerminalHandlers(TerminalTab *terminal, qint64 id);
+    void attachChildTerminalHandlers(TerminalTab *terminal, qint64 id);
     void attachSftpSessionHandlers(TerminalTab *terminal, qint64 id, const QString &name, bool openBrowserOnConnect);
-    bool hasSftpBrowser(const ScampiSsh *session) const;
+    // SFTP browsers and live child terminals keep a session's owner alive.
+    bool hasSessionDependents(const ScampiSsh *session) const;
     bool demoteTerminalToSftp(TerminalTab *terminal);
     void showSftpTab(ScampiSsh *session, const QString &name);
+    void openRemoteTerminal(ScampiSsh *session, const QString &remotePath);
     void closeSftpOnlySession(TerminalTab *terminal);
+    void closeUnusedSftpOwner(ScampiSsh *session);
     [[nodiscard]] bool hasConnectedSession(qint64 id) const;
     void openTunnelDialog();
     void openBitwardenDialog();
@@ -79,7 +84,9 @@ private:
     void showToast(const QString &message, ToastKind kind = ToastKind::Info);
     void dismissError(qint64 id);
     void toggleTailscale();
-    void closeSftpForSession(const ScampiSsh *session) const;
+    // The session's owner is going away: close its SFTP browsers and detach
+    // its child terminals (their shells end with the connection).
+    void endSessionDependents(const ScampiSsh *session) const;
     void deleteConnection(qint64 id);
     void duplicateConnection(qint64 id);
     void setConnectionPinned(qint64 id, bool pinned);
@@ -104,7 +111,8 @@ private:
     ConnectionListWidget *m_sidebar = nullptr;
     QTabWidget *m_tabs = nullptr;
     // SFTP-only connections have no terminal tab: the hidden TerminalTab keeps
-    // the SSH session alive and is owned by its SFTP browser tabs.
+    // the SSH session alive and is owned by its SFTP browser tabs and the child
+    // terminals (TerminalTab::startShell) running on its connection.
     QHash<qint64, TerminalTab *> m_sftpConnecting;
     QHash<ScampiSsh *, TerminalTab *> m_sftpOnlySessions;
     QSplitter *m_splitter = nullptr;

@@ -31,6 +31,10 @@ public:
     ~TerminalWidget() override;
 
     void start();
+    // Opens a new shell channel on `parent`'s authenticated connection,
+    // starting in `directory` (empty = remote default). Host-key and
+    // passphrase prompts do not apply: the parent already authenticated.
+    void startShell(ScampiSsh *parent, const QString &directory);
     void retryWithPassphrase(const QString &passphrase, bool jumpHost);
     void cancelPassphrasePrompt();
     [[nodiscard]] qint64 connectionId() const;
@@ -117,6 +121,7 @@ private:
     QString m_status;
     bool m_running = false;
     bool m_connected = false;
+    bool m_childShell = false;
     qint64 m_sessionStartedAt = 0;
     QPoint m_selectionStart{-1, -1};
     QPoint m_selectionEnd{-1, -1};

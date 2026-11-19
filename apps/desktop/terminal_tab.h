@@ -20,12 +20,21 @@ public:
     ~TerminalTab() override;
 
     void start() const;
+    // Starts a child shell on `parent`'s authenticated connection instead of
+    // connecting with start(); the tab owns the child handle.
+    void startShell(ScampiSsh *parent, const QString &directory);
     void retryWithPassphrase(const QString &passphrase, bool jumpHost) const;
     void cancelPassphrasePrompt() const;
     [[nodiscard]] qint64 connectionId() const;
     [[nodiscard]] bool isConnected() const;
     [[nodiscard]] qint64 sessionStartedAt() const;
     [[nodiscard]] ScampiSsh *sshHandle() const;
+    // True for tabs started with startShell().
+    [[nodiscard]] bool isChildShell() const;
+    // Handle of the connection a child shell runs on; null for regular tabs
+    // and once the owner detaches it (the parent handle is about to be freed).
+    [[nodiscard]] ScampiSsh *parentSession() const;
+    void detachParentSession();
     // Group shown in the info bar as "group  /  name  (host)".
     void setConnectionGroup(const QString &group) const;
     void setTerminalOptions(const TerminalOptions &options) const;
@@ -58,6 +67,8 @@ private:
     QVector<QFutureWatcherBase *> m_watchers;
     Palette m_palette;
     bool m_statsFetching = false;
+    ScampiSsh *m_parentSession = nullptr;
+    bool m_childShell = false;
     qint64 m_netPrevRx = -1;
     qint64 m_netPrevTx = -1;
 };

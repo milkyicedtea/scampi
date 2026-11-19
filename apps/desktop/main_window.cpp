@@ -760,7 +760,31 @@ void MainWindow::attachTerminalHandlers(TerminalTab *terminal, qint64 id) {
     });
 }
 
-void MainWindow::addTerminalTab(TerminalTab *terminal, const ConnectionRecord &connection) {
+void MainWindow::attachChildTerminalHandlers(TerminalTab *terminal, const qint64 id) {
+    connect(terminal, &TerminalTab::notification, this, [this](const QString &message, const bool error) {
+        showToast(message, error ? ToastKind::Error : ToastKind::Info);
+    });
+    // A child shell failing says nothing about the connection: no last-error
+    // badge, no host-key or passphrase flow.
+    connect(terminal, &TerminalTab::connectionFailed, this,
+            [this](qint64, const QString &message) { showToast(message, ToastKind::Error); });
+    connect(terminal, &TerminalTab::sessionEnded, this, [this, terminal](const QString &reason) {
+        m_statusLabel->setText(reason);
+        // An ended child no longer keeps a hidden owner alive.
+        ScampiSsh *parent = terminal->parentSession();
+        terminal->detachParentSession();
+        closeUnusedSftpOwner(parent);
+    });
+    connect(terminal, &TerminalTab::connectionStateChanged, this, [this, id, terminal](const bool connected) {
+        if (const int tabIndex = m_tabs->indexOf(terminal); tabIndex >= 0) {
+            m_tabs->tabBar()->setTabData(tabIndex, connected);
+            m_tabs->tabBar()->update();
+        }
+        m_sidebar->setConnectionStatus(id, connected || hasConnectedSession(id));
+    });
+}
+
+void MainWindow::addTerminalTab(TerminalTab *terminal, const ConnectionRecord &connection, const QString &directory) {
     QString title = connection.name;
     for (const GroupRecord &group : std::as_const(m_snapshot.groups)) {
         if (group.id == connection.group) {
@@ -768,6 +792,9 @@ void MainWindow::addTerminalTab(TerminalTab *terminal, const ConnectionRecord &c
             terminal->setConnectionGroup(group.name);
             break;
         }
+    }
+    if (!directory.isEmpty()) {
+        title = QStringLiteral("%1 — %2").arg(title, directory);
     }
     const bool connected = terminal->isConnected();
     const int index = m_tabs->addTab(terminal, title);
@@ -886,9 +913,11 @@ void MainWindow::disconnectCurrent() {
         closeTab(index);
         return;
     }
-    closeSftpForSession(terminal->sshHandle());
+    endSessionDependents(terminal->sshHandle());
+    ScampiSsh *parent = terminal->parentSession();
     m_tabs->removeTab(index);
     terminal->deleteLater();
+    closeUnusedSftpOwner(parent);
     refreshDashboardSessions();
 }
 
@@ -897,16 +926,15 @@ void MainWindow::closeTab(const int index) {
         return;
     }
     QWidget *widget = m_tabs->widget(index);
-    ScampiSsh *sftpOnlySession = nullptr;
-    TerminalTab *sftpOwner = nullptr;
+    ScampiSsh *ownerSession = nullptr;
     if (auto *terminal = qobject_cast<TerminalTab *>(widget)) {
         if (demoteTerminalToSftp(terminal)) {
             return;
         }
-        closeSftpForSession(terminal->sshHandle());
+        ownerSession = terminal->parentSession();
+        endSessionDependents(terminal->sshHandle());
     } else if (const auto *browser = qobject_cast<SftpBrowserWidget *>(widget)) {
-        sftpOnlySession = browser->sshHandle();
-        sftpOwner = m_sftpOnlySessions.value(sftpOnlySession, nullptr);
+        ownerSession = browser->sshHandle();
     } else if (auto *rdp = qobject_cast<RDPWidget *>(widget)) {
         QObject::disconnect(rdp, nullptr, this, nullptr);
         rdp->disconnectSession();
@@ -914,20 +942,7 @@ void MainWindow::closeTab(const int index) {
     }
     m_tabs->removeTab(index);
     widget->deleteLater();
-    if (sftpOwner != nullptr) {
-        // The hidden session ends with its last SFTP browser.
-        bool otherBrowser = false;
-        for (int i = 1; i < m_tabs->count(); ++i) {
-            if (const auto *browser = qobject_cast<SftpBrowserWidget *>(m_tabs->widget(i));
-                browser != nullptr && browser->sshHandle() == sftpOnlySession) {
-                otherBrowser = true;
-                break;
-            }
-        }
-        if (!otherBrowser) {
-            closeSftpOnlySession(sftpOwner);
-        }
-    }
+    closeUnusedSftpOwner(ownerSession);
     refreshDashboardSessions();
 }
 
@@ -1180,6 +1195,8 @@ void MainWindow::showSftpTab(ScampiSsh *session, const QString &name) {
     connect(browser, &SftpBrowserWidget::statusMessage, this, [this](const QString &message, const bool error) {
         showToast(message, error ? ToastKind::Error : ToastKind::Info);
     });
+    connect(browser, &SftpBrowserWidget::remoteTerminalRequested, this,
+            [this, browser](const QString &remotePath) { openRemoteTerminal(browser->sshHandle(), remotePath); });
     connect(browser, &SftpBrowserWidget::mirrorSearchChanged, this, [this, browser](const bool enabled) {
         m_settings.sftpMirrorSearch = enabled;
         saveSettings(QJsonObject{{QStringLiteral("sftp_mirror_search"), enabled}});
@@ -1193,6 +1210,29 @@ void MainWindow::showSftpTab(ScampiSsh *session, const QString &name) {
     });
     const int index = m_tabs->addTab(browser, title);
     m_tabs->setCurrentIndex(index);
+}
+
+void MainWindow::openRemoteTerminal(ScampiSsh *session, const QString &remotePath) {
+    // The owner is the connection's root shell: a visible terminal tab or the
+    // hidden SFTP-only owner. The new shell reuses its authenticated session.
+    const TerminalTab *owner = m_sftpOnlySessions.value(session, nullptr);
+    for (int i = 1; owner == nullptr && i < m_tabs->count(); ++i) {
+        if (const auto *terminal = qobject_cast<TerminalTab *>(m_tabs->widget(i));
+            terminal != nullptr && !terminal->isChildShell() && terminal->sshHandle() == session) {
+            owner = terminal;
+        }
+    }
+    const ConnectionRecord *connection =
+        session != nullptr && owner != nullptr ? findConnection(owner->connectionId()) : nullptr;
+    if (connection == nullptr) {
+        showToast(QStringLiteral("Nessuna sessione SSH attiva per aprire il terminale."), ToastKind::Error);
+        return;
+    }
+    auto *terminal = new TerminalTab(*connection, QString(), QString(), JumpHostRecord(), m_palette, m_tabs);
+    attachChildTerminalHandlers(terminal, connection->id);
+    addTerminalTab(terminal, *connection, remotePath);
+    terminal->startShell(session, remotePath);
+    m_statusLabel->setText(QStringLiteral("Apertura terminale su %1…").arg(connection->host));
 }
 
 bool MainWindow::hasConnectedSession(qint64 id) const {
@@ -1228,7 +1268,7 @@ void MainWindow::closeSftpOnlySession(TerminalTab *terminal) {
         }
     }
     if (session != nullptr) {
-        closeSftpForSession(session);
+        endSessionDependents(session);
     }
     terminal->deleteLater();
     if (!hasConnectedSession(id)) {
@@ -1237,7 +1277,7 @@ void MainWindow::closeSftpOnlySession(TerminalTab *terminal) {
     }
 }
 
-bool MainWindow::hasSftpBrowser(const ScampiSsh *session) const {
+bool MainWindow::hasSessionDependents(const ScampiSsh *session) const {
     if (session == nullptr) {
         return false;
     }
@@ -1246,21 +1286,34 @@ bool MainWindow::hasSftpBrowser(const ScampiSsh *session) const {
             browser != nullptr && browser->sshHandle() == session) {
             return true;
         }
+        if (const auto *terminal = qobject_cast<TerminalTab *>(m_tabs->widget(i));
+            terminal != nullptr && terminal->parentSession() == session) {
+            return true;
+        }
     }
     return false;
 }
 
+void MainWindow::closeUnusedSftpOwner(ScampiSsh *session) {
+    // A hidden owner ends with its last SFTP browser or child terminal.
+    if (TerminalTab *owner = m_sftpOnlySessions.value(session, nullptr);
+        owner != nullptr && !hasSessionDependents(session)) {
+        closeSftpOnlySession(owner);
+    }
+}
+
 bool MainWindow::demoteTerminalToSftp(TerminalTab *terminal) {
     ScampiSsh *session = terminal != nullptr ? terminal->sshHandle() : nullptr;
-    if (session == nullptr || !terminal->isConnected() || !hasSftpBrowser(session)) {
+    // Child shells never become hidden owners: nothing can depend on them.
+    if (session == nullptr || terminal->isChildShell() || !terminal->isConnected() || !hasSessionDependents(session)) {
         return false;
     }
     const int index = m_tabs->indexOf(terminal);
     if (index < 0) {
         return false;
     }
-    // Closing the terminal tab must not kill the session its SFTP tabs use:
-    // keep it as a hidden SFTP-only owner until the last browser closes.
+    // Closing the terminal tab must not kill the session its SFTP tabs and
+    // child terminals use: keep it as a hidden owner until the last one closes.
     QObject::disconnect(terminal, nullptr, this, nullptr);
     m_tabs->removeTab(index);
     terminal->hide();
@@ -1326,10 +1379,12 @@ void MainWindow::openSftp(const qint64 id) {
         return;
     }
 
-    // Reuse a terminal that is already connected, as before.
+    // Reuse a root terminal that is already connected, as before; child shells
+    // share their parent's connection, which owns the browser instead.
     for (int i = 1; i < m_tabs->count(); ++i) {
         if (const auto *terminal = qobject_cast<TerminalTab *>(m_tabs->widget(i)); terminal != nullptr &&
-            terminal->connectionId() == id && terminal->sshHandle() != nullptr && terminal->isConnected()) {
+            !terminal->isChildShell() && terminal->connectionId() == id && terminal->sshHandle() != nullptr &&
+            terminal->isConnected()) {
             showSftpTab(terminal->sshHandle(), name);
             return;
         }
@@ -1517,13 +1572,19 @@ void MainWindow::openTunnelDialog() {
     dialog.exec();
 }
 
-void MainWindow::closeSftpForSession(const ScampiSsh *session) const {
+void MainWindow::endSessionDependents(const ScampiSsh *session) const {
     if (session == nullptr) {
         return;
     }
     for (int i = m_tabs->count() - 1; i >= 1; --i) {
-        if (const auto *browser = qobject_cast<SftpBrowserWidget *>(m_tabs->widget(i));
-            browser != nullptr && browser->sshHandle() == session) {
+        QWidget *widget = m_tabs->widget(i);
+        if (auto *terminal = qobject_cast<TerminalTab *>(widget);
+            terminal != nullptr && terminal->parentSession() == session) {
+            // The child's shell ends with the connection; its tab stays like
+            // any ended session, but must not keep the freed handle.
+            terminal->detachParentSession();
+        } else if (const auto *browser = qobject_cast<SftpBrowserWidget *>(widget);
+                   browser != nullptr && browser->sshHandle() == session) {
             m_tabs->removeTab(i);
             delete browser;
         }
@@ -1534,7 +1595,7 @@ void MainWindow::closeTabsForConnection(const qint64 id) {
     for (int i = m_tabs->count() - 1; i >= 1; --i) {
         if (const auto *terminal = qobject_cast<TerminalTab *>(m_tabs->widget(i));
             terminal != nullptr && terminal->connectionId() == id) {
-            closeSftpForSession(terminal->sshHandle());
+            endSessionDependents(terminal->sshHandle());
             m_tabs->removeTab(i);
             delete terminal;
             continue;
@@ -1566,7 +1627,8 @@ int MainWindow::activeSessionCount() const {
     int count = 0;
     for (int i = 1; i < m_tabs->count(); ++i) {
         if (const auto *terminal = qobject_cast<TerminalTab *>(m_tabs->widget(i))) {
-            if (terminal->isConnected()) {
+            // Child shells share their parent's connection: not a new session.
+            if (terminal->isConnected() && !terminal->isChildShell()) {
                 count++;
             }
         } else if (const auto *rdp = qobject_cast<RDPWidget *>(m_tabs->widget(i)); rdp != nullptr && rdp->isRunning()) {
@@ -1847,7 +1909,7 @@ void MainWindow::refreshDashboardSessions() const {
     QVector<SessionInfo> sessions;
     for (int i = 1; i < m_tabs->count(); ++i) {
         if (const auto *terminal = qobject_cast<TerminalTab *>(m_tabs->widget(i))) {
-            if (terminal->isConnected()) {
+            if (terminal->isConnected() && !terminal->isChildShell()) {
                 sessions.append(SessionInfo{
                     .connectionId = terminal->connectionId(),
                     .startedAt = terminal->sessionStartedAt(),
@@ -1868,7 +1930,7 @@ void MainWindow::updateSessionStatus() const {
     int rdp = 0;
     for (int i = 1; i < m_tabs->count(); ++i) {
         if (const auto *terminal = qobject_cast<TerminalTab *>(m_tabs->widget(i))) {
-            if (terminal->isConnected()) {
+            if (terminal->isConnected() && !terminal->isChildShell()) {
                 ++ssh;
             }
         } else if (const auto *widget = qobject_cast<RDPWidget *>(m_tabs->widget(i));
@@ -1907,7 +1969,7 @@ void MainWindow::closeEvent(QCloseEvent *event) {
     saveLastSession();
     for (int i = 1; i < m_tabs->count(); ++i) {
         if (const auto *terminal = qobject_cast<TerminalTab *>(m_tabs->widget(i))) {
-            closeSftpForSession(terminal->sshHandle());
+            endSessionDependents(terminal->sshHandle());
         }
     }
     m_sftpConnecting.clear();

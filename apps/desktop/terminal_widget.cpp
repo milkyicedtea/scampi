@@ -462,6 +462,26 @@ void TerminalWidget::start() {
     update();
 }
 
+void TerminalWidget::startShell(ScampiSsh *parent, const QString &directory) {
+    m_childShell = true;
+    resizeTerminal();
+    m_status = QStringLiteral("Apertura terminale su %1…").arg(m_connection.host);
+    m_lastError.clear();
+    if (m_ssh != nullptr) {
+        scampi_ssh_free(m_ssh);
+        m_ssh = nullptr;
+    }
+    m_ssh = sshOpenShell(parent, m_terminalSize.width(), m_terminalSize.height(), directory);
+    if (m_ssh == nullptr) {
+        m_status = QStringLiteral("Impossibile aprire il terminale sulla sessione SSH.");
+        m_running = false;
+        update();
+        return;
+    }
+    m_running = true;
+    update();
+}
+
 void TerminalWidget::poll() {
     if (!m_running || m_ssh == nullptr) {
         return;
@@ -499,10 +519,12 @@ void TerminalWidget::poll() {
             m_sessionStartedAt = 0;
             emit connectionStateChanged(false);
         }
-        if (maybeTrustHostKey(error)) {
+        // A child shell reuses an authenticated connection: host-key and
+        // passphrase recovery belong to the parent.
+        if (!m_childShell && maybeTrustHostKey(error)) {
             return;
         }
-        if (sshErrorKind(m_ssh) == SCAMPI_SSH_ERROR_PASSPHRASE) {
+        if (!m_childShell && sshErrorKind(m_ssh) == SCAMPI_SSH_ERROR_PASSPHRASE) {
             bool jumpHost = false;
             if (const QString keyPath = failedPassphraseKeyPath(error, &jumpHost); !keyPath.isEmpty()) {
                 m_status = QStringLiteral("Passphrase richiesta per %1…").arg(QFileInfo(keyPath).fileName());
