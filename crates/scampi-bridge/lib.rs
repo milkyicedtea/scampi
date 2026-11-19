@@ -103,6 +103,7 @@ struct SettingsPatch {
     ssh_keepalive_seconds: Option<u32>,
     ssh_legacy_algorithms: Option<bool>,
     ssh_legacy_tmux: Option<bool>,
+    sftp_mirror_search: Option<bool>,
     sidebar_collapsed_groups: Option<Vec<i64>>,
     managed_keys: Option<Vec<String>>,
     saved_tunnels: Option<Vec<SavedTunnel>>,
@@ -430,6 +431,9 @@ pub extern "C" fn scampi_settings_patch(patch_json: *const c_char) -> i32 {
     }
     if let Some(value) = patch.ssh_legacy_tmux {
         settings.ssh_legacy_tmux = value;
+    }
+    if let Some(value) = patch.sftp_mirror_search {
+        settings.sftp_mirror_search = value;
     }
     if let Some(value) = patch.sidebar_collapsed_groups {
         settings.sidebar_collapsed_groups = value;

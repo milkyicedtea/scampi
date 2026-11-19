@@ -229,6 +229,7 @@ SettingsRecord loadSettings() {
     record.sshKeepaliveSeconds = static_cast<int>(integer(settings, "ssh_keepalive_seconds", 30));
     record.sshLegacyAlgorithms = boolean(settings, "ssh_legacy_algorithms");
     record.sshLegacyTmux = boolean(settings, "ssh_legacy_tmux");
+    record.sftpMirrorSearch = boolean(settings, "sftp_mirror_search");
 
     for (const QJsonArray savedTunnels = settings.value(QStringLiteral("saved_tunnels")).toArray();
          const auto &value : savedTunnels) {

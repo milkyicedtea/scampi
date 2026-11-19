@@ -68,6 +68,8 @@ pub struct Settings {
     pub ssh_keepalive_seconds: u32,
     pub ssh_legacy_algorithms: bool,
     pub ssh_legacy_tmux: bool,
+    /// SFTP browser: typing in one pane's filter also filters the other pane.
+    pub sftp_mirror_search: bool,
     pub sidebar_collapsed_groups: Vec<i64>,
     pub managed_keys: Vec<String>,
     pub saved_tunnels: Vec<SavedTunnel>,
@@ -92,6 +94,7 @@ impl Default for Settings {
             ssh_keepalive_seconds: 30,
             ssh_legacy_algorithms: false,
             ssh_legacy_tmux: false,
+            sftp_mirror_search: false,
             sidebar_collapsed_groups: Vec::new(),
             managed_keys: Vec::new(),
             saved_tunnels: Vec::new(),

@@ -113,6 +113,7 @@ struct SettingsRecord {
     int sshKeepaliveSeconds = 30;
     bool sshLegacyAlgorithms = false;
     bool sshLegacyTmux = false;
+    bool sftpMirrorSearch = false;
     QVector<qint64> collapsedGroups;
     QVector<SavedTunnelRecord> savedTunnels;
 };
