@@ -177,6 +177,32 @@ emitted by some CLI versions. Mutating commands (`tailscale up/down`) are invoke
 directly; operator permission is required, and no `sudo`/`pkexec` prompt is
 performed by Scampi.
 
+Network info runs `ip -j addr`, `ip -j route show default` (2 s timeout each)
+and the Tailscale status (local API, then the CLI, 5 s timeout each). The UI
+thread never waits for it: `MainWindow::refreshNetwork()` starts one
+`QtConcurrent` fetch and, while that runs, queues at most one more. Callers are
+the constructor, a 10 s timer, `ip monitor` events (250 ms debounce), the
+dashboard refresh button and Tailscale up/down. The first result never shows a
+toast and never restarts reachability (the snapshot load already started a
+round); later results restart it when the LAN/VPN changes.
+
+## Startup and the UI thread
+
+Rule: nothing that spawns a process or waits on a socket runs on the UI thread.
+Before `show()` the window only reads settings (`config.toml`), builds widgets,
+applies the theme and loads the snapshot from SQLite; the network fetch starts
+on a worker and the reachability checker runs on its own thread
+(`scampi-reachability`). Measurements and the decisions taken from them are in
+`plans/features/startup-perf-progress.md`.
+
+Reachability: at most one round of checks is in flight (8 concurrent, 4 s
+timeout each, every 20 s). A periodic tick while a round still runs is skipped.
+A new target set (`update`) aborts the running round, starts the new one at
+once and restarts the 20 s schedule from there. Every `update` bumps a
+generation and `poll` drops events from older ones, so a slow result can never
+overwrite a newer status. The sidebar applies one poll's events in one pass and
+ignores repeated statuses.
+
 ## Testing layers
 
 | Layer | Command |

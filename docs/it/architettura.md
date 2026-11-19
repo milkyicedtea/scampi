@@ -176,6 +176,33 @@ oggetto emessi da alcune versioni della CLI. I comandi `tailscale up/down` sono
 invocati direttamente: servono permessi operator e Scampi non esegue `sudo` o
 `pkexec`.
 
+Le informazioni di rete eseguono `ip -j addr`, `ip -j route show default`
+(timeout 2 s ciascuno) e lo stato Tailscale (API locale, poi la CLI, timeout 5 s
+ciascuno). Il thread UI non le attende mai: `MainWindow::refreshNetwork()` avvia
+una lettura `QtConcurrent` e, mentre è in corso, ne accoda al massimo un'altra.
+La chiamano il costruttore, un timer di 10 s, gli eventi di `ip monitor`
+(debounce 250 ms), il pulsante aggiorna della dashboard e Tailscale up/down. Il
+primo risultato non mostra toast e non riavvia la raggiungibilità (il
+caricamento dello snapshot ha già avviato un giro); i successivi la riavviano
+quando cambia la LAN/VPN.
+
+## Avvio e thread UI
+
+Regola: nulla che avvii un processo o attenda un socket gira sul thread UI.
+Prima di `show()` la finestra legge solo le impostazioni (`config.toml`), crea i
+widget, applica il tema e carica lo snapshot da SQLite; la lettura di rete parte
+su un worker e il controllo di raggiungibilità gira nel proprio thread
+(`scampi-reachability`). Misure e decisioni prese sono in
+`plans/features/startup-perf-progress.md`.
+
+Raggiungibilità: al massimo un giro di controlli alla volta (8 in parallelo,
+timeout 4 s ciascuno, ogni 20 s). Un tick periodico mentre un giro è ancora in
+corso viene saltato. Un nuovo insieme di target (`update`) interrompe il giro in
+corso, avvia subito il nuovo e fa ripartire da lì i 20 s. Ogni `update`
+incrementa una generazione e `poll` scarta gli eventi delle precedenti, così un
+risultato lento non sovrascrive mai uno stato più recente. La barra laterale
+applica gli eventi di un poll in un solo passaggio e ignora gli stati ripetuti.
+
 ## Livelli di test
 
 | Livello | Comando |

@@ -1,137 +1,252 @@
-# Startup — window before blocking bridge work
+# Startup and periodic work — no blocking on the UI thread
 
 Source: Remmona commit `72792bd` (`perf(startup): finestra prima del lavoro
-pesante, prefetch dei file, sidebar senza query inutili`). Only part of that
-commit transfers: the interpreter import graph, the 200 MB WebEngine load and
-the GIL contention do not exist here. See "Out of scope" for what is
-deliberately not ported.
+pesante, prefetch dei file, sidebar senza query inutili`), reviewed twice
+(the second time against measurements). Only part of that
+commit transfers: the Python import graph, the 200 MB WebEngine load and GIL
+contention do not exist here. See "Out of scope".
+
+Measured on 2026-11-19 (`scampi --smoke-test`, offscreen, empty DB, temp XDG
+dirs, warm cache): the whole constructor path to exit is ~150 ms, of which
+~40 ms is process + Qt startup before `MainWindow` and ~10 ms is
+`networkInfo()` (strace 190.5 → 200.9 ms). With an `ip` stub that sleeps 2 s
+the same run takes 4.2 s: both `ip` calls are sequential and unbounded. The
+problem worth fixing is therefore unbounded blocking on the UI thread — at
+startup *and* every 10 s — not the warm-path milliseconds.
+
+Phases 1–3 are unconditional and ordered by risk/independence. Phases 4–6 are
+gated on Phase 0 numbers.
 
 ## Phase 0 — baseline (measure first)
 
-- [ ] Add throwaway `SCAMPI_STARTUP_TIMING` instrumentation: `QElapsedTimer`
-      started at the top of `main.cpp`, logged at `window.show()` and at the
-      first `MainWindow::paintEvent`. `qWarning` is the existing C++ precedent
-      (`apps/desktop/terminal_schemes.cpp:24`).
-- [ ] Record warm and cold (page cache evicted from the binary and its Qt
-      libraries) numbers plus the connection count (`scampi-cli list`) in
-      `startup-perf-progress.md`.
-- [ ] Remove the instrumentation once the table is recorded; it must not ship.
+- [x] Throwaway `SCAMPI_STARTUP_TIMING` instrumentation, one `QElapsedTimer`
+      started at the top of `main()`, `qWarning` (precedent:
+      `apps/desktop/terminal_schemes.cpp:24`) at these checkpoints:
+      `QApplication` constructed, fonts registered, `installCrashReporter`
+      done, and inside `MainWindow::MainWindow` after `loadSettings`,
+      `setupUi`, `setupMenus`, `setupStatusBar`, `applyTheme`,
+      `refreshNetwork`; then after `loadSnapshot()`, after `show()`, and at
+      the first `QEvent::Paint` seen by an event filter installed on the
+      window from `main.cpp` (no `paintEvent` override).
+- [x] Also time one `DashboardWidget::rebuild()` and one
+      `ConnectionListWidget::setReachability()` (gates Phase 4 and Phase 3's
+      batching value).
+- [x] Agent: offscreen numbers via `--smoke-test` with an empty DB and with a
+      synthetic DB of ~60 connections in ~15 groups (Remmona's size), warm
+      and cold. Cold = `os.posix_fadvise(fd, 0, 0, POSIX_FADV_DONTNEED)` on
+      the binary and every library from `ldd build/apps/desktop/scampi` plus
+      `plugins/platforms`, as Remmona did.
+- [ ] Developer: the same checkpoints on the real Wayland session (agents must
+      not start the app on a display; see AGENTS.md), with the real DB
+      (`scampi-cli list` for the count).
+- [x] Record everything in `startup-perf-progress.md`, then remove the
+      instrumentation; it must not ship. Kept as
+      `startup-perf-timing.patch` (applies to the final code) for the
+      developer step above.
 
-Acceptance: baseline table exists and the numbers decide whether Phase 3 and
-Phase 4 are worth executing (they are conditional).
+Acceptance: the table shows the per-step split of the constructor, the
+`rebuild()`/`setReachability()` costs, and the real-display show → first-paint
+delay. Phases 4–6 are decided from it.
 
-## Phase 1 — no subprocess or IPC before `show()`
+## Phase 1 — Rust: bounded subprocesses, bounded reachability rounds
+
+Files: `crates/scampi-network/lib.rs`, `crates/scampi-reachability/lib.rs`.
+Independent of the UI; can land first.
+
+### 1a — `ip` with a timeout
+
+`collect_netinfo()` (`scampi-network/lib.rs:677-683`) runs `ip -j addr` and
+`ip -j route show default` with `Command::output()`: no timeout, so a hung
+`ip` blocks forever (not "~10 s" — only the Tailscale steps are bounded).
+
+- [x] Run both through the existing `run_command_with_timeout` with a 2 s
+      timeout each. Keep the current semantics: `addr` requires a successful
+      exit, `route` does not.
+- [x] Test: `run_command_with_timeout` on `sh -c 'sleep 5'` with 200 ms returns
+      `None` in well under 1 s and leaves no child (the function already
+      kills and reaps; this pins it). No `PATH` mutation in Rust tests
+      (edition 2024 `set_var` is `unsafe` and races parallel tests).
+
+### 1b — one round at a time, `Update` restarts the schedule
+
+`run()`/`spawn_checks()` (`scampi-reachability/lib.rs:104-153`) fire-and-forget
+one `tokio::spawn` per target on every 20 s tick. Throughput is bounded by
+`MAX_CONCURRENT = 8` and `CHECK_TIMEOUT = 4 s`: at most 8 × 20 / 4 = 40
+timing-out targets per cycle. Above that (e.g. 62 connections with the VPN
+down) ~22 tasks per cycle accumulate without bound, statuses get
+progressively staler and memory grows. Separately, `tokio::time::interval`
+ticks immediately and is not reset by `Update`, so an `Update` followed by a
+tick in the same or next `select!` turn runs two full rounds back to back —
+the same "every host checked twice" bug Remmona fixed with `check_now=False`,
+here as a race (startup if the first `Update` is already queued when the
+worker starts; any network change shortly before a tick).
+
+- [x] Keep the in-flight round in a `JoinSet`. On tick: reap finished tasks
+      (`try_join_next`); if the round is still running, skip the tick.
+- [x] On `Update`: `abort_all()` the current round (aborted tasks drop their
+      semaphore permits), start the new round immediately, then
+      `interval.reset()` so the next periodic round is a full
+      `POLL_INTERVAL` later. ~~Consume the interval's immediate first tick at
+      startup~~: not needed, `reset()` also discards the pending immediate
+      tick (verified: removing the extra `tick().await` keeps the test green,
+      removing `reset()` fails it).
+- [x] Generation: `Reachability::update` bumps an `AtomicU64`; tasks send
+      `(generation, Event)`; `Reachability::poll` drops events older than the
+      current generation. Events that were already in the channel when the
+      target set changed can then never overwrite fresh statuses. The public
+      `Event`/FFI JSON shape does not change.
+- [x] Make the scheduler testable: parametrize the round runner over a checker
+      (`Fn(Target) -> impl Future<Output = String>`), production passes the
+      existing `check_tcp`/`check_ssh` dispatch.
+- [x] Tests with `tokio::time::pause()` and a fake checker:
+      - a checker that never completes: ticks during the round spawn no new
+        checks (call count stays at `targets.len()`);
+      - `Update` while 8 hung checks hold every permit: the new round still
+        completes (permits released by abort) and only new-generation events
+        come out of `poll`;
+      - after `Update`, exactly one round runs in the first
+        `POLL_INTERVAL - 1 s`;
+      - existing `fingerprint_classification` /
+        `refused_tcp_target_is_unreachable` keep passing.
+
+Acceptance: never more than one round in flight; a round can never be
+overwritten by an older one; `just test`, `just lint`.
+
+## Phase 2 — `networkInfo()` off the UI thread (startup and periodic)
 
 Files: `apps/desktop/main_window.cpp`, `apps/desktop/main_window.h`,
 `apps/desktop/tests/ui_tests.cpp`.
 
-Today `refreshNetwork()` runs in the `MainWindow` constructor
-(`main_window.cpp:265`), i.e. before `window.show()` (`main.cpp:206-217`). It
-calls `networkInfo()` synchronously (`rust_bridge.cpp:772-800`), which spawns
-`ip -j addr` and `ip -j route` (`scampi-network/lib.rs:680-683`, no timeout) and
-then `tailscale` (`scampi-network/lib.rs:339,416`, two sequential 5 s
-timeouts). Worst case the window stays invisible for ~10 s.
+Replaces the earlier "Phase 1: `QTimer::singleShot(0)`" and the conditional
+"Phase 3". `singleShot(0)` alone is not enough: it fires on the first
+event-loop turn, which on Wayland usually precedes the compositor's first
+frame callback, so the blocking call can still land before anything is drawn;
+and `refreshNetwork()` also runs from `m_networkTimer` (10 s), the `ip monitor`
+debounce, the dashboard refresh button and after Tailscale toggles — each one
+a UI freeze for as long as `ip`/`tailscale` take. Moving the work to a worker
+fixes startup ordering and the periodic freezes with one change, so no
+`paintEvent` machinery is needed.
 
-- [ ] Replace `refreshNetwork();` in the constructor with
-      `QTimer::singleShot(0, this, &MainWindow::refreshNetwork);`.
-- [ ] Add `bool m_networkInitialized = false;` to `main_window.h`. In
-      `refreshNetwork()` capture `wasInitialized = m_networkInitialized` before
-      assigning `m_network`, set it to `true`, and call
-      `refreshReachability()` only when `changed && wasInitialized`. The
-      deferred first call now lands after `loadSnapshot()` already queued a
-      round; without the guard every connection is checked twice.
-- [ ] Confirm the Tailscale pill is hidden for at most one event-loop turn and
-      the dashboard network strip fills on that turn (no toast on first load,
-      same as today).
-- [ ] Add UI test `mainWindowConstructorDoesNotRunNetworkCommands`: prepend a
-      temp dir containing an executable `ip` stub (`sleep 5`) to `PATH`,
-      construct `MainWindow` with a temp DB, assert construction < 1000 ms,
-      restore `PATH` with an RAII guard, and do **not** spin the event loop.
-      This fails before the fix because `collect_netinfo()` spawns `ip`
-      synchronously.
-- [ ] `just build`, `just test`.
+- [x] `refreshNetwork()` becomes a request: if no fetch is in flight, start
+      `QtConcurrent::run(networkInfo)` with a `QFutureWatcher` (same shape as
+      `toggleTailscale`, `main_window.cpp:1540`); if one is in flight, set
+      `m_networkRefreshQueued = true`. On completion apply the result (today's
+      body: dashboard strip, toast, Tailscale pill, reachability) and, if
+      queued, start exactly one more fetch. At most one worker ever runs, so
+      a hung `ip` cannot pile up pool threads.
+- [x] `bool m_networkInitialized`: the first completed result never toasts
+      (already true: `previous` is empty) and does not call
+      `refreshReachability()` — `loadSnapshot()` already queued that round;
+      later results call it only when `changed`.
+- [x] The constructor keeps calling `refreshNetwork()` (now non-blocking).
+      The Tailscale pill stays hidden until the first result, as today.
+- [x] Shutdown: the watcher is parented to `MainWindow`, so a result arriving
+      after destruction is never delivered. [INFERENCE: Qt's global pool waits
+      for running tasks at exit; with 1a the worst case is bounded by 2 × 2 s
+      `ip` + 2 × 5 s Tailscale.] Verify the exit path does not touch freed
+      state.
+- [x] UI test `mainWindowNetworkRefreshDoesNotBlock`: prepend a temp dir with
+      an executable `ip` stub to `PATH` via an RAII guard (existing
+      `ScopedEnv`), construct `MainWindow` with a temp DB, assert construction
+      < 1000 ms, then click the dashboard refresh button (`refreshNetwork()`
+      is private) and assert it returns < 500 ms. The stub sleeps 1.5 s, under
+      the 2 s timeout from 1a, so the old code would take ≥ 3 s.
 
-Acceptance: nothing synchronous in the constructor path reaches
-`networkInfo()`; the new test passes; `just everything` is green.
+Acceptance: no bridge call that spawns a process or touches a socket runs on
+the UI thread; the dashboard strip and Tailscale pill still update; the new
+test passes; `just test`, `just lint`.
 
-## Phase 2 — sidebar unchanged-status guard
+## Phase 3 — sidebar: skip no-ops, batch per poll
 
-Files: `apps/desktop/connection_list.cpp`.
+Files: `apps/desktop/connection_list.cpp`, `apps/desktop/connection_list.h`,
+`apps/desktop/main_window.cpp`.
 
-`scampi-reachability` re-emits an event for every target every 20 s even when
-the status is unchanged, and `ConnectionListWidget::setReachability`
-(`connection_list.cpp:726-736`) recomputes group badges, tooltips and repaints
-each time. Unlike Remmona this costs no database queries, so the gain is small;
-the guard is cheap.
+`scampi-reachability` re-emits every target every 20 s even when unchanged,
+and `ConnectionListWidget::setReachability` (`connection_list.cpp:726-737`)
+recomputes every group badge, repaints, and re-runs `applyFilters()` (online
+filter on) *per event*. `MainWindow::pollReachability`
+(`main_window.cpp:1810-1820`) also recomputes the dashboard sets every second
+even with no events.
 
-- [ ] Early-return at the top of `setReachability`:
-      `if (m_reachability.value(id) == status) return;`.
-- [ ] No new test: the guard has no observable contract beyond skipping
-      redundant work, and `rebuild()` already seeds items from `m_reachability`.
-      Verify with the existing UI tests.
+- [x] `setReachability`: early-return when `m_reachability.value(id) ==
+      status` (`value()` defaults to `Unknown`, matching `rebuild()`'s
+      seeding).
+- [x] Batch API: `setReachability(const QVector<ReachabilityEvent> &)`
+      replaces the per-item method (no other caller): apply the changed
+      entries, then badges/repaint/filter once. ~~`pollReachability` returns
+      early when `events` is empty~~: dropped, several session paths
+      (`setConnectionStatus` without `syncDashboardReachability`) rely on the
+      poll's dashboard sync, which costs three small set builds.
+- [x] UI test (`sideBarGroupsAndFilters`): a batch with one changed and two
+      unchanged statuses updates the changed item's role, the group's online
+      badge and the online filter. An unchanged-only batch has no observable
+      result beyond the skipped work, so it has no assertion of its own.
 
-Acceptance: repeated identical statuses produce no repaint work; statuses still
-update on change.
+Acceptance: identical statuses cause no work; a poll causes at most one
+badge/filter pass.
 
-## Phase 3 — conditional: take `networkInfo()` off the UI thread
+## Phase 4 — conditional: dashboard updates in place (skipped: 4.0–4.7 ms)
 
-Execute only if Phase 0 or a manual hang (stop `tailscaled`, keep the CLI on
-`PATH`) shows that the periodic refresh blocks the UI. Note this is not only a
-startup problem: `m_networkTimer` (10 s) and the `ip monitor` debounce both call
-`refreshNetwork()` on the UI thread.
+Execute only if Phase 0 shows `DashboardWidget::rebuild()` above ~8 ms with
+~60 connections.
 
-- [ ] Move `networkInfo()` to a worker with the existing `QtConcurrent` +
-      `QFutureWatcher` shape used by `toggleTailscale` (`main_window.cpp:1541`)
-      or a Rust worker + C++ poll matching `scampi-reachability`.
-- [ ] Add a generation counter and ignore results from an older generation
-      (three callers can overlap: timer, `ip monitor`, post-toggle refresh).
-- [ ] Keep `refreshReachability()` triggered only by a *changed, completed*
-      result, and only after the first result.
+`DashboardWidget::setReachability` (`dashboard.cpp:521-532`) already skips
+identical sets, but any change rebuilds every card (widget re-creation +
+per-widget stylesheets). During the first round results arrive across several
+1 s polls, so the dashboard is torn down and rebuilt about once per second.
 
-Acceptance: no bridge call on the UI thread can block longer than the poll
-interval; the dashboard strip still reflects the latest network state.
+- [ ] Keep card widgets keyed by connection id and update only the
+      reachability dot/label when the online/unverified/mismatch sets change;
+      full `rebuild()` only on snapshot or layout changes.
+- [ ] Preserve the existing guard's reason (no rebuild while a nested modal
+      loop holds card widgets).
 
-## Phase 4 — conditional: reachability dedupe and generation
+## Phase 5 — conditional: reachability dedupe by endpoint (skipped: no duplicates)
 
-Execute only if `scampi-cli list` shows repeated `(host, port)` pairs, or if a
-network change during a check cycle produces a visible stale status.
+Execute only if `scampi-cli list` shows repeated `(host, port, type)` pairs.
 
-Files: `crates/scampi-reachability/lib.rs`, `crates/scampi-bridge/lib.rs`.
+- [ ] Group targets by `(host, port, type)` inside a round: one probe per
+      group, then classify each target with `classify_fingerprint` against its
+      own stored fingerprint (split `check_ssh` into "probe → actual
+      fingerprint" and "classify").
+- [ ] Pure `group_targets` unit test (duplicates collapse, distinct
+      fingerprints still classified separately).
 
-- [ ] Group targets by `(host, port, type)`: one handshake per group, then
-      classify every target in the group with the existing
-      `classify_fingerprint` against its own stored fingerprint. This requires
-      splitting `check_ssh` into "probe → actual fingerprint" and "classify".
-- [ ] Replace fire-and-forget `tokio::spawn` with a `JoinSet`; on `Update`,
-      `abort_all()` the previous round so stale probes neither consume permits
-      nor deliver events.
-- [ ] Add a generation to `Command::Update`/`Event` as a second line of defence
-      and drop stale events before they cross the ABI.
-- [ ] Tests: pure `group_targets` unit test (duplicates collapse), existing
-      fingerprint classification tests still pass, stale-generation event is
-      dropped.
+## Phase 6 — conditional: constructor CPU (tried, not adopted; see progress)
 
-Acceptance: one probe per `(host, port, type)` per cycle; a status update can
-never be overwritten by a result from an older target set.
+Execute only for steps Phase 0 shows above ~10 ms.
 
-## Phase 5 — documentation
+- [ ] `qApp->setStyleSheet(themeStylesheet(...))` runs in `applyTheme()` after
+      `setupUi()` (`main_window.cpp:237-240`), forcing a full re-polish of
+      every widget already built. Apply the global stylesheet before
+      `setupUi()` and keep per-widget palette application after it.
+- [ ] `main.cpp:31-33` registers 3.6 MB of fonts before the window. The
+      2.4 MB `JetBrainsMonoNerdFontMono-Regular.ttf` is only a glyph fallback
+      in `terminal_widget.cpp:64-80`; register it on first terminal creation
+      instead (keep Inter and JetBrains Mono eager: the UI uses them on first
+      paint).
 
-- [ ] Add a startup section to `docs/it/architettura.md`: pre-show invariant (no
-      subprocess or IPC), what still runs before `show()` (settings, snapshot,
-      theme; reachability starts its own thread), and the deferred netinfo
-      refresh.
-- [ ] Fill the before/after numbers in `startup-perf-progress.md`.
-- [ ] `just everything`.
+## Phase 7 — documentation
+
+- [x] Add a section to `docs/en/architecture.md` and `docs/it/architettura.md`:
+      UI-thread invariant (no subprocess or socket
+      work on the UI thread; network info via a single coalesced worker),
+      reachability round semantics (one round in flight, `Update` aborts and
+      restarts, generation filter), and what still runs before `show()`.
+- [x] Fill the before/after tables in `startup-perf-progress.md`.
+- [x] `just test`, `just lint`.
 
 ## Out of scope
 
-- `core/prefetch.py`: it hides Python import cost (0.56 s warm / 1.3 s cold in
-  Remmona) and the 200 MB `libQt6WebEngineCore` read. A Rust binary has no
-  import graph and no WebEngine; expected gain here is tens of ms against real
-  complexity. Do not port.
+- `core/prefetch.py`: hides Python import cost and the 200 MB
+  `libQt6WebEngineCore` read. No import graph or WebEngine here; the whole
+  pre-`MainWindow` phase is ~40 ms warm. Do not port.
 - `QQuickWidget` 1×1 RHI pre-warm: `apps/desktop` has no `QWebEngine*`,
-  `QQuick*` or `QOpenGL*` widget, so the native-window-recreation gotcha does
-  not exist. The terminal is a plain `QWidget`.
-- Remmona's `paintEvent` + 1.5 s fallback machinery: only needed to order
-  Chromium init after the first frame. `QTimer::singleShot(0)` after `show()` is
-  enough here; no `paintEvent` override should be added for this.
+  `QQuick*` or `QOpenGL*` widget; the terminal is a plain `QWidget`.
+- Remmona's `paintEvent` + 1.5 s fallback: only needed to order Chromium init
+  after the first frame. With Phase 2 nothing blocking remains to order.
+- Remmona's `apply_theme` "refresh only if the palette changed": not needed.
+  `ConnectionListWidget::applyPalette` does not rebuild the list, and
+  `MainWindow::setThemeId` already returns early on the same theme.
+- Remmona's debounced dashboard refresh timer: our 1 s reachability poll
+  already batches; Phase 3/4 cover the remaining cost.
