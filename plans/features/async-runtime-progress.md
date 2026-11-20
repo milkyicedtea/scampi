@@ -57,3 +57,29 @@
   `--db` bug is fixed.
 - Open: pool not closed at exit (WAL files left; harmless), QCoro install
   rules on the source fallback (Phase 6). Next: Phase 3.
+
+## 2026-11-20 (wave 2: Phase 3)
+
+- Three agents against a fixed FFI + C++ wrapper contract (Rust; Qt
+  `MainWindow`/bridge; Qt dialogs + tests). `scampi-storage` ownership was
+  extended mid-wave for `Storage::close()`: dropping the pool only closes
+  connections in fire-and-forget blocking tasks, so the process could exit
+  before the WAL checkpoint.
+- Done: async keyring (`Keyring<B>`, single permit, 60 s timeout), async
+  Bitwarden over `tokio::process`, async XPipe/keys/settings patch/host
+  fingerprint FFI, `scampi_shutdown`; `MainWindow` connect/edit/delete/RDP/
+  XPipe/auto-sync/settings flows and four dialogs as coroutines; QtConcurrent
+  gone from Bitwarden paths. Settings writes are ordered (Rust lock + C++
+  queue; close waits for the in-flight write first).
+- Behaviour changes (user-visible): edit aborts with a warning when the
+  keyring cannot be read (prevents wiping a stored passphrase on save);
+  keyring read/write/delete failures now toast instead of being silent; key
+  manager warns on keyring failure; open-all/session restore open
+  connections one at a time; a keyring timeout aborts a Bitwarden sync.
+- Verified: `just build`, `just test` (all Rust suites incl. new
+  `scampi-credentials/tests/keyring.rs`, `scampi-bitwarden/tests/cli.rs`,
+  bridge shutdown/settings/XPipe tests; `scampi_ui_tests` incl.
+  `bitwardenDialogSyncDoesNotBlock`), `just lint`. Offscreen smoke tests
+  (`--crud/--settings/--key/--json/--smoke-test`) pass; no `-wal`/`-shm`
+  left after exit.
+- Next: Phase 4 (`scampi-ssh` on the shared runtime).

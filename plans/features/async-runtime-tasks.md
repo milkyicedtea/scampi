@@ -206,51 +206,72 @@ main_window.cpp,main_window.h,tests/ui_tests.cpp}`, `CMakeLists.txt`,
       on failure); smoke paths via `QCoro::waitFor`.
 - [x] UI tests: init per temp DB; new `bridgeMutationsUseInitialisedDatabase`
       and `mainWindowLoadsSnapshotAsynchronously`.
-- [ ] Close the pool at exit (`scampi_shutdown`, after `saveLastSession`):
-      the state lives in a static that is never dropped, so `-wal`/`-shm`
-      files stay next to the DB after a clean exit (data is safe; SQLite
-      checkpoints on the next open).
+- [x] Close the pool at exit: `scampi_shutdown` (Phase 3 wave) takes the
+      state and awaits `Storage::close()` (idle connections closed on a
+      blocking thread, then `pool.close()`); `main.cpp` calls it through an
+      RAII guard after the window is destroyed. No `-wal`/`-shm` after exit
+      (smoke-checked).
 - [ ] QCoro source fallback installs QCoro's own files with `cmake --install`
       (`EXCLUDE_FROM_ALL` needs CMake 3.28; minimum is 3.24). Phase 6.
 
 Acceptance: DB CRUD and snapshot never run on the GUI thread; `--db` writes
 land in the selected file; `just test`, `just lint` pass. **Done
-2026-11-20** except the two open items.
+2026-11-20** except the QCoro install item.
 
 ## Phase 3 — keyring, Bitwarden, XPipe, keys, settings writes
 
-Files: `crates/scampi-{credentials,bitwarden,xpipe,ssh/key_manager.rs,
-bridge}`, `apps/desktop/{main_window,bitwarden_dialog,key_manager_dialog,
-xpipe_import_dialog,connection_dialog}.cpp`.
+Files: `crates/scampi-{credentials,bitwarden,storage,bridge}`,
+`apps/desktop/{rust_api.h,rust_bridge.*,main.cpp,main_window.*,
+bitwarden_dialog.*,key_manager_dialog.*,xpipe_import_dialog.*,tunnel_dialog.*,
+tests/ui_tests.cpp}`.
 
-- [ ] `scampi-credentials`: stay on `keyring` 3.6 (`sync-secret-service`).
-      4.x has no async backend (`keyring-core` `CredentialApi` is sync; its
-      zbus store calls `secret_service::blocking`) and drops
-      `new_with_target`/`get_credential` used by the Windows legacy path.
-      `async fn` wrappers run the existing sync calls in `spawn_blocking`,
-      serialised through one `Semaphore::new(1)` (3.6 caveat: concurrent
-      D-Bus access may fail), with a `tokio::time::timeout` so a locked
-      keyring returns an error instead of hanging the flow. Details:
-      `async-runtime-research.md` §2.
-- [ ] `scampi-bitwarden`: `tokio::process::Command` for `bw`, await storage
-      between steps; keep the existing timeouts/semantics.
-- [ ] `scampi-xpipe` inspect/import and key generate/import/export/list:
-      `spawn_blocking` for the CPU/file work.
-- [ ] `saveSettings` becomes async (fire-and-forget with error toast);
-      startup `loadSettings` stays sync (see "Stays synchronous").
-- [ ] FFI in callback form for all of the above.
-- [ ] Qt: rewrite as coroutines — connect flow (`main_window.cpp:680-765`:
-      keyring → password prompt → jump host → passphrase → connect), RDP
-      start (`:965-1002`), edit dialog prefetch (`:1045-1074`: connection +
-      password + passphrase before opening; show a loading state), delete
-      (`:1079-1104`: Bitwarden → DB → keyring → snapshot), XPipe import,
-      key manager, Bitwarden dialog and auto sync.
-- [ ] Remove the matching QtConcurrent uses (`bitwarden_dialog.cpp:154`,
-      `main_window.cpp:1483`).
+- [x] `scampi-credentials`: stay on `keyring` 3.6. `CredentialManager` replaced
+      by `Keyring<B>` (`system()` = process-wide `Keyring<SystemBackend>`):
+      one `Semaphore` permit moved into the `spawn_blocking` task (a timed-out
+      caller never lets the next call run beside a hung one), 60 s timeout
+      covering queue wait. `CredentialError::{Timeout, Unavailable, Join}`.
+      Passphrase read merged (`Some("")` = no-passphrase marker);
+      `has_passphrase` removed. Tests: `tests/keyring.rs`.
+- [x] `scampi-bitwarden`: `tokio::process` (`kill_on_drop`), async client;
+      `BwClient::connect(Login)`; `BwCli::at(path)` for tests
+      (`tests/cli.rs`: session saved, stderr last line, two-factor prefix,
+      missing binary). A keyring `Timeout`/`Join` aborts the whole sync (an
+      empty password must not be pushed); refused writes during pull are
+      still ignored; `from_saved_session` treats keyring errors as "no
+      session" (logged).
+- [x] XPipe inspect/import and keys: `spawn_blocking`; XPipe keyring writes
+      after the DB work (a keyring timeout counts the rest as
+      `credentials_failed`).
+- [x] Settings patches and managed-key manifest updates serialised through
+      one async lock (reads too: `load_or_migrate` can write); concurrent
+      patch test (12 patches, no lost update). Startup `scampi_settings`
+      stays sync.
+- [x] FFI in callback form for keyring, settings patch, XPipe, keys,
+      Bitwarden sync/auto sync/delete, host fingerprint (mutation shape where
+      the DB changes). `scampi_passphrase_has` removed;
+      `scampi_bitwarden_available` stays sync.
+- [x] Qt `MainWindow` coroutines: connect/SFTP credentials
+      (`connectionCredentials`), open-all and session restore open one at a
+      time, RDP start, passphrase retry (dangling dialog pointer fixed), edit
+      dialog prefetch (connection + password + passphrase concurrently,
+      loading status; aborted with a warning if the keyring cannot be read),
+      `storeConnectionSecrets`, delete (Bitwarden → DB → sync → keyring),
+      XPipe import, single-flight Bitwarden auto sync, host fingerprint,
+      ordered/merged `persistSettings` (close waits for the in-flight write,
+      then the final one). Snapshots from auto sync / fingerprint are applied
+      only when something changed (avoids restarting reachability checks).
+- [x] Dialogs: Bitwarden (`syncCompleted(const Snapshot &)` → `applySnapshot`),
+      key manager (busy status, keyring failure now warns), XPipe inspection
+      (loading state, stale inspections dropped), tunnel settings save.
+- [x] QtConcurrent removed from `bitwarden_dialog.cpp` and the auto sync.
 
-Acceptance: with a keyring/`bw` stub that sleeps, the window keeps
-repainting and other actions stay usable (UI test with a `PATH`-prepended
-`bw` stub, as `mainWindowNetworkRefreshDoesNotBlock` does for `ip`).
+Acceptance: UI test `bitwardenDialogSyncDoesNotBlock` (sleeping `bw` stub on
+`PATH`: click returns < 500 ms, busy state shown, error shown after the stub
+exits). **Done 2026-11-20.**
+
+Known limit: a hung keyring call holds the single permit until the D-Bus call
+returns; callers get "keyring non risponde" after 60 s, and later keyring
+calls time out until it clears.
 
 ## Phase 4 — `scampi-ssh` on the shared runtime
 
@@ -301,7 +322,8 @@ sftp_browser,tunnel_dialog,main_window}.cpp` + headers.
       request; no std `Mutex` held across `.await`.
 - [ ] Cancelled SFTP mutations may still complete server-side: the browser
       refreshes the listing after a cancel.
-- [ ] `scampi_ssh_record_host_fingerprint` as an async request (DB part).
+- [x] `scampi_ssh_record_host_fingerprint` as an async request (done in the
+      Phase 3 wave).
 - [ ] Qt: one QObject per SSH handle emitting `outputReady`,
       `statusChanged`, `hostKeyPrompt`, `passphraseRequired`;
       `TerminalWidget` drains on `outputReady` and keeps a frame cap for
