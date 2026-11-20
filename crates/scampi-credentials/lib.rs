@@ -4,11 +4,17 @@
 //! `remmona` (in Python `keyring`'s Windows layout on Windows) and copy the
 //! value forward. Deletes remove both, because connection ids are reused.
 //! Failures never block the app: callers fall back to an interactive prompt.
+//!
+//! [`CredentialStore`] is the sync implementation over any
+//! [`CredentialBackend`]; [`Keyring`] is the async API the app uses
+//! ([`system`] for the OS keyring).
 
 use std::collections::HashMap;
-use std::sync::Mutex;
+use std::sync::{Arc, LazyLock, Mutex};
+use std::time::Duration;
 
 use log::{debug, warn};
+use tokio::sync::Semaphore;
 
 use keyring::Entry;
 
@@ -116,14 +122,10 @@ impl<B: CredentialBackend> CredentialStore<B> {
         self.delete(&account_password(connection_id));
     }
 
+    /// The stored passphrase; `Some("")` is a stored empty value meaning
+    /// "this key needs no passphrase; do not ask again".
     pub fn passphrase(&self, key_path: &str) -> Option<String> {
         self.read(&account_passphrase(key_path))
-    }
-
-    /// Whether a passphrase entry exists, including a stored empty value that
-    /// means "this key needs no passphrase; do not ask again".
-    pub fn has_passphrase(&self, key_path: &str) -> bool {
-        self.read(&account_passphrase(key_path)).is_some()
     }
 
     pub fn set_passphrase(&self, key_path: &str, passphrase: &str) -> bool {
@@ -166,49 +168,148 @@ impl<B: CredentialBackend> CredentialStore<B> {
     }
 }
 
-#[derive(Debug, Clone, Copy, Default)]
-pub struct CredentialManager;
+/// Upper bound for one keyring call, including the wait for the previous
+/// call: a locked keyring waiting on an unlock prompt must not hang a flow.
+pub const KEYRING_TIMEOUT: Duration = Duration::from_secs(60);
 
-impl CredentialManager {
-    pub fn new() -> Self {
-        Self
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+pub enum CredentialError {
+    /// The call, or the queue in front of it, exceeded the timeout. The
+    /// blocking backend call keeps running (and keeps later calls waiting)
+    /// until it returns.
+    #[error("keyring non risponde")]
+    Timeout,
+    /// The backend refused the write (no keyring service, read-back
+    /// mismatch, …).
+    #[error("keyring non disponibile")]
+    Unavailable,
+    /// The blocking task panicked or was aborted.
+    #[error("operazione keyring interrotta")]
+    Join,
+}
+
+pub type Result<T, E = CredentialError> = std::result::Result<T, E>;
+
+/// Async front end of a [`CredentialStore`].
+///
+/// Every call runs the sync store on a tokio blocking thread, one call at a
+/// time (keyring 3.6 warns that concurrent D-Bus access may fail), bounded
+/// by a timeout. Must be awaited inside a tokio runtime. Reads keep the
+/// `Option` semantics of the store; writes report a refused write as
+/// [`CredentialError::Unavailable`].
+pub struct Keyring<B> {
+    store: Arc<CredentialStore<B>>,
+    permit: Arc<Semaphore>,
+    timeout: Duration,
+}
+
+impl<B: CredentialBackend + 'static> Keyring<B> {
+    pub fn new(backend: B) -> Self {
+        Self::with_timeout(backend, KEYRING_TIMEOUT)
     }
 
-    pub fn password(connection_id: i64) -> Option<String> {
-        CredentialStore::new(SystemBackend).password(connection_id)
+    pub fn with_timeout(backend: B, timeout: Duration) -> Self {
+        Self {
+            store: Arc::new(CredentialStore::new(backend)),
+            permit: Arc::new(Semaphore::new(1)),
+            timeout,
+        }
     }
 
-    pub fn set_password(connection_id: i64, password: &str) -> bool {
-        CredentialStore::new(SystemBackend).set_password(connection_id, password)
+    /// The sync store underneath, e.g. to inspect a test backend.
+    pub fn store(&self) -> &CredentialStore<B> {
+        &self.store
     }
 
-    pub fn delete_password(connection_id: i64) {
-        CredentialStore::new(SystemBackend).delete_password(connection_id);
+    pub async fn password(&self, connection_id: i64) -> Result<Option<String>> {
+        self.run(move |store| store.password(connection_id)).await
     }
 
-    pub fn passphrase(key_path: &str) -> Option<String> {
-        CredentialStore::new(SystemBackend).passphrase(key_path)
+    pub async fn set_password(&self, connection_id: i64, password: &str) -> Result<()> {
+        let password = password.to_owned();
+        self.write(move |store| store.set_password(connection_id, &password))
+            .await
     }
 
-    pub fn has_passphrase(key_path: &str) -> bool {
-        CredentialStore::new(SystemBackend).has_passphrase(key_path)
+    pub async fn delete_password(&self, connection_id: i64) -> Result<()> {
+        self.run(move |store| store.delete_password(connection_id))
+            .await
     }
 
-    pub fn set_passphrase(key_path: &str, passphrase: &str) -> bool {
-        CredentialStore::new(SystemBackend).set_passphrase(key_path, passphrase)
+    /// The stored passphrase of `key_path`. `Some("")` is the stored
+    /// "this key needs no passphrase; do not ask again" marker.
+    pub async fn passphrase(&self, key_path: &str) -> Result<Option<String>> {
+        let key_path = key_path.to_owned();
+        self.run(move |store| store.passphrase(&key_path)).await
     }
 
-    pub fn delete_passphrase(key_path: &str) {
-        CredentialStore::new(SystemBackend).delete_passphrase(key_path);
+    pub async fn set_passphrase(&self, key_path: &str, passphrase: &str) -> Result<()> {
+        let (key_path, passphrase) = (key_path.to_owned(), passphrase.to_owned());
+        self.write(move |store| store.set_passphrase(&key_path, &passphrase))
+            .await
     }
 
-    pub fn secret(name: &str) -> Option<String> {
-        CredentialStore::new(SystemBackend).secret(name)
+    pub async fn delete_passphrase(&self, key_path: &str) -> Result<()> {
+        let key_path = key_path.to_owned();
+        self.run(move |store| store.delete_passphrase(&key_path))
+            .await
     }
 
-    pub fn set_secret(name: &str, value: &str) -> bool {
-        CredentialStore::new(SystemBackend).set_secret(name, value)
+    pub async fn secret(&self, name: &str) -> Result<Option<String>> {
+        let name = name.to_owned();
+        self.run(move |store| store.secret(&name)).await
     }
+
+    pub async fn set_secret(&self, name: &str, value: &str) -> Result<()> {
+        let (name, value) = (name.to_owned(), value.to_owned());
+        self.write(move |store| store.set_secret(&name, &value))
+            .await
+    }
+
+    async fn write<F>(&self, work: F) -> Result<()>
+    where
+        F: FnOnce(&CredentialStore<B>) -> bool + Send + 'static,
+    {
+        if self.run(work).await? {
+            Ok(())
+        } else {
+            Err(CredentialError::Unavailable)
+        }
+    }
+
+    async fn run<T, F>(&self, work: F) -> Result<T>
+    where
+        T: Send + 'static,
+        F: FnOnce(&CredentialStore<B>) -> T + Send + 'static,
+    {
+        let store = Arc::clone(&self.store);
+        let permit = Arc::clone(&self.permit);
+        let call = async move {
+            // The semaphore is never closed.
+            let permit = permit
+                .acquire_owned()
+                .await
+                .map_err(|_| CredentialError::Join)?;
+            // The permit moves into the blocking task: a caller that times
+            // out must not let the next call run beside a hung one.
+            tokio::task::spawn_blocking(move || {
+                let _permit = permit;
+                work(&store)
+            })
+            .await
+            .map_err(|_| CredentialError::Join)
+        };
+        tokio::time::timeout(self.timeout, call)
+            .await
+            .unwrap_or(Err(CredentialError::Timeout))
+    }
+}
+
+static SYSTEM: LazyLock<Keyring<SystemBackend>> = LazyLock::new(|| Keyring::new(SystemBackend));
+
+/// The OS keyring, shared by the whole process (one permit for every call).
+pub fn system() -> &'static Keyring<SystemBackend> {
+    &SYSTEM
 }
 
 fn read_service(service: &str, account: &str) -> Option<String> {

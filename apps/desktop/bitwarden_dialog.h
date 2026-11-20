@@ -1,5 +1,6 @@
 #pragma once
 
+#include <QCoroTask>
 #include <QDialog>
 #include <QJsonObject>
 #include <QString>
@@ -24,12 +25,13 @@ public:
     [[nodiscard]] QString email() const;
 
 signals:
-    void syncCompleted();
+    // Emitted on success with the snapshot read after the sync.
+    void syncCompleted(const Snapshot &snapshot);
     void syncFinished(bool ok, const QString &message);
 
 private:
     void setupUi();
-    void runSync();
+    QCoro::Task<> runSync();
     void setBusy(bool busy, const QString &message = {});
 
     QRadioButton *m_cloud = nullptr;

@@ -7,6 +7,7 @@
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QLineEdit>
+#include <QPointer>
 #include <QPushButton>
 #include <QStringList>
 
@@ -96,20 +97,26 @@ void XpipeImportDialog::browse() {
     inspect();
 }
 
-void XpipeImportDialog::inspect() const {
+QCoro::Task<> XpipeImportDialog::inspect() {
+    const quint64 inspection = ++m_inspection;
     m_import->setEnabled(false);
-    if (storageDir().isEmpty()) {
+    m_clientSource->clear();
+    const QString dir = storageDir();
+    if (dir.isEmpty()) {
         m_summary->setText(QStringLiteral("Seleziona la cartella storage di XPipe."));
-        m_clientSource->clear();
-        return;
+        co_return;
     }
-    QString error;
-    const auto [client, xpipeType, ssh, rdp, unsupported] = inspectXpipeVault(storageDir(), &error);
-    if (!error.isEmpty()) {
-        m_summary->setText(error);
-        m_clientSource->clear();
-        return;
+    m_summary->setText(QStringLiteral("Analisi del vault di XPipe…"));
+    const QPointer<XpipeImportDialog> self(this);
+    const Result<XpipeInspection> response = co_await bridge::inspectXpipeVault(dir);
+    if (self.isNull() || inspection != m_inspection) {
+        co_return;
     }
+    if (!response.ok) {
+        m_summary->setText(response.error);
+        co_return;
+    }
+    const auto &[client, xpipeType, ssh, rdp, unsupported] = response.value;
 
     m_client->setCurrentIndex(qMax(0, m_client->findData(client)));
     m_clientSource->setText(

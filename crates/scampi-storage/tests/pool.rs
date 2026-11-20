@@ -112,3 +112,67 @@ async fn snapshot_tags_match_per_connection_tag_query() {
     assert_eq!(connections[1].tags, ["mid"]);
     assert!(connections[2].tags.is_empty());
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn close_removes_wal_files_and_later_calls_fail_cleanly() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("scampi.db");
+    let storage = Storage::open(&path).await.unwrap();
+    // Several pooled connections, all idle again afterwards.
+    let writes = (0..4).map(|index| {
+        let storage = storage.clone();
+        tokio::spawn(async move { storage.create_connection(input(&format!("c{index}"))).await })
+    });
+    for write in writes.collect::<Vec<_>>() {
+        write.await.unwrap().unwrap();
+    }
+    let wal = dir.path().join("scampi.db-wal");
+    let shm = dir.path().join("scampi.db-shm");
+    assert!(wal.exists());
+
+    // An in-flight request holding a connection across the close.
+    let (started, running) = tokio::sync::oneshot::channel();
+    let (release, gate) = std::sync::mpsc::channel::<()>();
+    let in_flight = tokio::spawn({
+        let storage = storage.clone();
+        async move {
+            storage
+                .interact(move |conn| {
+                    started.send(()).unwrap();
+                    gate.recv().unwrap();
+                    scampi_storage::ops::count_connections(conn)
+                })
+                .await
+        }
+    });
+    running.await.unwrap();
+    storage.close().await.unwrap();
+    assert!(storage.list_connections().await.is_err());
+    release.send(()).unwrap();
+    assert_eq!(in_flight.await.unwrap().unwrap().unwrap(), 4);
+
+    // The in-flight connection is closed by the pool in the background.
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    while (wal.exists() || shm.exists()) && std::time::Instant::now() < deadline {
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+    assert!(!wal.exists() && !shm.exists());
+    assert!(storage.clone().count_connections().await.is_err());
+    drop(storage);
+
+    // Data survived; a fresh open works.
+    let reopened = Storage::open(&path).await.unwrap();
+    assert_eq!(reopened.count_connections().await.unwrap(), 4);
+}
+
+#[tokio::test]
+async fn close_with_only_idle_connections_leaves_no_wal_immediately() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("scampi.db");
+    let storage = Storage::open(&path).await.unwrap();
+    storage.create_connection(input("one")).await.unwrap();
+    storage.close().await.unwrap();
+    assert!(!dir.path().join("scampi.db-wal").exists());
+    assert!(!dir.path().join("scampi.db-shm").exists());
+    assert!(storage.create_connection(input("two")).await.is_err());
+}

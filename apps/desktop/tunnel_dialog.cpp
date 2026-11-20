@@ -11,6 +11,7 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QMessageBox>
+#include <QPointer>
 #include <QPushButton>
 #include <QSpinBox>
 #include <QTableWidget>
@@ -225,7 +226,7 @@ void TunnelDialog::restoreTunnels() {
     }
 }
 
-void TunnelDialog::persistTunnels() {
+QCoro::Task<> TunnelDialog::persistTunnels() {
     QJsonArray tunnels;
     for (const TunnelEntry &entry : std::as_const(m_entries)) {
         tunnels.append(QJsonObject{
@@ -236,7 +237,12 @@ void TunnelDialog::persistTunnels() {
             {QStringLiteral("description"), entry.description},
         });
     }
-    saveSettings(QJsonObject{{QStringLiteral("saved_tunnels"), tunnels}});
+    const QPointer<TunnelDialog> self(this);
+    const Result<bool> saved = co_await bridge::saveSettings(QJsonObject{{QStringLiteral("saved_tunnels"), tunnels}});
+    if (self.isNull() || saved.ok) {
+        co_return;
+    }
+    m_status->setText(QStringLiteral("Impossibile salvare i tunnel: %1").arg(saved.error));
 }
 
 void TunnelDialog::refreshTable() const {

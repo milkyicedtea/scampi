@@ -57,20 +57,34 @@ void scampi_request_free(ScampiRequest *request);
 // is replaced, in-flight requests keep the old one. Envelope data:
 // {"database": "<absolute path>"}.
 char *scampi_init(const char *database_path);
+// Drops the app state so the pool closes and SQLite checkpoints the WAL. Call
+// from the Qt thread after the event loop ends; later async DB calls answer
+// "bridge not initialised".
+void scampi_shutdown(void);
 
 char *scampi_bridge_version(void);
 char *scampi_paths(void);
 // data: {database, exists, connections, groups, tags, generation}.
 ScampiRequest *scampi_snapshot(ScampiCallback callback, void *ctx);
+// Synchronous: read once at startup, before the first paint.
 char *scampi_settings(void);
-int32_t scampi_settings_patch(const char *patch_json);
-char *scampi_password_get(int64_t connection_id);
-int32_t scampi_password_set(int64_t connection_id, const char *password);
-void scampi_password_delete(int64_t connection_id);
-char *scampi_passphrase_get(const char *key_path);
-int32_t scampi_passphrase_set(const char *key_path, const char *passphrase);
-int32_t scampi_passphrase_has(const char *key_path);
-int32_t scampi_passphrase_delete(const char *key_path);
+// data: true. Patches are serialised in Rust (no lost updates).
+ScampiRequest *scampi_settings_patch(const char *patch_json, ScampiCallback callback, void *ctx);
+// Keyring calls are serialised in Rust and time out after 60 s ("keyring non
+// risponde").
+// data: the stored password, or null when none is stored.
+ScampiRequest *scampi_password_get(int64_t connection_id, ScampiCallback callback, void *ctx);
+// data: true; NULL/empty password is an error ("password mancante").
+ScampiRequest *scampi_password_set(int64_t connection_id, const char *password, ScampiCallback callback, void *ctx);
+// data: true.
+ScampiRequest *scampi_password_delete(int64_t connection_id, ScampiCallback callback, void *ctx);
+// data: {"present": bool, "value": string}; present with an empty value means
+// the key needs no passphrase.
+ScampiRequest *scampi_passphrase_get(const char *key_path, ScampiCallback callback, void *ctx);
+// data: true; an empty passphrase is stored as a marker, NULL is an error.
+ScampiRequest *scampi_passphrase_set(const char *key_path, const char *passphrase, ScampiCallback callback, void *ctx);
+// data: true.
+ScampiRequest *scampi_passphrase_delete(const char *key_path, ScampiCallback callback, void *ctx);
 ScampiRequest *scampi_connection_get(int64_t connection_id, ScampiCallback callback, void *ctx);
 // Mutations below answer {"result": <value>, "snapshot": <snapshot>}, the
 // snapshot read after the mutation in the same task.
@@ -90,14 +104,19 @@ ScampiRequest *scampi_import_json(const char *json, ScampiCallback callback, voi
 ScampiRequest *scampi_last_session_get(ScampiCallback callback, void *ctx);
 ScampiRequest *scampi_last_session_save(const char *ids_json, ScampiCallback callback, void *ctx);
 ScampiRequest *scampi_export_json(ScampiCallback callback, void *ctx);
-char *scampi_xpipe_inspect(const char *storage_dir);
-char *scampi_import_xpipe(const char *storage_dir, const char *rdp_client);
-char *scampi_keys_list(void);
-char *scampi_key_inspect(const char *path);
-char *scampi_key_generate(const char *path, const char *algorithm, const char *passphrase);
-char *scampi_key_import(const char *source, const char *destination, const char *passphrase);
-char *scampi_key_export_public(const char *path);
-int32_t scampi_key_delete(const char *path);
+ScampiRequest *scampi_xpipe_inspect(const char *storage_dir, ScampiCallback callback, void *ctx);
+// Mutation: result = {connections, groups, skipped, unsupported, review,
+// credentials_failed}.
+ScampiRequest *scampi_import_xpipe(const char *storage_dir, const char *rdp_client, ScampiCallback callback, void *ctx);
+ScampiRequest *scampi_keys_list(ScampiCallback callback, void *ctx);
+ScampiRequest *scampi_key_inspect(const char *path, ScampiCallback callback, void *ctx);
+ScampiRequest *scampi_key_generate(const char *path, const char *algorithm, const char *passphrase,
+                                   ScampiCallback callback, void *ctx);
+ScampiRequest *scampi_key_import(const char *source, const char *destination, const char *passphrase,
+                                 ScampiCallback callback, void *ctx);
+ScampiRequest *scampi_key_export_public(const char *path, ScampiCallback callback, void *ctx);
+// data: true.
+ScampiRequest *scampi_key_delete(const char *path, ScampiCallback callback, void *ctx);
 void scampi_string_free(char *pointer);
 
 ScampiTerminal *scampi_terminal_new(uint32_t cols, uint32_t rows);
@@ -137,7 +156,10 @@ int32_t scampi_ssh_error_kind(const ScampiSsh *handle);
 #define SCAMPI_SSH_ERROR_PASSPHRASE 1
 char *scampi_ssh_host_key_info(const ScampiSsh *handle);
 int32_t scampi_ssh_trust_host(ScampiSsh *handle);
-int32_t scampi_ssh_record_host_fingerprint(const ScampiSsh *handle, int64_t connection_id);
+// Mutation: result = whether the stored fingerprint changed. The verified key
+// is read from the handle before the call returns.
+ScampiRequest *scampi_ssh_record_host_fingerprint(const ScampiSsh *handle, int64_t connection_id,
+                                                  ScampiCallback callback, void *ctx);
 int32_t scampi_ssh_scroll(ScampiSsh *handle, int32_t lines);
 char *scampi_ssh_exec(ScampiSsh *handle, const char *command);
 char *scampi_paste_upload(ScampiSsh *handle, const char *items_json);
@@ -180,10 +202,13 @@ int32_t scampi_rdp_toggle_fullscreen(ScampiRdp *handle);
 void scampi_rdp_stop(ScampiRdp *handle);
 void scampi_rdp_free(ScampiRdp *handle);
 int32_t scampi_bitwarden_available(void);
-char *scampi_bitwarden_sync(const char *server, const char *email, const char *password, int cloud, const char *method,
-                            const char *code);
-char *scampi_bitwarden_auto_sync(void);
-char *scampi_bitwarden_delete_connection(int64_t id);
+// Mutation: result = {pushed, pulled, conflicts, errors}.
+ScampiRequest *scampi_bitwarden_sync(const char *server, const char *email, const char *password, int cloud,
+                                     const char *method, const char *code, ScampiCallback callback, void *ctx);
+// Mutation: result = {synced, pushed, pulled, conflicts, errors}.
+ScampiRequest *scampi_bitwarden_auto_sync(ScampiCallback callback, void *ctx);
+// data: {"deleted": bool}.
+ScampiRequest *scampi_bitwarden_delete_connection(int64_t id, ScampiCallback callback, void *ctx);
 intptr_t scampi_ssh_read(ScampiSsh *handle, uint8_t *buffer, size_t capacity);
 int32_t scampi_ssh_write(ScampiSsh *handle, const uint8_t *data, size_t len);
 int32_t scampi_ssh_resize(ScampiSsh *handle, uint32_t cols, uint32_t rows);

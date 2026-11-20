@@ -5,6 +5,9 @@
 #include <QSet>
 #include <QString>
 
+#include <memory>
+#include <optional>
+
 #include "rust_bridge.h"
 #include "theme.h"
 #include "toast.h"
@@ -49,13 +52,19 @@ private:
     void chooseTerminalScheme();
     void applyTerminalColors() const;
     void syncColorActions() const;
-    void openConnection(qint64 id, bool restoring = false);
-    void promptForPassphrase(const TerminalTab *terminal, const QString &keyPath, bool jumpHost);
+    // Opens a terminal (or the RDP session) after the keyring lookups and any
+    // credential prompt; a second request for the same connection is ignored
+    // while one is in flight.
+    QCoro::Task<> openConnection(qint64 id, bool restoring = false);
+    // The SSH layer asked for a key passphrase: prompts, retries, then stores
+    // (or forgets) it in the keyring in the background.
+    void promptForPassphrase(TerminalTab *terminal, const QString &keyPath, bool jumpHost);
+    QCoro::Task<> rememberPassphrase(QString keyPath, QString passphrase, bool save);
     void connectSelected();
     void disconnectCurrent();
     void closeTab(int index);
     void toggleSidebar(bool visible) const;
-    void openRdpConnection(qint64 id);
+    QCoro::Task<> openRdpConnection(qint64 id);
     void selectConnection(qint64 id);
     void updateStatusFor(qint64 id);
     void updateSessionStatus() const;
@@ -64,9 +73,22 @@ private:
     [[nodiscard]] const ConnectionRecord *findConnection(qint64 id) const;
     QCoro::Task<> newConnection();
     QCoro::Task<> editConnection(qint64 id);
-    void openSftp(qint64 id);
-    bool connectionCredentials(const ConnectionRecord &connection, QString *password, JumpHostRecord *jump,
-                               QString *passphrase);
+    QCoro::Task<> openSftp(qint64 id);
+    struct Credentials {
+        QString password;
+        JumpHostRecord jump;
+        QString passphrase;
+    };
+    // Keyring → password prompt (stored in the background) → jump host
+    // credentials → stored key passphrases. nullopt: the user cancelled or the
+    // window went away.
+    QCoro::Task<std::optional<Credentials>> connectionCredentials(ConnectionRecord connection);
+    // Stored password, else a prompt; nullopt when cancelled or empty.
+    QCoro::Task<std::optional<QString>> askPassword(qint64 id, QString title, QString label);
+    // Stored passphrase of `keyPath`, empty when none (or unreadable).
+    QCoro::Task<QString> storedPassphraseValue(QString keyPath);
+    // Stores a prompted password in the background; toast on failure.
+    QCoro::Task<> rememberPassword(qint64 id, QString password);
     bool promoteSftpOnlySession(qint64 id);
     // `directory` marks a child shell: its title gets the remote path.
     void addTerminalTab(TerminalTab *terminal, const ConnectionRecord &connection, const QString &directory = {});
@@ -83,10 +105,18 @@ private:
     [[nodiscard]] bool hasConnectedSession(qint64 id) const;
     void openTunnelDialog();
     void openBitwardenDialog();
-    void syncBitwardenInBackground();
+    // Single flight: a request while a sync runs queues one more round.
+    QCoro::Task<> syncBitwardenInBackground();
     void openKeyManager();
     void openCommandPalette();
-    void openAllReachable();
+    QCoro::Task<> openAllReachable();
+    QCoro::Task<> importXpipe();
+    // Saves the connected session's host key as the reachability fingerprint.
+    QCoro::Task<> storeHostFingerprint(const ScampiSsh *session, qint64 id);
+    // Queues a settings patch: patches are written one at a time, in order,
+    // merged while one is in flight; a failure shows a toast.
+    void persistSettings(const QJsonObject &patch);
+    QCoro::Task<> flushSettings();
     void showToast(const QString &message, ToastKind kind = ToastKind::Info);
     QCoro::Task<> dismissError(qint64 id);
     // Stores (or clears, when empty) the connection's last error and shows
@@ -151,10 +181,19 @@ private:
     QAction *m_newGroupAction = nullptr;
     QAction *m_importJsonAction = nullptr;
     QAction *m_exportJsonAction = nullptr;
+    QAction *m_importXpipeAction = nullptr;
     // Connections and groups with a mutation in flight: a second request for
     // the same row is ignored until the first one lands.
     QSet<qint64> m_busyConnections;
     QSet<qint64> m_busyGroups;
+    // Connections whose credentials are being collected (connect, SFTP, RDP).
+    QSet<qint64> m_openingConnections;
+    // Settings patches waiting for the one in flight; see persistSettings.
+    QJsonObject m_settingsPatch;
+    // The write in flight, shared with flushSettings' frame so closeEvent can
+    // wait for it; null when none runs.
+    std::shared_ptr<BridgeRequest<bool>> m_settingsWrite;
+    bool m_settingsSaving = false;
     Palette m_palette;
     ScampiReachability *m_reachability = nullptr;
     QTimer *m_reachabilityTimer = nullptr;

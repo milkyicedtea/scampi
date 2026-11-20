@@ -68,9 +68,10 @@ pub(crate) fn runtime() -> &'static Runtime {
 
 /// Run `future` to completion on the calling (Qt) thread.
 ///
-/// Transitional bridge for the sync FFI entry points that still need
-/// storage. Refuses to run on a runtime thread, where blocking would stall
-/// (or deadlock) the shared runtime.
+/// Only for the sync FFI entry points that must finish before returning
+/// (`scampi_init` at startup, `scampi_shutdown` at exit). Refuses to run on
+/// a runtime thread, where blocking would stall (or deadlock) the shared
+/// runtime.
 pub(crate) fn block_on<F: Future>(future: F) -> Result<F::Output, String> {
     if Handle::try_current().is_ok() {
         log::error!("blocking Scampi bridge call made from a runtime thread");

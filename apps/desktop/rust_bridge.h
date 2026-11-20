@@ -253,8 +253,18 @@ private:
 // the value is its absolute path. Synchronous: call it before any window
 // exists. Calling it again (UI tests) replaces the database.
 Result<QString> initBridge(const QString &databasePath);
+// Closes the database (the pool checkpoints the WAL). Synchronous: call it
+// after the event loop ended; later bridge:: DB calls fail.
+void shutdownBridge();
 
-// Async DB calls, run on the Rust runtime.
+struct StoredPassphrase {
+    bool present = false;
+    // Empty while present: the key needs no passphrase.
+    QString value;
+};
+
+// Async calls, run on the Rust runtime (DB, keyring, settings writes, keys,
+// XPipe, Bitwarden).
 namespace bridge {
 BridgeRequest<Snapshot> snapshot();
 BridgeRequest<QJsonObject> getConnection(qint64 connectionId);
@@ -277,29 +287,46 @@ BridgeRequest<Mutation<QJsonObject>> importConnectionsJson(const QString &json);
 BridgeRequest<QString> exportConnectionsJson();
 BridgeRequest<QVector<qint64>> lastSession();
 BridgeRequest<bool> saveLastSession(const QVector<qint64> &ids);
+
+// Keyring (serialised in Rust, 60 s timeout). Empty value = none stored.
+BridgeRequest<QString> storedPassword(qint64 connectionId);
+// An empty password deletes the stored one.
+BridgeRequest<bool> storePassword(qint64 connectionId, const QString &password);
+BridgeRequest<StoredPassphrase> storedPassphrase(const QString &keyPath);
+// Unlike passwords, an empty passphrase is stored: it records that the key
+// needs none, so Scampi stops asking.
+BridgeRequest<bool> storePassphrase(const QString &keyPath, const QString &passphrase);
+BridgeRequest<bool> deleteStoredPassphrase(const QString &keyPath);
+
+BridgeRequest<bool> saveSettings(const QJsonObject &patch);
+
+BridgeRequest<XpipeInspection> inspectXpipeVault(const QString &storageDir);
+// Mutation result: {connections, groups, skipped, unsupported, review,
+// credentials_failed}.
+BridgeRequest<Mutation<QJsonObject>> importXpipeVault(const QString &storageDir, const QString &rdpClient);
+
+BridgeRequest<QVector<ManagedKeyRecord>> listManagedKeys();
+BridgeRequest<bool> generateManagedKey(const QString &path, const QString &algorithm, const QString &passphrase);
+BridgeRequest<bool> importManagedKey(const QString &source, const QString &destination, const QString &passphrase);
+BridgeRequest<QString> exportManagedPublicKey(const QString &path);
+BridgeRequest<bool> deleteManagedKey(const QString &path);
+
+// Mutation result: {pushed, pulled, conflicts, errors}.
+BridgeRequest<Mutation<QJsonObject>> bitwardenSync(const QString &server, const QString &email, const QString &password,
+                                                   bool cloud, const QString &method, const QString &code);
+// Mutation result: {synced, pushed, pulled, conflicts, errors}.
+BridgeRequest<Mutation<QJsonObject>> bitwardenAutoSync();
+// Value: whether a Bitwarden item was deleted.
+BridgeRequest<bool> bitwardenDeleteConnection(qint64 connectionId);
+
+// Saves the connected session's verified host key as the connection's
+// reachability fingerprint; result: whether the stored value changed. The key
+// is read from `session` before this returns, so it may be freed afterwards.
+BridgeRequest<Mutation<bool>> recordHostFingerprint(const ScampiSsh *session, qint64 connectionId);
 } // namespace bridge
 
 QString bridgeVersion();
 SettingsRecord loadSettings();
-bool saveSettings(const QJsonObject &patch);
-QString storedPassword(qint64 connectionId);
-bool storePassword(qint64 connectionId, const QString &password);
-struct StoredPassphrase {
-    bool present = false;
-    QString value;
-};
-StoredPassphrase storedPassphraseInfo(const QString &keyPath);
-bool storePassphrase(const QString &keyPath, const QString &passphrase);
-bool deleteStoredPassphrase(const QString &keyPath);
-XpipeInspection inspectXpipeVault(const QString &storageDir, QString *error);
-QJsonObject importXpipeVault(const QString &storageDir, const QString &rdpClient, QString *error);
-QVector<ManagedKeyRecord> listManagedKeys();
-bool generateManagedKey(const QString &path, const QString &algorithm, const QString &passphrase,
-                        QString *error = nullptr);
-bool importManagedKey(const QString &source, const QString &destination, const QString &passphrase,
-                      QString *error = nullptr);
-QString exportManagedPublicKey(const QString &path, QString *error = nullptr);
-bool deleteManagedKey(const QString &path, QString *error = nullptr);
 ScampiSsh *sshConnect(const QJsonObject &config);
 ScampiSsh *sshOpenShell(ScampiSsh *parent, int cols, int rows, const QString &directory);
 int sshErrorKind(const ScampiSsh *session);
@@ -332,9 +359,6 @@ ScampiReachability *newReachability();
 void updateReachability(ScampiReachability *handle, const QVector<ConnectionRecord> &connections);
 QVector<ReachabilityEvent> pollReachability(ScampiReachability *handle);
 void freeReachability(ScampiReachability *handle);
-// Saves the connected session's verified host key as the connection's
-// reachability fingerprint; true when the stored value changed.
-bool recordHostFingerprint(const ScampiSsh *session, qint64 connectionId);
 ScampiRdp *startRdp(const ConnectionRecord &connection, const QString &password);
 bool rdpRunning(ScampiRdp *handle);
 int rdpExitCode(ScampiRdp *handle);
@@ -343,7 +367,3 @@ bool toggleRdpFullscreen(ScampiRdp *handle);
 void stopRdp(ScampiRdp *handle);
 void freeRdp(ScampiRdp *handle);
 bool bitwardenAvailable();
-QJsonObject bitwardenSync(const QString &server, const QString &email, const QString &password, bool cloud,
-                          const QString &method, const QString &code, QString *error);
-QJsonObject bitwardenAutoSync(QString *error);
-bool bitwardenDeleteConnection(qint64 id, QString *error = nullptr);

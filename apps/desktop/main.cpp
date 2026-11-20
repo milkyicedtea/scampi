@@ -22,6 +22,20 @@
 #define SCAMPI_VERSION "0.1.0"
 #endif
 
+namespace {
+
+// Closes the database on every exit path once main() leaves the scope that
+// opened it: after the event loop (and the window's last-session save) or a
+// smoke test, so SQLite checkpoints the WAL.
+class BridgeShutdown {
+public:
+    BridgeShutdown() = default;
+    ~BridgeShutdown() { shutdownBridge(); }
+    Q_DISABLE_COPY_MOVE(BridgeShutdown)
+};
+
+} // namespace
+
 int main(int argc, char *argv[]) {
     QApplication app(argc, argv);
     QApplication::setApplicationName(QStringLiteral("Scampi"));
@@ -99,17 +113,18 @@ int main(int argc, char *argv[]) {
         qputenv("XDG_DATA_HOME", directory.filePath(QStringLiteral("data")).toUtf8());
         qputenv("XDG_CONFIG_HOME", directory.filePath(QStringLiteral("config")).toUtf8());
         QTextStream out(stdout);
+        const BridgeShutdown shutdown;
         if (parser.isSet(keySmokeOption)) {
             const QString path = directory.filePath(QStringLiteral("test_key"));
-            QString error;
-            const bool generated = generateManagedKey(path, QStringLiteral("ed25519"), QString(), &error);
-            out << "generated: " << (generated ? "yes" : error) << "\n";
-            out << "listed: " << listManagedKeys().size() << "\n";
-            const QString publicKey = exportManagedPublicKey(path, &error);
-            out << "public: " << publicKey.left(11) << "\n";
-            const bool deleted = deleteManagedKey(path, &error);
-            out << "deleted: " << (deleted ? "yes" : error) << "\n";
-            return generated && deleted ? 0 : 1;
+            const Result<bool> generated =
+                QCoro::waitFor(bridge::generateManagedKey(path, QStringLiteral("ed25519"), QString()));
+            out << "generated: " << (generated.ok ? QStringLiteral("yes") : generated.error) << "\n";
+            out << "listed: " << QCoro::waitFor(bridge::listManagedKeys()).value.size() << "\n";
+            const Result<QString> publicKey = QCoro::waitFor(bridge::exportManagedPublicKey(path));
+            out << "public: " << publicKey.value.left(11) << "\n";
+            const Result<bool> deleted = QCoro::waitFor(bridge::deleteManagedKey(path));
+            out << "deleted: " << (deleted.ok ? QStringLiteral("yes") : deleted.error) << "\n";
+            return generated.ok && deleted.ok ? 0 : 1;
         }
         QJsonObject input{
             {QStringLiteral("name"), QStringLiteral("JSON Test")},
@@ -141,6 +156,7 @@ int main(int argc, char *argv[]) {
 
     if (parser.isSet(crudSmokeOption)) {
         QTextStream out(stdout);
+        const BridgeShutdown shutdown;
         if (const Result<QString> init = initBridge(parser.value(databaseOption)); !init.ok) {
             out << "init: " << init.error << "\n";
             return 1;
@@ -184,19 +200,25 @@ int main(int argc, char *argv[]) {
 
     if (parser.isSet(settingsSmokeOption)) {
         QTextStream out(stdout);
+        const BridgeShutdown shutdown;
         const SettingsRecord before = loadSettings();
         out << "theme: " << before.theme << "\n";
         out << "width: " << before.windowWidth << "\n";
-        const bool saved = saveSettings(QJsonObject{
+        const Result<bool> saved = QCoro::waitFor(bridge::saveSettings(QJsonObject{
             {QStringLiteral("window_width"), 1234},
             {QStringLiteral("splitter_sizes"), QJsonArray{300, 800}},
-        });
+        }));
         const SettingsRecord after = loadSettings();
-        out << "saved: " << (saved ? "yes" : "no") << "\n";
+        out << "saved: " << (saved.ok ? QStringLiteral("yes") : QStringLiteral("no: %1").arg(saved.error)) << "\n";
         out << "width after: " << after.windowWidth << "\n";
         out << "splitter after: " << after.splitterSizes.value(0) << "," << after.splitterSizes.value(1) << "\n";
-        out << "keyring read: " << (storedPassword(999999999).isEmpty() ? "empty" : "non-empty") << "\n";
-        return saved ? 0 : 1;
+        const Result<QString> stored = QCoro::waitFor(bridge::storedPassword(999999999));
+        QString keyring = QStringLiteral("error: %1").arg(stored.error);
+        if (stored.ok) {
+            keyring = stored.value.isEmpty() ? QStringLiteral("empty") : QStringLiteral("non-empty");
+        }
+        out << "keyring read: " << keyring << "\n";
+        return saved.ok ? 0 : 1;
     }
 
     if (parser.isSet(terminalSmokeOption)) {
@@ -215,6 +237,7 @@ int main(int argc, char *argv[]) {
 
     // Every DB call below runs on the pool opened here, so --db holds for
     // writes too.
+    const BridgeShutdown shutdown;
     if (const Result<QString> init = initBridge(parser.value(databaseOption)); !init.ok) {
         if (parser.isSet(smokeOption)) {
             QTextStream(stderr) << "init: " << init.error << "\n";
@@ -239,5 +262,7 @@ int main(int argc, char *argv[]) {
 
     window.loadSnapshot();
     window.show();
+    // The window saves the last session and the settings while it closes;
+    // `shutdown` then closes the database (it outlives `window`).
     return QApplication::exec();
 }

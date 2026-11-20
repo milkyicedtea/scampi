@@ -10,13 +10,13 @@
 #include <QHBoxLayout>
 #include <QHeaderView>
 #include <QInputDialog>
+#include <QLabel>
 #include <QLineEdit>
 #include <QMessageBox>
+#include <QPointer>
 #include <QPushButton>
 #include <QTableWidget>
 #include <QVBoxLayout>
-
-#include <exception>
 
 KeyManagerDialog::KeyManagerDialog(QWidget *parent)
     : QDialog(parent) {
@@ -51,6 +51,12 @@ void KeyManagerDialog::setupUi() {
     m_table->setEditTriggers(QAbstractItemView::NoEditTriggers);
     layout->addWidget(m_table, 1);
 
+    m_status = new QLabel(this);
+    m_status->setObjectName(QStringLiteral("keyManagerStatus"));
+    m_status->setWordWrap(true);
+    m_status->setTextFormat(Qt::PlainText);
+    layout->addWidget(m_status);
+
     auto *buttons = new QHBoxLayout();
     m_generate = new QPushButton(QStringLiteral("Genera…"), this);
     m_import = new QPushButton(QStringLiteral("Importa…"), this);
@@ -75,20 +81,43 @@ void KeyManagerDialog::setupUi() {
     connect(m_export, &QPushButton::clicked, this, &KeyManagerDialog::exportPublicKey);
     connect(m_delete, &QPushButton::clicked, this, &KeyManagerDialog::deleteKey);
     connect(m_copy, &QPushButton::clicked, this, &KeyManagerDialog::copyFingerprint);
-    connect(m_table, &QTableWidget::itemSelectionChanged, this, [this] {
-        const bool hasSelection = !selectedPath().isEmpty();
-        m_export->setEnabled(hasSelection);
-        m_delete->setEnabled(hasSelection);
-        m_copy->setEnabled(hasSelection);
-    });
-    m_export->setEnabled(false);
-    m_delete->setEnabled(false);
-    m_copy->setEnabled(false);
+    connect(m_table, &QTableWidget::itemSelectionChanged, this, &KeyManagerDialog::updateActions);
+    updateActions();
 }
 
-void KeyManagerDialog::refresh() {
+void KeyManagerDialog::setBusy(const bool busy, const QString &message) {
+    m_busy = busy;
+    m_status->setText(message);
+    if (busy) {
+        setCursor(Qt::BusyCursor);
+    } else {
+        unsetCursor();
+    }
+    updateActions();
+}
+
+void KeyManagerDialog::updateActions() {
+    const bool hasSelection = !selectedPath().isEmpty();
+    m_generate->setEnabled(!m_busy);
+    m_import->setEnabled(!m_busy);
+    m_export->setEnabled(!m_busy && hasSelection);
+    m_delete->setEnabled(!m_busy && hasSelection);
+    m_copy->setEnabled(hasSelection);
+}
+
+QCoro::Task<> KeyManagerDialog::refresh() {
+    setBusy(true, QStringLiteral("Caricamento chiavi…"));
+    const QPointer<KeyManagerDialog> self(this);
+    const Result<QVector<ManagedKeyRecord>> keys = co_await bridge::listManagedKeys();
+    if (self.isNull()) {
+        co_return;
+    }
+    setBusy(false, keys.ok ? QString() : QStringLiteral("Impossibile leggere le chiavi: %1").arg(keys.error));
+    showKeys(keys.value);
+}
+
+void KeyManagerDialog::showKeys(const QVector<ManagedKeyRecord> &keys) {
     m_table->setRowCount(0);
-    const QVector<ManagedKeyRecord> keys = listManagedKeys();
     for (const ManagedKeyRecord &key : keys) {
         const int row = m_table->rowCount();
         m_table->insertRow(row);
@@ -104,11 +133,8 @@ void KeyManagerDialog::refresh() {
     }
     if (m_table->rowCount() > 0) {
         m_table->selectRow(0);
-    } else {
-        m_export->setEnabled(false);
-        m_delete->setEnabled(false);
-        m_copy->setEnabled(false);
     }
+    updateActions();
 }
 
 QString KeyManagerDialog::defaultKeyDirectory() { return QDir::home().filePath(QStringLiteral(".ssh")); }
@@ -122,19 +148,22 @@ QString KeyManagerDialog::selectedPath() const {
     return item != nullptr ? item->data(Qt::UserRole).toString() : QString();
 }
 
-void KeyManagerDialog::generateKey() {
+QCoro::Task<> KeyManagerDialog::generateKey() {
+    if (m_busy) {
+        co_return;
+    }
     bool accepted = false;
     const QString algorithm = QInputDialog::getItem(
         this, QStringLiteral("Genera chiave SSH"), QStringLiteral("Algoritmo:"),
         {QStringLiteral("ed25519"), QStringLiteral("rsa"), QStringLiteral("ecdsa")}, 0, false, &accepted);
     if (!accepted) {
-        return;
+        co_return;
     }
     QString name =
         QInputDialog::getText(this, QStringLiteral("Genera chiave SSH"), QStringLiteral("Nome file (in ~/.ssh):"),
                               QLineEdit::Normal, QStringLiteral("scampi_%1").arg(algorithm), &accepted);
     if (!accepted || name.trimmed().isEmpty()) {
-        return;
+        co_return;
     }
     name = name.trimmed();
     if (!name.startsWith(QLatin1Char('/'))) {
@@ -143,33 +172,54 @@ void KeyManagerDialog::generateKey() {
     const QString passphrase = QInputDialog::getText(this, QStringLiteral("Genera chiave SSH"),
                                                      QStringLiteral("Passphrase (vuota = nessuna cifratura):"),
                                                      QLineEdit::Password, QString(), &accepted);
-    if (!accepted) {
-        return;
+    if (!accepted || m_busy) {
+        co_return;
     }
-    QString error;
-    if (!generateManagedKey(name, algorithm, passphrase, &error)) {
-        QMessageBox::warning(this, QStringLiteral("Chiavi SSH"), error);
-        return;
+    // RSA generation takes seconds.
+    setBusy(true, QStringLiteral("Generazione chiave %1…").arg(algorithm));
+    const QPointer<KeyManagerDialog> self(this);
+    const Result<bool> generated = co_await bridge::generateManagedKey(name, algorithm, passphrase);
+    // The key exists even if the dialog was closed meanwhile: its passphrase
+    // still goes to the keyring.
+    bool keyringStored = true;
+    QString keyringError;
+    if (generated.ok && !passphrase.isEmpty()) {
+        const Result<bool> stored = co_await bridge::storePassphrase(name, passphrase);
+        keyringStored = stored.ok;
+        keyringError = stored.error;
     }
-    if (!passphrase.isEmpty()) {
-        storePassphrase(name, passphrase);
+    if (self.isNull()) {
+        co_return;
     }
-    refresh();
+    setBusy(false);
+    if (!generated.ok) {
+        QMessageBox::warning(this, QStringLiteral("Chiavi SSH"), generated.error);
+        co_return;
+    }
+    if (!keyringStored) {
+        QMessageBox::warning(
+            this, QStringLiteral("Chiavi SSH"),
+            QStringLiteral("Chiave creata, ma la passphrase non è stata salvata nel keyring: %1").arg(keyringError));
+    }
     emit keysChanged();
+    co_await refresh();
 }
 
-void KeyManagerDialog::importKey() {
+QCoro::Task<> KeyManagerDialog::importKey() {
+    if (m_busy) {
+        co_return;
+    }
     const QString source = QFileDialog::getOpenFileName(this, QStringLiteral("Importa chiave privata"),
                                                         QDir::homePath(), QStringLiteral("Tutti i file (*)"));
     if (source.isEmpty()) {
-        return;
+        co_return;
     }
     bool accepted = false;
     QString name =
         QInputDialog::getText(this, QStringLiteral("Importa chiave SSH"), QStringLiteral("Nome file (in ~/.ssh):"),
                               QLineEdit::Normal, QFileInfo(source).fileName(), &accepted);
     if (!accepted || name.trimmed().isEmpty()) {
-        return;
+        co_return;
     }
     name = name.trimmed();
     if (!name.startsWith(QLatin1Char('/'))) {
@@ -178,67 +228,96 @@ void KeyManagerDialog::importKey() {
     const QString passphrase = QInputDialog::getText(this, QStringLiteral("Importa chiave SSH"),
                                                      QStringLiteral("Passphrase (se la chiave è cifrata):"),
                                                      QLineEdit::Password, QString(), &accepted);
-    if (!accepted) {
-        return;
+    if (!accepted || m_busy) {
+        co_return;
     }
-    QString error;
-    if (!importManagedKey(source, name, passphrase, &error)) {
-        QMessageBox::warning(this, QStringLiteral("Chiavi SSH"), error);
-        return;
+    setBusy(true, QStringLiteral("Importazione chiave…"));
+    const QPointer<KeyManagerDialog> self(this);
+    const Result<bool> imported = co_await bridge::importManagedKey(source, name, passphrase);
+    // As for generation: the imported key keeps its passphrase even if the
+    // dialog was closed meanwhile.
+    bool keyringStored = true;
+    QString keyringError;
+    if (imported.ok && !passphrase.isEmpty()) {
+        const Result<bool> stored = co_await bridge::storePassphrase(name, passphrase);
+        keyringStored = stored.ok;
+        keyringError = stored.error;
     }
-    if (!passphrase.isEmpty()) {
-        storePassphrase(name, passphrase);
+    if (self.isNull()) {
+        co_return;
     }
-    refresh();
+    setBusy(false);
+    if (!imported.ok) {
+        QMessageBox::warning(this, QStringLiteral("Chiavi SSH"), imported.error);
+        co_return;
+    }
+    if (!keyringStored) {
+        QMessageBox::warning(
+            this, QStringLiteral("Chiavi SSH"),
+            QStringLiteral("Chiave importata, ma la passphrase non è stata salvata nel keyring: %1").arg(keyringError));
+    }
     emit keysChanged();
+    co_await refresh();
 }
 
-void KeyManagerDialog::exportPublicKey() {
+QCoro::Task<> KeyManagerDialog::exportPublicKey() {
     const QString path = selectedPath();
-    if (path.isEmpty()) {
-        return;
+    if (m_busy || path.isEmpty()) {
+        co_return;
     }
-    QString error;
-    const QString publicKey = exportManagedPublicKey(path, &error);
-    if (publicKey.isEmpty()) {
-        QMessageBox::warning(this, QStringLiteral("Chiavi SSH"), error);
-        return;
+    setBusy(true, QStringLiteral("Lettura chiave pubblica…"));
+    const QPointer<KeyManagerDialog> self(this);
+    const Result<QString> publicKey = co_await bridge::exportManagedPublicKey(path);
+    if (self.isNull()) {
+        co_return;
+    }
+    setBusy(false);
+    if (!publicKey.ok || publicKey.value.isEmpty()) {
+        QMessageBox::warning(this, QStringLiteral("Chiavi SSH"), publicKey.error);
+        co_return;
     }
     const QString destination =
         QFileDialog::getSaveFileName(this, QStringLiteral("Esporta chiave pubblica"),
                                      QDir::home().filePath(QFileInfo(path).fileName() + QStringLiteral(".pub")),
                                      QStringLiteral("Chiavi pubbliche (*.pub);;Tutti i file (*)"));
     if (destination.isEmpty()) {
-        return;
+        co_return;
     }
     QFile file(destination);
     if (!file.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
         QMessageBox::warning(this, QStringLiteral("Chiavi SSH"),
                              QStringLiteral("Impossibile scrivere %1.").arg(destination));
-        return;
+        co_return;
     }
-    file.write(publicKey.toUtf8());
+    file.write(publicKey.value.toUtf8());
     file.write("\n");
 }
 
-void KeyManagerDialog::deleteKey() {
+QCoro::Task<> KeyManagerDialog::deleteKey() {
     const QString path = selectedPath();
-    if (path.isEmpty()) {
-        return;
+    if (m_busy || path.isEmpty()) {
+        co_return;
     }
     if (QMessageBox::question(
             this, QStringLiteral("Elimina chiave"),
             QStringLiteral("Eliminare la chiave gestita '%1' e il relativo file .pub?").arg(QFileInfo(path).fileName()),
-            QMessageBox::Yes | QMessageBox::No, QMessageBox::No) != QMessageBox::Yes) {
-        return;
+            QMessageBox::Yes | QMessageBox::No, QMessageBox::No) != QMessageBox::Yes ||
+        m_busy) {
+        co_return;
     }
-    QString error;
-    if (!deleteManagedKey(path, &error)) {
-        QMessageBox::warning(this, QStringLiteral("Chiavi SSH"), error);
-        return;
+    setBusy(true, QStringLiteral("Eliminazione chiave…"));
+    const QPointer<KeyManagerDialog> self(this);
+    const Result<bool> deleted = co_await bridge::deleteManagedKey(path);
+    if (self.isNull()) {
+        co_return;
     }
-    refresh();
+    setBusy(false);
+    if (!deleted.ok) {
+        QMessageBox::warning(this, QStringLiteral("Chiavi SSH"), deleted.error);
+        co_return;
+    }
     emit keysChanged();
+    co_await refresh();
 }
 
 void KeyManagerDialog::copyFingerprint() {

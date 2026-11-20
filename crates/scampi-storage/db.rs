@@ -177,6 +177,46 @@ impl Storage {
         &self.path
     }
 
+    /// Close the pool and wait until its idle connections are closed.
+    ///
+    /// Closing the last connection to the file checkpoints the WAL and
+    /// removes the `-wal`/`-shm` files. Later calls on this pool (and every
+    /// clone of it) fail with [`StorageError::Pool`] (`Closed`); nothing is
+    /// reopened.
+    ///
+    /// Connections checked out at close time (an in-flight request) finish
+    /// their work and are then dropped by the pool in the background
+    /// instead of being returned; the WAL goes away when the last of them
+    /// closes. Idle connections are taken out of the pool first so their
+    /// close is awaited here: the pool's own drop closes them in
+    /// fire-and-forget blocking tasks, which may not run before process
+    /// exit.
+    pub async fn close(&self) -> Result<()> {
+        let idle = self.pool.retain(|_, _| false).removed;
+        self.pool.close();
+        tokio::task::spawn_blocking(move || {
+            let mut outcome = Ok(());
+            for wrapper in idle {
+                let file = match wrapper.lock() {
+                    // The wrapper still drops its content in the background:
+                    // hand it an in-memory connection instead of the file.
+                    Ok(mut guard) => {
+                        std::mem::replace(&mut *guard, SqliteConnection::open_in_memory()?)
+                    }
+                    Err(poisoned) => match poisoned.into_inner().take() {
+                        Some(file) => file,
+                        None => continue,
+                    },
+                };
+                if let Err((_, error)) = file.close() {
+                    outcome = Err(error.into());
+                }
+            }
+            outcome
+        })
+        .await?
+    }
+
     /// Run `work` with a pooled connection on a blocking thread.
     ///
     /// For flows that need several [`crate::ops`] calls on one connection

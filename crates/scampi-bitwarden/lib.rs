@@ -3,16 +3,23 @@
 //! The CLI owns the E2E encryption and supports cloud, self-hosted Bitwarden,
 //! and Vaultwarden. Passwords are written to the child stdin, and the session
 //! token is passed through `BW_SESSION`, never through argv.
+//!
+//! Every `bw` call is an async `tokio::process` child (killed when its future
+//! is dropped); keyring access goes through the serialised async
+//! [`scampi_credentials::Keyring`].
 
 use std::collections::HashSet;
-use std::io::Write;
-use std::process::{Command, Stdio};
+use std::io::ErrorKind;
+use std::path::PathBuf;
+use std::process::{Output, Stdio};
 
 use chrono::NaiveDateTime;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use tokio::io::AsyncWriteExt;
+use tokio::process::Command;
 
-use scampi_credentials::CredentialManager;
+use scampi_credentials::{CredentialBackend, CredentialError, Keyring};
 use scampi_storage::{Connection, ConnectionInput, Storage};
 
 const ITEM_PREFIXES: &[&str] = &["[Scampi] ", "[Remmona] "];
@@ -157,57 +164,153 @@ impl SyncReport {
     }
 }
 
+/// The `bw` executable the calls run.
+#[derive(Debug, Clone, Default)]
+pub struct BwCli {
+    /// `None`: look `bw` up in `PATH` at every call.
+    binary: Option<PathBuf>,
+}
+
+impl BwCli {
+    /// `bw` from `PATH`, resolved at every call.
+    pub fn system() -> Self {
+        Self::default()
+    }
+
+    /// A specific executable (tests use a stub script).
+    pub fn at(binary: impl Into<PathBuf>) -> Self {
+        Self {
+            binary: Some(binary.into()),
+        }
+    }
+
+    fn binary(&self) -> Option<PathBuf> {
+        match &self.binary {
+            Some(binary) => binary.is_file().then(|| binary.clone()),
+            None => which("bw"),
+        }
+    }
+
+    async fn run(
+        &self,
+        args: &[&str],
+        session: Option<&str>,
+        stdin_text: Option<&str>,
+    ) -> std::result::Result<Output, String> {
+        let binary = self
+            .binary()
+            .ok_or_else(|| "bw non installato".to_owned())?;
+        let mut command = Command::new(binary);
+        command
+            .args(args)
+            .kill_on_drop(true)
+            .stdin(if stdin_text.is_some() {
+                Stdio::piped()
+            } else {
+                Stdio::null()
+            })
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        if let Some(session) = session {
+            command.env("BW_SESSION", session);
+        }
+        let mut child = command.spawn().map_err(|error| error.to_string())?;
+        let stdin = child.stdin.take();
+        let feed = async move {
+            let (Some(mut stdin), Some(text)) = (stdin, stdin_text) else {
+                return Ok(());
+            };
+            stdin.write_all(text.as_bytes()).await?;
+            stdin.write_all(b"\n").await
+            // Dropping `stdin` closes the pipe.
+        };
+        let (fed, output) = tokio::join!(feed, child.wait_with_output());
+        let output = output.map_err(|error| error.to_string())?;
+        match fed {
+            // `bw` exited without reading stdin: its output tells why.
+            Err(error) if error.kind() != ErrorKind::BrokenPipe => Err(error.to_string()),
+            _ => Ok(output),
+        }
+    }
+}
+
+/// Credentials and server of a `bw` login.
+#[derive(Debug, Clone, Copy)]
+pub struct Login<'a> {
+    pub server: &'a str,
+    pub email: &'a str,
+    pub password: &'a str,
+    pub cloud: bool,
+    /// Two-factor method id (`--method`), if any.
+    pub method: Option<&'a str>,
+    /// Two-factor code (`--code`), if any.
+    pub code: Option<&'a str>,
+}
+
 pub struct BwClient {
+    cli: BwCli,
     session: String,
 }
 
 impl BwClient {
-    pub fn connect(
-        server: &str,
-        email: &str,
-        password: &str,
-        cloud: bool,
-        method: Option<&str>,
-        code: Option<&str>,
+    /// Log in (or unlock) with the `bw` from `PATH` and save the session in
+    /// the OS keyring.
+    pub async fn connect(login: &Login<'_>) -> std::result::Result<Self, String> {
+        Self::connect_with(BwCli::system(), scampi_credentials::system(), login).await
+    }
+
+    /// [`BwClient::connect`] with an explicit `bw` and keyring.
+    ///
+    /// Errors are the last stderr line of the failing step; a login that
+    /// needs a two-factor code fails with [`TWO_FACTOR_PREFIX`] + message.
+    pub async fn connect_with<B: CredentialBackend + 'static>(
+        cli: BwCli,
+        keyring: &Keyring<B>,
+        login: &Login<'_>,
     ) -> std::result::Result<Self, String> {
-        if !available() {
+        if cli.binary().is_none() {
             return Err("Bitwarden CLI (`bw`) non installato".to_owned());
         }
-        if !cloud {
-            if !server.starts_with("https://") {
+        if !login.cloud {
+            if !login.server.starts_with("https://") {
                 return Err("URL Bitwarden: https:// obbligatorio".to_owned());
             }
-            let output = run(&["config", "server", server], None, None)?;
+            let output = cli
+                .run(&["config", "server", login.server], None, None)
+                .await?;
             if !output.status.success() {
                 return Err(last_line(&output.stderr, "config server fallito"));
             }
         } else {
-            let _ = run(&["config", "server", CLOUD_SERVER], None, None);
+            let _ = cli
+                .run(&["config", "server", CLOUD_SERVER], None, None)
+                .await;
         }
 
         // Login prompts for the password on stdin; re-running when already
         // logged in is harmless because unlock is tried next. Two-factor
         // methods use the CLI's `--method`/`--code` flags.
-        let mut login_args = vec!["login", email];
-        if let Some(method) = method.filter(|method| !method.is_empty()) {
+        let mut login_args = vec!["login", login.email];
+        if let Some(method) = login.method.filter(|method| !method.is_empty()) {
             login_args.push("--method");
             login_args.push(method);
         }
-        if let Some(code) = code.filter(|code| !code.is_empty()) {
+        let code = login.code.filter(|code| !code.is_empty());
+        if let Some(code) = code {
             login_args.push("--code");
             login_args.push(code);
         }
         login_args.push("--raw");
-        let login = run(&login_args, None, Some(password));
-        if let Ok(output) = login {
+        let attempt = cli.run(&login_args, None, Some(login.password)).await;
+        if let Ok(output) = attempt {
             if output.status.success() {
                 let session = String::from_utf8_lossy(&output.stdout).trim().to_owned();
                 if !session.is_empty() {
-                    CredentialManager::set_secret("bw_session", &session);
-                    return Ok(Self { session });
+                    save_session(keyring, &session).await;
+                    return Ok(Self { cli, session });
                 }
             }
-            match code {
+            match login.code {
                 None if login_requires_two_factor(&output) => {
                     return Err(format!(
                         "{TWO_FACTOR_PREFIX}{}",
@@ -219,7 +322,9 @@ impl BwClient {
             }
         }
 
-        let unlock = run(&["unlock", "--raw"], None, Some(password))?;
+        let unlock = cli
+            .run(&["unlock", "--raw"], None, Some(login.password))
+            .await?;
         if !unlock.status.success() {
             return Err(last_line(&unlock.stderr, "unlock Bitwarden fallito"));
         }
@@ -227,29 +332,38 @@ impl BwClient {
         if session.is_empty() {
             return Err("Bitwarden: sessione vuota".to_owned());
         }
-        CredentialManager::set_secret("bw_session", &session);
-        Ok(Self { session })
+        save_session(keyring, &session).await;
+        Ok(Self { cli, session })
     }
 
     /// Use an already unlocked CLI session token, for tests and hosts that
     /// manage `bw` outside the desktop app.
     pub fn from_session(session: impl Into<String>) -> Self {
         Self {
+            cli: BwCli::system(),
             session: session.into(),
         }
     }
 
-    pub fn from_saved_session() -> Option<Self> {
-        let session = CredentialManager::secret("bw_session")?;
+    /// The session saved in the OS keyring by the last login, if any. A
+    /// keyring that fails to answer counts as "no session".
+    pub async fn from_saved_session() -> Option<Self> {
+        let session = match scampi_credentials::system().secret("bw_session").await {
+            Ok(session) => session?,
+            Err(error) => {
+                log::warn!("sessione Bitwarden non letta: {error}");
+                return None;
+            }
+        };
         if session.is_empty() {
             None
         } else {
-            Some(Self { session })
+            Some(Self::from_session(session))
         }
     }
 
-    pub fn sync(&self) -> std::result::Result<(), String> {
-        let output = run(&["sync"], Some(&self.session), None)?;
+    pub async fn sync(&self) -> std::result::Result<(), String> {
+        let output = self.run(&["sync"], None).await?;
         if output.status.success() {
             Ok(())
         } else {
@@ -257,8 +371,8 @@ impl BwClient {
         }
     }
 
-    pub fn list_items(&self) -> std::result::Result<Vec<Value>, String> {
-        let output = run(&["list", "items"], Some(&self.session), None)?;
+    pub async fn list_items(&self) -> std::result::Result<Vec<Value>, String> {
+        let output = self.run(&["list", "items"], None).await?;
         if !output.status.success() {
             return Err(last_line(&output.stderr, "lettura vault fallita"));
         }
@@ -266,9 +380,9 @@ impl BwClient {
             .map_err(|error| format!("JSON Bitwarden non valido: {error}"))
     }
 
-    pub fn create_item(&self, item: &Value) -> std::result::Result<String, String> {
-        let encoded = self.encode(item)?;
-        let output = run(&["create", "item", &encoded], Some(&self.session), None)?;
+    pub async fn create_item(&self, item: &Value) -> std::result::Result<String, String> {
+        let encoded = self.encode(item).await?;
+        let output = self.run(&["create", "item", &encoded], None).await?;
         if !output.status.success() {
             return Err(last_line(&output.stderr, "creazione item fallita"));
         }
@@ -281,9 +395,9 @@ impl BwClient {
             .ok_or_else(|| "item creato senza id".to_owned())
     }
 
-    pub fn edit_item(&self, id: &str, item: &Value) -> std::result::Result<(), String> {
-        let encoded = self.encode(item)?;
-        let output = run(&["edit", "item", id, &encoded], Some(&self.session), None)?;
+    pub async fn edit_item(&self, id: &str, item: &Value) -> std::result::Result<(), String> {
+        let encoded = self.encode(item).await?;
+        let output = self.run(&["edit", "item", id, &encoded], None).await?;
         if output.status.success() {
             Ok(())
         } else {
@@ -291,8 +405,8 @@ impl BwClient {
         }
     }
 
-    pub fn delete_item(&self, id: &str) -> std::result::Result<(), String> {
-        let output = run(&["delete", "item", id], Some(&self.session), None)?;
+    pub async fn delete_item(&self, id: &str) -> std::result::Result<(), String> {
+        let output = self.run(&["delete", "item", id], None).await?;
         if output.status.success() {
             Ok(())
         } else {
@@ -300,26 +414,58 @@ impl BwClient {
         }
     }
 
-    fn encode(&self, item: &Value) -> std::result::Result<String, String> {
+    async fn encode(&self, item: &Value) -> std::result::Result<String, String> {
         let json = serde_json::to_string(item).map_err(|error| error.to_string())?;
-        let output = run(&["encode"], Some(&self.session), Some(&json))?;
+        let output = self.run(&["encode"], Some(&json)).await?;
         if output.status.success() {
             Ok(String::from_utf8_lossy(&output.stdout).trim().to_owned())
         } else {
             Err(last_line(&output.stderr, "encode Bitwarden fallito"))
         }
     }
+
+    async fn run(
+        &self,
+        args: &[&str],
+        stdin_text: Option<&str>,
+    ) -> std::result::Result<Output, String> {
+        self.cli.run(args, Some(&self.session), stdin_text).await
+    }
+}
+
+/// Remember the session for auto sync; a keyring failure only costs the
+/// next auto sync, so it does not fail the login.
+async fn save_session<B: CredentialBackend + 'static>(keyring: &Keyring<B>, session: &str) {
+    if let Err(error) = keyring.set_secret("bw_session", session).await {
+        log::warn!("sessione Bitwarden non salvata nel keyring: {error}");
+    }
 }
 
 /// Sync with the saved `bw` session, if any.
-///
-/// Transitional: `bw` still runs through blocking `std::process`, so the
-/// future blocks its executor thread while a subprocess is running.
 pub async fn auto_sync(storage: &Storage) -> std::result::Result<Option<SyncReport>, String> {
-    let Some(client) = BwClient::from_saved_session() else {
+    let Some(client) = BwClient::from_saved_session().await else {
         return Ok(None);
     };
     sync_connections(&client, storage).await.map(Some)
+}
+
+/// Why one item of a sync failed.
+enum StepError {
+    /// Reported in [`SyncReport::errors`]; the sync goes on.
+    Item(String),
+    /// The keyring stopped answering: every later item would wait for the
+    /// same timeout, so the whole sync fails.
+    Abort(String),
+}
+
+impl From<String> for StepError {
+    fn from(error: String) -> Self {
+        Self::Item(error)
+    }
+}
+
+fn keyring_abort(error: CredentialError) -> StepError {
+    StepError::Abort(error.to_string())
 }
 
 pub async fn sync_connections(
@@ -327,10 +473,11 @@ pub async fn sync_connections(
     storage: &Storage,
 ) -> std::result::Result<SyncReport, String> {
     let mut report = SyncReport::new();
-    client.sync()?;
+    client.sync().await?;
 
     let items = client
         .list_items()
+        .await
         .map_err(|error| format!("lista vault: {error}"))?;
     let remote_ids: HashSet<String> = items
         .iter()
@@ -380,7 +527,8 @@ pub async fn sync_connections(
         }
         match pull_item(storage, id, &payload).await {
             Ok(()) => report.pulled += 1,
-            Err(error) => report.errors.push(format!("{name}: {error}")),
+            Err(StepError::Item(error)) => report.errors.push(format!("{name}: {error}")),
+            Err(StepError::Abort(error)) => return Err(error),
         }
     }
 
@@ -400,7 +548,10 @@ pub async fn sync_connections(
         }
         match push_connection(client, storage, connection.id).await {
             Ok(()) => report.pushed += 1,
-            Err(error) => report.errors.push(format!("{}: {error}", connection.name)),
+            Err(StepError::Item(error)) => {
+                report.errors.push(format!("{}: {error}", connection.name));
+            }
+            Err(StepError::Abort(error)) => return Err(error),
         }
     }
 
@@ -413,7 +564,7 @@ pub async fn delete_remote_connection(
     storage: &Storage,
     id: i64,
 ) -> std::result::Result<bool, String> {
-    let Some(client) = BwClient::from_saved_session() else {
+    let Some(client) = BwClient::from_saved_session().await else {
         return Ok(false);
     };
     let Some(connection) = storage
@@ -426,7 +577,7 @@ pub async fn delete_remote_connection(
     let Some(bw_id) = connection.bitwarden_id.as_deref() else {
         return Ok(false);
     };
-    client.delete_item(bw_id)?;
+    client.delete_item(bw_id).await?;
     storage
         .set_bitwarden_id(id, None)
         .await
@@ -434,7 +585,7 @@ pub async fn delete_remote_connection(
     Ok(true)
 }
 
-fn login_requires_two_factor(output: &std::process::Output) -> bool {
+fn login_requires_two_factor(output: &Output) -> bool {
     login_requires_two_factor_text(
         &String::from_utf8_lossy(&output.stdout),
         &String::from_utf8_lossy(&output.stderr),
@@ -481,7 +632,7 @@ async fn push_connection(
     client: &BwClient,
     storage: &Storage,
     id: i64,
-) -> std::result::Result<(), String> {
+) -> std::result::Result<(), StepError> {
     let connection = storage
         .get_connection(id)
         .await
@@ -496,11 +647,12 @@ async fn push_connection(
             .map(|group| group.name),
         None => None,
     };
-    let password = CredentialManager::password(id);
-    let passphrase = connection
-        .key_path
-        .as_deref()
-        .and_then(CredentialManager::passphrase);
+    let keyring = scampi_credentials::system();
+    let password = keyring.password(id).await.map_err(keyring_abort)?;
+    let passphrase = match connection.key_path.as_deref() {
+        Some(key_path) => keyring.passphrase(key_path).await.map_err(keyring_abort)?,
+        None => None,
+    };
     let payload = connection_payload(
         &connection,
         group_name.as_deref(),
@@ -516,9 +668,9 @@ async fn push_connection(
         "fields": [],
     });
     if let Some(bw_id) = connection.bitwarden_id.as_deref() {
-        client.edit_item(bw_id, &item)?;
+        client.edit_item(bw_id, &item).await?;
     } else {
-        let new_id = client.create_item(&item)?;
+        let new_id = client.create_item(&item).await?;
         storage
             .set_bitwarden_id(id, Some(new_id))
             .await
@@ -531,7 +683,7 @@ async fn pull_item(
     storage: &Storage,
     bw_id: &str,
     payload: &Value,
-) -> std::result::Result<(), String> {
+) -> std::result::Result<(), StepError> {
     let payload = sanitize_item(payload);
     let existing = storage
         .list_connections()
@@ -640,45 +792,26 @@ async fn pull_item(
         .set_bitwarden_id(id, Some(bw_id.to_owned()))
         .await
         .map_err(|error| error.to_string())?;
+    let keyring = scampi_credentials::system();
     if let Some(password) = payload.get("password").and_then(Value::as_str) {
-        CredentialManager::set_password(id, password);
+        stored_or_abort(keyring.set_password(id, password).await)?;
     }
     if let (Some(passphrase), Some(key_path)) = (
         payload.get("passphrase").and_then(Value::as_str),
         input.key_path.as_deref(),
     ) {
-        CredentialManager::set_passphrase(key_path, passphrase);
+        stored_or_abort(keyring.set_passphrase(key_path, passphrase).await)?;
     }
     Ok(())
 }
 
-fn run(
-    args: &[&str],
-    session: Option<&str>,
-    stdin_text: Option<&str>,
-) -> std::result::Result<std::process::Output, String> {
-    let binary = which("bw").ok_or_else(|| "bw non installato".to_owned())?;
-    let mut command = Command::new(binary);
-    command.args(args);
-    command.stdin(if stdin_text.is_some() {
-        Stdio::piped()
-    } else {
-        Stdio::null()
-    });
-    command.stdout(Stdio::piped()).stderr(Stdio::piped());
-    if let Some(session) = session {
-        command.env("BW_SESSION", session);
+/// A refused keyring write keeps the pulled item (the store already warned);
+/// a keyring that stopped answering fails the sync.
+fn stored_or_abort(result: scampi_credentials::Result<()>) -> std::result::Result<(), StepError> {
+    match result {
+        Ok(()) | Err(CredentialError::Unavailable) => Ok(()),
+        Err(error) => Err(keyring_abort(error)),
     }
-    let mut child = command.spawn().map_err(|error| error.to_string())?;
-    if let Some(text) = stdin_text
-        && let Some(mut stdin) = child.stdin.take()
-    {
-        stdin
-            .write_all(text.as_bytes())
-            .and_then(|_| stdin.write_all(b"\n"))
-            .map_err(|error| error.to_string())?;
-    }
-    child.wait_with_output().map_err(|error| error.to_string())
 }
 
 fn last_line(stderr: &[u8], fallback: &str) -> String {
@@ -691,12 +824,11 @@ fn last_line(stderr: &[u8], fallback: &str) -> String {
         .to_owned()
 }
 
-fn which(name: &str) -> Option<String> {
+fn which(name: &str) -> Option<PathBuf> {
     let path = std::env::var_os("PATH")?;
     std::env::split_paths(&path)
         .map(|dir| dir.join(name))
         .find(|candidate| candidate.is_file())
-        .map(|candidate| candidate.display().to_string())
 }
 
 #[cfg(test)]

@@ -2627,6 +2627,8 @@ dependencies = [
  "scampi-storage",
  "serde",
  "serde_json",
+ "tempfile",
+ "tokio",
 ]
 
 [[package]]
@@ -2682,6 +2684,8 @@ version = "0.1.0"
 dependencies = [
  "keyring",
  "log",
+ "thiserror",
+ "tokio",
 ]
 
 [[package]]
@@ -3286,6 +3290,7 @@ dependencies = [
  "libc",
  "mio",
  "pin-project-lite",
+ "signal-hook-registry",
  "socket2",
  "tokio-macros",
  "windows-sys 0.61.2",

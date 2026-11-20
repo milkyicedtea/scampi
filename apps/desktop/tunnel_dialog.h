@@ -1,5 +1,6 @@
 #pragma once
 
+#include <QCoroTask>
 #include <QDialog>
 
 #include "rust_bridge.h"
@@ -41,7 +42,8 @@ private:
     void refreshTraffic();
     void copyPort() const;
     void restoreTunnels();
-    void persistTunnels();
+    // Fire-and-forget: a failure shows in the status line.
+    QCoro::Task<> persistTunnels();
 
     QVector<TunnelTarget> m_targets;
     QVector<TunnelEntry> m_entries;

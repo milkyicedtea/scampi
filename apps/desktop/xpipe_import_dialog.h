@@ -1,5 +1,6 @@
 #pragma once
 
+#include <QCoroTask>
 #include <QDialog>
 
 class QComboBox;
@@ -23,11 +24,13 @@ public:
 
 private:
     void browse();
-    void inspect() const;
+    // Runs off the GUI thread; a newer inspection supersedes an older one.
+    QCoro::Task<> inspect();
 
     QLineEdit *m_path = nullptr;
     QLabel *m_summary = nullptr;
     QComboBox *m_client = nullptr;
     QLabel *m_clientSource = nullptr;
     QPushButton *m_import = nullptr;
+    quint64 m_inspection = 0;
 };

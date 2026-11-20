@@ -240,45 +240,6 @@ SettingsRecord loadSettings() {
     return record;
 }
 
-bool saveSettings(const QJsonObject &patch) {
-    const QByteArray json = QJsonDocument(patch).toJson(QJsonDocument::Compact);
-    return scampi_settings_patch(json.constData()) == 0;
-}
-
-QString storedPassword(const qint64 connectionId) { return takeString(scampi_password_get(connectionId)); }
-
-bool storePassword(const qint64 connectionId, const QString &password) {
-    if (password.isEmpty()) {
-        scampi_password_delete(connectionId);
-        return true;
-    }
-    const QByteArray value = password.toUtf8();
-    return scampi_password_set(connectionId, value.constData()) == 0;
-}
-
-StoredPassphrase storedPassphraseInfo(const QString &keyPath) {
-    StoredPassphrase result;
-    const QByteArray path = keyPath.toUtf8();
-    result.present = scampi_passphrase_has(path.constData()) == 1;
-    if (result.present) {
-        result.value = takeString(scampi_passphrase_get(path.constData()));
-    }
-    return result;
-}
-
-bool storePassphrase(const QString &keyPath, const QString &passphrase) {
-    // Unlike passwords, an empty passphrase is a meaningful value: it records
-    // that the key needs none, so Scampi stops asking.
-    const QByteArray path = keyPath.toUtf8();
-    const QByteArray value = passphrase.toUtf8();
-    return scampi_passphrase_set(path.constData(), value.constData()) == 0;
-}
-
-bool deleteStoredPassphrase(const QString &keyPath) {
-    const QByteArray path = keyPath.toUtf8();
-    return scampi_passphrase_delete(path.constData()) == 0;
-}
-
 namespace {
 
 Snapshot parseSnapshot(const QJsonObject &data) {
@@ -421,6 +382,8 @@ Result<QString> initBridge(const QString &databasePath) {
     return result;
 }
 
+void shutdownBridge() { scampi_shutdown(); }
+
 namespace bridge {
 
 BridgeRequest<Snapshot> snapshot() {
@@ -527,40 +490,6 @@ BridgeRequest<bool> saveLastSession(const QVector<qint64> &ids) {
 
 } // namespace bridge
 
-XpipeInspection inspectXpipeVault(const QString &storageDir, QString *error) {
-    const QByteArray dir = storageDir.toUtf8();
-    XpipeInspection inspection;
-    try {
-        const QJsonObject data = responseData(parseResponse(takeString(scampi_xpipe_inspect(dir.constData()))));
-        inspection.client = text(data, "client");
-        inspection.xpipeType = text(data, "xpipe_type");
-        inspection.ssh = static_cast<int>(integer(data, "ssh"));
-        inspection.rdp = static_cast<int>(integer(data, "rdp"));
-        const QJsonObject unsupported = data.value(QStringLiteral("unsupported")).toObject();
-        for (auto it = unsupported.constBegin(); it != unsupported.constEnd(); ++it) {
-            inspection.unsupported.append({it.key(), it.value().toInt()});
-        }
-        error->clear();
-    } catch (const std::exception &exception) {
-        *error = QString::fromUtf8(exception.what());
-    }
-    return inspection;
-}
-
-QJsonObject importXpipeVault(const QString &storageDir, const QString &rdpClient, QString *error) {
-    const QByteArray dir = storageDir.toUtf8();
-    const QByteArray client = rdpClient.toUtf8();
-    try {
-        const QJsonObject data =
-            responseData(parseResponse(takeString(scampi_import_xpipe(dir.constData(), client.constData()))));
-        error->clear();
-        return data;
-    } catch (const std::exception &exception) {
-        *error = QString::fromUtf8(exception.what());
-        return {};
-    }
-}
-
 QString reviewFieldLabel(const QString &field) {
     static const QHash<QString, QString> labels{
         {QStringLiteral("name"), QStringLiteral("Nome")},
@@ -601,84 +530,183 @@ ManagedKeyRecord parseKey(const QJsonObject &object) {
     return key;
 }
 
-} // namespace
+StoredPassphrase passphraseData(const QJsonValue &data) {
+    const QJsonObject object = data.toObject();
+    return {.present = boolean(object, "present"), .value = text(object, "value")};
+}
 
-QVector<ManagedKeyRecord> listManagedKeys() {
-    const QJsonObject response = parseResponse(takeString(scampi_keys_list()));
+XpipeInspection inspectionData(const QJsonValue &value) {
+    const QJsonObject data = value.toObject();
+    XpipeInspection inspection;
+    inspection.client = text(data, "client");
+    inspection.xpipeType = text(data, "xpipe_type");
+    inspection.ssh = static_cast<int>(integer(data, "ssh"));
+    inspection.rdp = static_cast<int>(integer(data, "rdp"));
+    const QJsonObject unsupported = data.value(QStringLiteral("unsupported")).toObject();
+    for (auto it = unsupported.constBegin(); it != unsupported.constEnd(); ++it) {
+        inspection.unsupported.append({it.key(), it.value().toInt()});
+    }
+    return inspection;
+}
+
+QVector<ManagedKeyRecord> keysData(const QJsonValue &data) {
     QVector<ManagedKeyRecord> keys;
-    for (const QJsonArray items = response.value(QStringLiteral("data")).toArray(); const auto &value : items) {
+    for (const QJsonArray items = data.toArray(); const auto &value : items) {
         keys.append(parseKey(value.toObject()));
     }
     return keys;
 }
 
-bool generateManagedKey(const QString &path, const QString &algorithm, const QString &passphrase, QString *error) {
+bool deletedData(const QJsonValue &data) { return data.toObject().value(QStringLiteral("deleted")).toBool(); }
+
+// NULL for an empty value, which Rust reads as "none".
+const char *optional(const QByteArray &value) { return value.isEmpty() ? nullptr : value.constData(); }
+
+} // namespace
+
+namespace bridge {
+
+BridgeRequest<QString> storedPassword(const qint64 connectionId) {
+    return startRequest(&stringData, [connectionId](const ScampiCallback callback, void *ctx) {
+        return scampi_password_get(connectionId, callback, ctx);
+    });
+}
+
+BridgeRequest<bool> storePassword(const qint64 connectionId, const QString &password) {
+    if (password.isEmpty()) {
+        return startRequest(&boolData, [connectionId](const ScampiCallback callback, void *ctx) {
+            return scampi_password_delete(connectionId, callback, ctx);
+        });
+    }
+    const QByteArray value = password.toUtf8();
+    return startRequest(&boolData, [&value, connectionId](const ScampiCallback callback, void *ctx) {
+        return scampi_password_set(connectionId, value.constData(), callback, ctx);
+    });
+}
+
+BridgeRequest<StoredPassphrase> storedPassphrase(const QString &keyPath) {
+    const QByteArray path = keyPath.toUtf8();
+    return startRequest(&passphraseData, [&path](const ScampiCallback callback, void *ctx) {
+        return scampi_passphrase_get(path.constData(), callback, ctx);
+    });
+}
+
+BridgeRequest<bool> storePassphrase(const QString &keyPath, const QString &passphrase) {
+    const QByteArray path = keyPath.toUtf8();
+    // Never NULL: an empty passphrase is a value (see the declaration).
+    const QByteArray value = passphrase.toUtf8();
+    return startRequest(&boolData, [&path, &value](const ScampiCallback callback, void *ctx) {
+        return scampi_passphrase_set(path.constData(), value.constData(), callback, ctx);
+    });
+}
+
+BridgeRequest<bool> deleteStoredPassphrase(const QString &keyPath) {
+    const QByteArray path = keyPath.toUtf8();
+    return startRequest(&boolData, [&path](const ScampiCallback callback, void *ctx) {
+        return scampi_passphrase_delete(path.constData(), callback, ctx);
+    });
+}
+
+BridgeRequest<bool> saveSettings(const QJsonObject &patch) {
+    const QByteArray json = QJsonDocument(patch).toJson(QJsonDocument::Compact);
+    return startRequest(&boolData, [&json](const ScampiCallback callback, void *ctx) {
+        return scampi_settings_patch(json.constData(), callback, ctx);
+    });
+}
+
+BridgeRequest<XpipeInspection> inspectXpipeVault(const QString &storageDir) {
+    const QByteArray dir = storageDir.toUtf8();
+    return startRequest(&inspectionData, [&dir](const ScampiCallback callback, void *ctx) {
+        return scampi_xpipe_inspect(dir.constData(), callback, ctx);
+    });
+}
+
+BridgeRequest<Mutation<QJsonObject>> importXpipeVault(const QString &storageDir, const QString &rdpClient) {
+    const QByteArray dir = storageDir.toUtf8();
+    const QByteArray client = rdpClient.toUtf8();
+    return startRequest(&mutationData<QJsonObject, &objectData>,
+                        [&dir, &client](const ScampiCallback callback, void *ctx) {
+                            return scampi_import_xpipe(dir.constData(), client.constData(), callback, ctx);
+                        });
+}
+
+BridgeRequest<QVector<ManagedKeyRecord>> listManagedKeys() {
+    return startRequest(&keysData,
+                        [](const ScampiCallback callback, void *ctx) { return scampi_keys_list(callback, ctx); });
+}
+
+BridgeRequest<bool> generateManagedKey(const QString &path, const QString &algorithm, const QString &passphrase) {
     const QByteArray pathValue = path.toUtf8();
     const QByteArray algorithmValue = algorithm.toUtf8();
     const QByteArray passphraseValue = passphrase.toUtf8();
-    try {
-        parseResponse(
-            takeString(scampi_key_generate(pathValue.constData(), algorithmValue.constData(),
-                                           passphraseValue.isEmpty() ? nullptr : passphraseValue.constData())));
-    } catch (const std::exception &exception) {
-        if (error != nullptr) {
-            *error = QString::fromUtf8(exception.what());
-        }
-        return false;
-    }
-    if (error != nullptr) {
-        error->clear();
-    }
-    return true;
+    return startRequest(&boolData,
+                        [&pathValue, &algorithmValue, &passphraseValue](const ScampiCallback callback, void *ctx) {
+                            return scampi_key_generate(pathValue.constData(), algorithmValue.constData(),
+                                                       optional(passphraseValue), callback, ctx);
+                        });
 }
 
-bool importManagedKey(const QString &source, const QString &destination, const QString &passphrase, QString *error) {
+BridgeRequest<bool> importManagedKey(const QString &source, const QString &destination, const QString &passphrase) {
     const QByteArray sourceValue = source.toUtf8();
     const QByteArray destinationValue = destination.toUtf8();
     const QByteArray passphraseValue = passphrase.toUtf8();
-    try {
-        parseResponse(takeString(scampi_key_import(sourceValue.constData(), destinationValue.constData(),
-                                                   passphraseValue.isEmpty() ? nullptr : passphraseValue.constData())));
-    } catch (const std::exception &exception) {
-        if (error != nullptr) {
-            *error = QString::fromUtf8(exception.what());
-        }
-        return false;
-    }
-    if (error != nullptr) {
-        error->clear();
-    }
-    return true;
+    return startRequest(&boolData,
+                        [&sourceValue, &destinationValue, &passphraseValue](const ScampiCallback callback, void *ctx) {
+                            return scampi_key_import(sourceValue.constData(), destinationValue.constData(),
+                                                     optional(passphraseValue), callback, ctx);
+                        });
 }
 
-QString exportManagedPublicKey(const QString &path, QString *error) {
+BridgeRequest<QString> exportManagedPublicKey(const QString &path) {
     const QByteArray pathValue = path.toUtf8();
-    try {
-        const QJsonObject response = parseResponse(takeString(scampi_key_export_public(pathValue.constData())));
-        if (error != nullptr) {
-            error->clear();
-        }
-        return response.value(QStringLiteral("data")).toString();
-    } catch (const std::exception &exception) {
-        if (error != nullptr) {
-            *error = QString::fromUtf8(exception.what());
-        }
-        return {};
-    }
+    return startRequest(&stringData, [&pathValue](const ScampiCallback callback, void *ctx) {
+        return scampi_key_export_public(pathValue.constData(), callback, ctx);
+    });
 }
 
-bool deleteManagedKey(const QString &path, QString *error) {
-    if (const QByteArray pathValue = path.toUtf8(); scampi_key_delete(pathValue.constData()) != 0) {
-        if (error != nullptr) {
-            *error = QStringLiteral("Impossibile eliminare la chiave.");
-        }
-        return false;
-    }
-    if (error != nullptr) {
-        error->clear();
-    }
-    return true;
+BridgeRequest<bool> deleteManagedKey(const QString &path) {
+    const QByteArray pathValue = path.toUtf8();
+    return startRequest(&boolData, [&pathValue](const ScampiCallback callback, void *ctx) {
+        return scampi_key_delete(pathValue.constData(), callback, ctx);
+    });
 }
+
+BridgeRequest<Mutation<QJsonObject>> bitwardenSync(const QString &server, const QString &email, const QString &password,
+                                                   const bool cloud, const QString &method, const QString &code) {
+    const QByteArray serverValue = server.toUtf8();
+    const QByteArray emailValue = email.toUtf8();
+    const QByteArray passwordValue = password.toUtf8();
+    const QByteArray methodValue = method.toUtf8();
+    const QByteArray codeValue = code.toUtf8();
+    return startRequest(&mutationData<QJsonObject, &objectData>,
+                        [&serverValue, &emailValue, &passwordValue, &methodValue, &codeValue,
+                         cloud](const ScampiCallback callback, void *ctx) {
+                            return scampi_bitwarden_sync(serverValue.constData(), emailValue.constData(),
+                                                         passwordValue.constData(), cloud ? 1 : 0,
+                                                         methodValue.constData(), codeValue.constData(), callback, ctx);
+                        });
+}
+
+BridgeRequest<Mutation<QJsonObject>> bitwardenAutoSync() {
+    return startRequest(&mutationData<QJsonObject, &objectData>, [](const ScampiCallback callback, void *ctx) {
+        return scampi_bitwarden_auto_sync(callback, ctx);
+    });
+}
+
+BridgeRequest<bool> bitwardenDeleteConnection(const qint64 connectionId) {
+    return startRequest(&deletedData, [connectionId](const ScampiCallback callback, void *ctx) {
+        return scampi_bitwarden_delete_connection(connectionId, callback, ctx);
+    });
+}
+
+BridgeRequest<Mutation<bool>> recordHostFingerprint(const ScampiSsh *session, const qint64 connectionId) {
+    return startRequest(&mutationData<bool, &boolData>,
+                        [session, connectionId](const ScampiCallback callback, void *ctx) {
+                            return scampi_ssh_record_host_fingerprint(session, connectionId, callback, ctx);
+                        });
+}
+
+} // namespace bridge
 
 ScampiSsh *sshConnect(const QJsonObject &config) {
     const QByteArray json = QJsonDocument(config).toJson(QJsonDocument::Compact);
@@ -1039,10 +1067,6 @@ void freeReachability(ScampiReachability *handle) {
     }
 }
 
-bool recordHostFingerprint(const ScampiSsh *session, const qint64 connectionId) {
-    return session != nullptr && scampi_ssh_record_host_fingerprint(session, connectionId) == 1;
-}
-
 ScampiRdp *startRdp(const ConnectionRecord &connection, const QString &password) {
     const QByteArray host = connection.host.toUtf8();
     const QByteArray username = connection.username.toUtf8();
@@ -1078,45 +1102,3 @@ void freeRdp(ScampiRdp *handle) {
 }
 
 bool bitwardenAvailable() { return scampi_bitwarden_available() != 0; }
-
-QJsonObject bitwardenSync(const QString &server, const QString &email, const QString &password, const bool cloud,
-                          const QString &method, const QString &code, QString *error) {
-    const QByteArray serverValue = server.toUtf8();
-    const QByteArray emailValue = email.toUtf8();
-    const QByteArray passwordValue = password.toUtf8();
-    const QByteArray methodValue = method.toUtf8();
-    const QByteArray codeValue = code.toUtf8();
-    const QJsonObject response = parseResponse(
-        takeString(scampi_bitwarden_sync(serverValue.constData(), emailValue.constData(), passwordValue.constData(),
-                                         cloud ? 1 : 0, methodValue.constData(), codeValue.constData())));
-    if (error != nullptr) {
-        error->clear();
-        if (!response.value(QStringLiteral("ok")).toBool()) {
-            *error = response.value(QStringLiteral("error")).toString();
-        }
-    }
-    return response.value(QStringLiteral("data")).toObject();
-}
-
-QJsonObject bitwardenAutoSync(QString *error) {
-    const QJsonObject response = parseResponse(takeString(scampi_bitwarden_auto_sync()));
-    if (error != nullptr) {
-        error->clear();
-        if (!response.value(QStringLiteral("ok")).toBool()) {
-            *error = response.value(QStringLiteral("error")).toString();
-        }
-    }
-    return response.value(QStringLiteral("data")).toObject();
-}
-
-bool bitwardenDeleteConnection(const qint64 id, QString *error) {
-    const QJsonObject response = parseResponse(takeString(scampi_bitwarden_delete_connection(id)));
-    if (error != nullptr) {
-        error->clear();
-        if (!response.value(QStringLiteral("ok")).toBool()) {
-            *error = response.value(QStringLiteral("error")).toString();
-        }
-    }
-    return response.value(QStringLiteral("ok")).toBool() &&
-        response.value(QStringLiteral("data")).toObject().value(QStringLiteral("deleted")).toBool();
-}

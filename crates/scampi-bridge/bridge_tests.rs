@@ -278,3 +278,173 @@ fn init_replace_keeps_in_flight_requests_on_their_database() {
     scampi_request_free(handle);
     assert_eq!(current["data"]["database"], second.to_str().unwrap());
 }
+
+impl Probe {
+    /// The responses of `count` requests sharing this probe, in any order.
+    fn done_many(&self, count: usize) -> Vec<Value> {
+        (0..count)
+            .map(|_| {
+                let outcome = self
+                    .receiver
+                    .recv_timeout(Duration::from_secs(10))
+                    .expect("callback did not fire");
+                assert_eq!(outcome.status, SCAMPI_REQUEST_DONE);
+                outcome.response.expect("DONE carries a response")
+            })
+            .collect()
+    }
+}
+
+#[test]
+fn concurrent_settings_patches_all_land() {
+    let dir = tempfile::tempdir().unwrap();
+    let settings = dir.path().join("settings.toml");
+    let legacy = dir.path().join("missing.conf");
+    let patches = [
+        serde_json::json!({ "window_width": 1500 }),
+        serde_json::json!({ "window_height": 900 }),
+        serde_json::json!({ "terminal_font_size": 15 }),
+        serde_json::json!({ "confirm_delete": false }),
+        serde_json::json!({ "ssh_keepalive_seconds": 45 }),
+        serde_json::json!({ "bitwarden_email": "me@example.com" }),
+        serde_json::json!({ "bitwarden_url": "https://vault.example.com" }),
+        serde_json::json!({ "terminal_font": "Iosevka" }),
+        serde_json::json!({ "ssh_legacy_tmux": true }),
+        serde_json::json!({ "sftp_mirror_search": true }),
+        serde_json::json!({ "managed_keys": ["/k1"] }),
+        serde_json::json!({ "sidebar_collapsed_groups": [3] }),
+    ];
+    let probe = Probe::new();
+    let handles: Vec<_> = patches
+        .iter()
+        .map(|patch| {
+            let patch: SettingsPatch = serde_json::from_value(patch.clone()).unwrap();
+            let (settings, legacy) = (settings.clone(), legacy.clone());
+            request(
+                &probe,
+                with_settings(move || apply_settings_patch(&settings, &legacy, patch)),
+            )
+        })
+        .collect();
+    for response in probe.done_many(handles.len()) {
+        assert_eq!(response["ok"], true, "{response}");
+    }
+    for handle in handles {
+        scampi_request_free(handle);
+    }
+
+    let saved = scampi_core::settings::load(&settings).unwrap();
+    assert_eq!(saved.window_width, 1500);
+    assert_eq!(saved.window_height, 900);
+    assert_eq!(saved.terminal_font_size, 15);
+    assert!(!saved.confirm_delete);
+    assert_eq!(saved.ssh_keepalive_seconds, 45);
+    assert_eq!(saved.bitwarden_email, "me@example.com");
+    assert_eq!(saved.bitwarden_url, "https://vault.example.com");
+    assert_eq!(saved.terminal_font, "Iosevka");
+    assert!(saved.ssh_legacy_tmux);
+    assert!(saved.sftp_mirror_search);
+    assert_eq!(saved.managed_keys, ["/k1"]);
+    assert_eq!(saved.sidebar_collapsed_groups, [3]);
+}
+
+#[test]
+fn settings_patch_argument_errors_resolve_asynchronously() {
+    let probe = Probe::new();
+    let patch = CString::new("{not json").unwrap();
+    let handle = scampi_settings_patch(patch.as_ptr(), Some(record), probe.ctx());
+    let response = probe.done();
+    assert_eq!(response["ok"], false);
+    assert!(
+        response["error"]
+            .as_str()
+            .unwrap()
+            .starts_with("invalid settings patch"),
+        "{response}"
+    );
+    scampi_request_free(handle);
+}
+
+#[test]
+fn shutdown_closes_the_database_and_later_calls_are_not_initialised() {
+    let _state = lock_state();
+    let dir = tempfile::tempdir().unwrap();
+    let database = dir.path().join("scampi.db");
+    assert_eq!(init(&database)["ok"], true);
+
+    let probe = Probe::new();
+    let name = CString::new("Ops").unwrap();
+    let handle = scampi_group_create(name.as_ptr(), Some(record), probe.ctx());
+    assert_eq!(probe.done()["ok"], true);
+    scampi_request_free(handle);
+    let wal = dir.path().join("scampi.db-wal");
+    let shm = dir.path().join("scampi.db-shm");
+    assert!(wal.exists());
+
+    scampi_shutdown();
+    assert!(!wal.exists(), "-wal left after shutdown");
+    assert!(!shm.exists(), "-shm left after shutdown");
+    // Idempotent.
+    scampi_shutdown();
+
+    let handle = scampi_snapshot(Some(record), probe.ctx());
+    let response = probe.done();
+    scampi_request_free(handle);
+    assert_eq!(response["ok"], false);
+    assert_eq!(response["error"], NOT_INITIALISED);
+}
+
+#[test]
+fn record_fingerprint_rejects_a_null_session_asynchronously() {
+    let probe = Probe::new();
+    let handle = scampi_ssh_record_host_fingerprint(ptr::null(), 1, Some(record), probe.ctx());
+    let response = probe.done();
+    assert_eq!(response["ok"], false);
+    assert_eq!(response["error"], "null SSH session");
+    scampi_request_free(handle);
+}
+
+fn write_json(path: &Path, value: &Value) {
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(path, value.to_string()).unwrap();
+}
+
+#[test]
+fn xpipe_import_returns_the_mutation_shape() {
+    let _state = lock_state();
+    let dir = tempfile::tempdir().unwrap();
+    assert_eq!(init(&dir.path().join("scampi.db"))["ok"], true);
+
+    // Plain (unencrypted) vault with one SSH entry and no credentials, so
+    // the import never reaches the OS keyring.
+    let vault = dir.path().join("xpipe");
+    let entry = vault.join("stores").join("a-web");
+    write_json(
+        &entry.join("entry.json"),
+        &serde_json::json!({ "uuid": "a-web", "name": "Web", "tags": ["prod"] }),
+    );
+    write_json(
+        &entry.join("store.json"),
+        &serde_json::json!({
+            "type": "ssh", "host": "web.example", "port": 2222,
+            "identity": { "type": "inPlace",
+                "identityStore": { "type": "localIdentity", "username": "root" } }
+        }),
+    );
+
+    let probe = Probe::new();
+    let path = CString::new(vault.to_str().unwrap()).unwrap();
+    let client = CString::new("remmina").unwrap();
+    let handle = scampi_import_xpipe(path.as_ptr(), client.as_ptr(), Some(record), probe.ctx());
+    let response = probe.done();
+    scampi_request_free(handle);
+    assert_eq!(response["ok"], true, "{response}");
+    let result = &response["data"]["result"];
+    assert_eq!(result["connections"], 1);
+    assert_eq!(result["skipped"], 0);
+    assert_eq!(result["credentials_failed"], 0);
+    let snapshot = &response["data"]["snapshot"];
+    assert!(snapshot["generation"].as_u64().unwrap() > 0);
+    assert_eq!(snapshot["connections"][0]["host"], "web.example");
+    assert_eq!(snapshot["connections"][0]["username"], "root");
+}

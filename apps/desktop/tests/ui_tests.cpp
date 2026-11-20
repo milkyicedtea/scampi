@@ -33,6 +33,7 @@
 #include <QSignalSpy>
 #include <QStatusBar>
 #include <QTemporaryDir>
+#include <QTextEdit>
 #include <QTreeWidget>
 #include <QToolButton>
 #include <QVBoxLayout>
@@ -158,6 +159,7 @@ private slots:
     void sftpBrowserSupportsDragAndDrop();
     void sftpBrowserPanesFilterAndKeyboard();
     void bitwardenDialogLoadsSavedSettings();
+    void bitwardenDialogSyncDoesNotBlock();
     void menuAndStatusIconsLoad();
     void bridgeMutationsUseInitialisedDatabase();
     void mainWindowLoadsSnapshotAsynchronously();
@@ -788,6 +790,63 @@ void UiTests::bitwardenDialogLoadsSavedSettings() {
     BitwardenDialog cloud(settings);
     QVERIFY(cloud.cloud());
     QCOMPARE(cloud.serverUrl(), QStringLiteral("https://bw.example.com"));
+}
+
+void UiTests::bitwardenDialogSyncDoesNotBlock() {
+#ifndef Q_OS_UNIX
+    QSKIP("the `bw` stub is a shell script");
+#endif
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    ScopedEnv dataHome("XDG_DATA_HOME", dir.path().toUtf8());
+    ScopedEnv configHome("XDG_CONFIG_HOME", dir.path().toUtf8());
+    // A slow `bw` (1.5 s) that then fails. It never prints a session, so the
+    // sync stops before anything is written to the keyring.
+    const QString bin = dir.filePath(QStringLiteral("bin"));
+    QVERIFY(QDir().mkpath(bin));
+    QFile stub(QDir(bin).filePath(QStringLiteral("bw")));
+    QVERIFY(stub.open(QIODevice::WriteOnly));
+    stub.write("#!/bin/sh\nsleep 1.5\necho 'bw stub fallito' >&2\nexit 1\n");
+    stub.close();
+    QVERIFY(stub.setPermissions(QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner));
+    ScopedEnv path("PATH", (bin + QLatin1Char(':') + qEnvironmentVariable("PATH")).toUtf8());
+
+    const Result<QString> init = initBridge(dir.filePath(QStringLiteral("scampi.db")));
+    QVERIFY2(init.ok, qPrintable(init.error));
+
+    SettingsRecord settings;
+    settings.bitwardenCloud = false;
+    settings.bitwardenUrl = QStringLiteral("https://bw.example.invalid");
+    settings.bitwardenEmail = QStringLiteral("user@example.com");
+    BitwardenDialog dialog(settings);
+    auto *password = dialog.findChild<QLineEdit *>(QStringLiteral("bitwardenPassword"));
+    auto *sync = dialog.findChild<QPushButton *>(QStringLiteral("bitwardenSyncButton"));
+    auto *log = dialog.findChild<QTextEdit *>(QStringLiteral("bitwardenLog"));
+    QVERIFY(password != nullptr);
+    QVERIFY(sync != nullptr);
+    QVERIFY(log != nullptr);
+    // The stub on PATH counts as an installed CLI.
+    QVERIFY(sync->isEnabled());
+    password->setText(QStringLiteral("not-a-secret"));
+    QSignalSpy finished(&dialog, &BitwardenDialog::syncFinished);
+    QSignalSpy completed(&dialog, &BitwardenDialog::syncCompleted);
+
+    QElapsedTimer timer;
+    timer.start();
+    sync->click();
+    const qint64 click = timer.elapsed();
+    QVERIFY2(click < 500, qPrintable(QStringLiteral("sync click took %1 ms").arg(click)));
+    // Busy while `bw` runs: a second click cannot start another sync.
+    QVERIFY(!sync->isEnabled());
+    QVERIFY(log->toPlainText().contains(QStringLiteral("Sincronizzazione…")));
+    QVERIFY(finished.isEmpty());
+
+    QTRY_VERIFY_WITH_TIMEOUT(sync->isEnabled(), 10000);
+    QCOMPARE(finished.size(), 1);
+    QCOMPARE(finished.at(0).at(0).toBool(), false);
+    QVERIFY(completed.isEmpty());
+    QVERIFY2(log->toPlainText().contains(QStringLiteral("Errore: bw stub fallito")),
+             qPrintable(log->toPlainText()));
 }
 
 void UiTests::menuAndStatusIconsLoad() {

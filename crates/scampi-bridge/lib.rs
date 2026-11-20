@@ -3,9 +3,11 @@
 //! Every JSON-returning function returns a heap-allocated string. The caller
 //! owns it and must release it with `scampi_string_free`.
 //!
-//! Database access goes through the pool opened by [`scampi_init`]; the DB
-//! functions are asynchronous (see [`request`]): they return a
-//! [`ScampiRequest`] handle and report through a [`ScampiCallback`].
+//! Database access goes through the pool opened by [`scampi_init`] and
+//! closed by [`scampi_shutdown`]. I/O functions (database, keyring,
+//! settings writes, XPipe, SSH keys, Bitwarden) are asynchronous (see
+//! [`request`]): they return a [`ScampiRequest`] handle and report through
+//! a [`ScampiCallback`].
 #![allow(clippy::not_unsafe_ptr_arg_deref)]
 
 #[cfg(test)]
@@ -19,19 +21,19 @@ use std::path::{Path, PathBuf};
 use std::ptr;
 use std::slice;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, PoisonError, RwLock};
+use std::sync::{Arc, LazyLock, Mutex, PoisonError, RwLock};
 use std::time::{Duration as StdDuration, Instant};
 
 use base64::Engine as _;
 use serde::{Deserialize, Serialize};
 
 use scampi_bitwarden::{
-    BwClient, auto_sync as bitwarden_auto_sync, available as bitwarden_available,
+    BwClient, Login, auto_sync as bitwarden_auto_sync, available as bitwarden_available,
     delete_remote_connection as bitwarden_delete_remote_connection, sync_connections,
 };
 use scampi_core::paths::AppPaths;
 use scampi_core::settings::{SavedTunnel, Settings, load_or_migrate, save};
-use scampi_credentials::CredentialManager;
+use scampi_credentials::CredentialError;
 use scampi_network::{collect_netinfo, tailscale_down_sync, tailscale_set, tailscale_status};
 use scampi_rdp::{RdpConfig, RdpSession, classify_exit_with_backend};
 use scampi_reachability::{Reachability, Target, host_key_fingerprint};
@@ -348,6 +350,41 @@ where
     }
 }
 
+/// The settings file is read-modify-written by patches and managed-key
+/// manifest updates; `load_or_migrate` may write too and `save` is not
+/// atomic. Every async settings access holds this lock.
+static SETTINGS_LOCK: LazyLock<Arc<tokio::sync::Mutex<()>>> =
+    LazyLock::new(|| Arc::new(tokio::sync::Mutex::new(())));
+
+/// Run settings file work off the runtime workers, serialised with every
+/// other settings access. The guard moves into the blocking task, so a
+/// cancelled request cannot release it while its write still runs.
+async fn with_settings<T, F>(work: F) -> Result<T, String>
+where
+    T: Send + 'static,
+    F: FnOnce() -> Result<T, String> + Send + 'static,
+{
+    let guard = Arc::clone(&SETTINGS_LOCK).lock_owned().await;
+    blocking(move || {
+        let _guard = guard;
+        work()
+    })
+    .await
+}
+
+/// Settings file and legacy settings file of the current environment.
+fn settings_paths() -> Result<(PathBuf, PathBuf), String> {
+    let paths = AppPaths::discover().map_err(|error| error.to_string())?;
+    Ok((paths.settings(), paths.legacy_settings()))
+}
+
+/// Mutation shape for flows whose writes ran outside one `interact`
+/// (Bitwarden): `result` plus the snapshot read after them.
+async fn with_snapshot<T>(state: Arc<AppState>, result: T) -> Result<MutationDto<T>, String> {
+    let snapshot = with_db(Some(state), read_snapshot).await?;
+    Ok(MutationDto { result, snapshot })
+}
+
 fn default_last_session_path() -> std::result::Result<PathBuf, String> {
     let paths = AppPaths::discover().map_err(|error| error.to_string())?;
     Ok(paths.last_session())
@@ -392,18 +429,20 @@ where
     }
 }
 
+/// NULL and empty strings are `None`.
 fn read_c_string(pointer: *const c_char, field: &str) -> Result<Option<String>, String> {
+    Ok(read_c_string_raw(pointer, field)?.filter(|value| !value.is_empty()))
+}
+
+/// NULL is `None`; an empty string is kept.
+fn read_c_string_raw(pointer: *const c_char, field: &str) -> Result<Option<String>, String> {
     if pointer.is_null() {
         return Ok(None);
     }
     let value = unsafe { CStr::from_ptr(pointer) }
         .to_str()
         .map_err(|error| format!("{field} is not valid UTF-8: {error}"))?;
-    if value.is_empty() {
-        Ok(None)
-    } else {
-        Ok(Some(value.to_owned()))
-    }
+    Ok(Some(value.to_owned()))
 }
 
 #[unsafe(no_mangle)]
@@ -454,6 +493,35 @@ pub extern "C" fn scampi_init(database_path: *const c_char) -> *mut c_char {
     })
 }
 
+/// Close the database at exit: drop the app state and close its pool, so
+/// SQLite checkpoints the WAL and removes the `-wal`/`-shm` files.
+///
+/// Synchronous; call from the Qt thread after the event loop ended (never
+/// from a runtime thread), after the last awaited request. Later async DB
+/// calls fail with `"bridge not initialised"`. A request still in flight
+/// finishes on its connection, which then closes in the background.
+/// Calling it without (or after) `scampi_init` does nothing.
+#[unsafe(no_mangle)]
+pub extern "C" fn scampi_shutdown() {
+    let closed = catch_unwind(|| {
+        let Some(state) = APP_STATE
+            .write()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take()
+        else {
+            return;
+        };
+        match block_on(state.storage.close()) {
+            Ok(Ok(())) => log::info!("database chiuso: {}", state.storage.path().display()),
+            Ok(Err(error)) => log::warn!("chiusura database: {error}"),
+            Err(error) => log::warn!("chiusura database: {error}"),
+        }
+    });
+    if closed.is_err() {
+        log::error!("{PANIC_MESSAGE} (scampi_shutdown)");
+    }
+}
+
 /// Read connections, groups and tags of the initialised database.
 ///
 /// `data`: `{database, exists, connections, groups, tags, generation}`.
@@ -468,6 +536,9 @@ pub extern "C" fn scampi_snapshot(
     spawn_request(callback, ctx, with_db(app_state(), read_snapshot))
 }
 
+/// Load (creating or migrating if needed) the settings. Synchronous: the
+/// window geometry and theme are needed before the first paint. Call from
+/// a non-runtime thread; `data`: `{settings, settings_path, migration}`.
 #[unsafe(no_mangle)]
 pub extern "C" fn scampi_settings() -> *mut c_char {
     ffi_guard(|| {
@@ -491,33 +562,43 @@ fn migration_label(migration: &scampi_core::settings::SettingsMigration) -> Stri
     .to_owned()
 }
 
+/// Apply a partial settings update (`patch_json`: object with any of the
+/// `SettingsPatch` fields). `data`: `true`.
+///
+/// Patches and managed-key manifest updates are serialised, so concurrent
+/// patches never lose each other's fields; the file work runs off the
+/// runtime workers. `patch_json` is copied before returning. Async request:
+/// never-NULL handle, one callback on a runtime thread (see
+/// [`ScampiCallback`]).
 #[unsafe(no_mangle)]
-pub extern "C" fn scampi_settings_patch(patch_json: *const c_char) -> i32 {
-    let patch = match read_c_string(patch_json, "patch_json") {
-        Ok(Some(value)) => value,
-        _ => return -1,
-    };
-    let patch: SettingsPatch = match serde_json::from_str(&patch) {
-        Ok(value) => value,
-        Err(error) => {
-            log::warn!("invalid settings patch: {error}");
-            return -1;
-        }
-    };
-    let paths = match AppPaths::discover() {
-        Ok(paths) => paths,
-        Err(error) => {
-            log::warn!("settings paths: {error}");
-            return -1;
-        }
-    };
-    let (mut settings, _) = match load_or_migrate(&paths.settings(), &paths.legacy_settings()) {
-        Ok(value) => value,
-        Err(error) => {
-            log::warn!("settings load: {error}");
-            return -1;
-        }
-    };
+pub extern "C" fn scampi_settings_patch(
+    patch_json: *const c_char,
+    callback: ScampiCallback,
+    ctx: *mut c_void,
+) -> *mut ScampiRequest {
+    let patch = read_c_string(patch_json, "patch_json").and_then(|json| {
+        let json = json.ok_or_else(|| "missing settings patch".to_owned())?;
+        serde_json::from_str::<SettingsPatch>(&json)
+            .map_err(|error| format!("invalid settings patch: {error}"))
+    });
+    spawn_request(callback, ctx, async move {
+        let patch = patch?;
+        with_settings(move || {
+            let (settings, legacy) = settings_paths()?;
+            apply_settings_patch(&settings, &legacy, patch)
+        })
+        .await
+    })
+}
+
+/// Read-modify-write of the settings file; run under [`with_settings`].
+fn apply_settings_patch(
+    settings_path: &Path,
+    legacy_path: &Path,
+    patch: SettingsPatch,
+) -> Result<bool, String> {
+    let (mut settings, _) =
+        load_or_migrate(settings_path, legacy_path).map_err(|error| error.to_string())?;
     if let Some(theme) = patch.theme {
         settings.theme = scampi_core::settings::Theme::parse(&theme);
     }
@@ -584,89 +665,160 @@ pub extern "C" fn scampi_settings_patch(patch_json: *const c_char) -> i32 {
     if let Some(value) = patch.saved_tunnels {
         settings.saved_tunnels = value;
     }
-    match save(&paths.settings(), &settings) {
-        Ok(()) => 0,
-        Err(error) => {
-            log::warn!("settings save: {error}");
-            -1
-        }
-    }
+    save(settings_path, &settings).map_err(|error| {
+        log::warn!("settings save: {error}");
+        error.to_string()
+    })?;
+    Ok(true)
 }
 
-#[unsafe(no_mangle)]
-pub extern "C" fn scampi_password_get(connection_id: i64) -> *mut c_char {
-    into_c_string(CredentialManager::password(connection_id).unwrap_or_default())
+fn keyring_error(error: CredentialError) -> String {
+    error.to_string()
 }
 
+/// Read the stored password of a connection. `data`: the password, or
+/// `null` when none is stored.
+///
+/// Keyring calls are serialised process-wide and time out after 60 s
+/// (`"keyring non risponde"`). Async request: never-NULL handle, one
+/// callback on a runtime thread (see [`ScampiCallback`]).
 #[unsafe(no_mangle)]
-pub extern "C" fn scampi_password_set(connection_id: i64, password: *const c_char) -> i32 {
-    let password = match read_c_string(password, "password") {
-        Ok(Some(value)) => value,
-        _ => return -1,
-    };
-    if CredentialManager::set_password(connection_id, &password) {
-        0
-    } else {
-        -1
-    }
+pub extern "C" fn scampi_password_get(
+    connection_id: i64,
+    callback: ScampiCallback,
+    ctx: *mut c_void,
+) -> *mut ScampiRequest {
+    spawn_request(callback, ctx, async move {
+        scampi_credentials::system()
+            .password(connection_id)
+            .await
+            .map_err(keyring_error)
+    })
 }
 
+/// Store the password of a connection. `data`: `true`; NULL/empty
+/// `password` fails with `"password mancante"`.
+///
+/// `password` is copied before returning. Keyring and request semantics as
+/// [`scampi_password_get`].
 #[unsafe(no_mangle)]
-pub extern "C" fn scampi_password_delete(connection_id: i64) {
-    CredentialManager::delete_password(connection_id);
+pub extern "C" fn scampi_password_set(
+    connection_id: i64,
+    password: *const c_char,
+    callback: ScampiCallback,
+    ctx: *mut c_void,
+) -> *mut ScampiRequest {
+    let password = read_c_string(password, "password")
+        .and_then(|password| password.ok_or_else(|| "password mancante".to_owned()));
+    spawn_request(callback, ctx, async move {
+        let password = password?;
+        scampi_credentials::system()
+            .set_password(connection_id, &password)
+            .await
+            .map_err(keyring_error)?;
+        Ok(true)
+    })
 }
 
+/// Delete the stored password of a connection (also the legacy entry).
+/// `data`: `true`.
+///
+/// Keyring and request semantics as [`scampi_password_get`].
 #[unsafe(no_mangle)]
-pub extern "C" fn scampi_passphrase_get(key_path: *const c_char) -> *mut c_char {
-    let key_path = match read_c_string(key_path, "key_path") {
-        Ok(Some(value)) => value,
-        _ => return into_c_string(""),
-    };
-    into_c_string(CredentialManager::passphrase(&key_path).unwrap_or_default())
+pub extern "C" fn scampi_password_delete(
+    connection_id: i64,
+    callback: ScampiCallback,
+    ctx: *mut c_void,
+) -> *mut ScampiRequest {
+    spawn_request(callback, ctx, async move {
+        scampi_credentials::system()
+            .delete_password(connection_id)
+            .await
+            .map_err(keyring_error)?;
+        Ok(true)
+    })
 }
 
-#[unsafe(no_mangle)]
-pub extern "C" fn scampi_passphrase_set(key_path: *const c_char, passphrase: *const c_char) -> i32 {
-    let key_path = match read_c_string(key_path, "key_path") {
-        Ok(Some(value)) => value,
-        _ => return -1,
-    };
-    // Empty is meaningful here: it records "this key needs no passphrase".
-    if passphrase.is_null() {
-        return -1;
-    }
-    let passphrase = match unsafe { CStr::from_ptr(passphrase) }.to_str() {
-        Ok(value) => value,
-        Err(_) => return -1,
-    };
-    if CredentialManager::set_passphrase(&key_path, passphrase) {
-        0
-    } else {
-        -1
-    }
+#[derive(Debug, Serialize)]
+struct PassphraseDto {
+    /// An entry exists; with an empty `value` it means "the key needs no
+    /// passphrase, do not ask".
+    present: bool,
+    value: String,
 }
 
-#[unsafe(no_mangle)]
-pub extern "C" fn scampi_passphrase_has(key_path: *const c_char) -> i32 {
-    let key_path = match read_c_string(key_path, "key_path") {
-        Ok(Some(value)) => value,
-        _ => return -1,
-    };
-    if CredentialManager::has_passphrase(&key_path) {
-        1
-    } else {
-        0
-    }
+fn read_key_path(key_path: *const c_char) -> Result<String, String> {
+    read_c_string(key_path, "key_path")?.ok_or_else(|| "percorso chiave mancante".to_owned())
 }
 
+/// Read the stored passphrase of a private key. `data`: `{"present": bool,
+/// "value": string}`.
+///
+/// `key_path` is copied before returning. Keyring and request semantics as
+/// [`scampi_password_get`].
 #[unsafe(no_mangle)]
-pub extern "C" fn scampi_passphrase_delete(key_path: *const c_char) -> i32 {
-    let key_path = match read_c_string(key_path, "key_path") {
-        Ok(Some(value)) => value,
-        _ => return -1,
-    };
-    CredentialManager::delete_passphrase(&key_path);
-    0
+pub extern "C" fn scampi_passphrase_get(
+    key_path: *const c_char,
+    callback: ScampiCallback,
+    ctx: *mut c_void,
+) -> *mut ScampiRequest {
+    let key_path = read_key_path(key_path);
+    spawn_request(callback, ctx, async move {
+        let stored = scampi_credentials::system()
+            .passphrase(&key_path?)
+            .await
+            .map_err(keyring_error)?;
+        Ok(PassphraseDto {
+            present: stored.is_some(),
+            value: stored.unwrap_or_default(),
+        })
+    })
+}
+
+/// Store the passphrase of a private key. `data`: `true`. An empty
+/// passphrase is stored as the "needs no passphrase" marker; NULL fails
+/// with `"passphrase mancante"`.
+///
+/// Strings are copied before returning. Keyring and request semantics as
+/// [`scampi_password_get`].
+#[unsafe(no_mangle)]
+pub extern "C" fn scampi_passphrase_set(
+    key_path: *const c_char,
+    passphrase: *const c_char,
+    callback: ScampiCallback,
+    ctx: *mut c_void,
+) -> *mut ScampiRequest {
+    let key_path = read_key_path(key_path);
+    let passphrase = read_c_string_raw(passphrase, "passphrase")
+        .and_then(|passphrase| passphrase.ok_or_else(|| "passphrase mancante".to_owned()));
+    spawn_request(callback, ctx, async move {
+        let (key_path, passphrase) = (key_path?, passphrase?);
+        scampi_credentials::system()
+            .set_passphrase(&key_path, &passphrase)
+            .await
+            .map_err(keyring_error)?;
+        Ok(true)
+    })
+}
+
+/// Delete the stored passphrase of a private key. `data`: `true`.
+///
+/// `key_path` is copied before returning. Keyring and request semantics as
+/// [`scampi_password_get`].
+#[unsafe(no_mangle)]
+pub extern "C" fn scampi_passphrase_delete(
+    key_path: *const c_char,
+    callback: ScampiCallback,
+    ctx: *mut c_void,
+) -> *mut ScampiRequest {
+    let key_path = read_key_path(key_path);
+    spawn_request(callback, ctx, async move {
+        scampi_credentials::system()
+            .delete_passphrase(&key_path?)
+            .await
+            .map_err(keyring_error)?;
+        Ok(true)
+    })
 }
 
 /// Load one connection (`data`: the connection or `null`).
@@ -1130,26 +1282,42 @@ struct XpipeInspectDto {
 }
 
 /// Detect XPipe's RDP client and count what an import would bring in.
+/// `data`: `{client, xpipe_type, ssh, rdp, unsupported}`.
+///
+/// The vault is read (Argon2id key derivation) off the runtime workers.
+/// `storage_dir` is copied before returning. Async request: never-NULL
+/// handle, one callback on a runtime thread (see [`ScampiCallback`]).
 #[unsafe(no_mangle)]
-pub extern "C" fn scampi_xpipe_inspect(storage_dir: *const c_char) -> *mut c_char {
-    ffi_guard(|| {
-        let dir = read_c_string(storage_dir, "storage_dir")?
-            .ok_or_else(|| "Cartella XPipe mancante".to_owned())?;
-        let dir = Path::new(&dir);
-        let detection = detect_rdp_client(dir);
-        let vault = read_vault(dir, detection.client).map_err(|error| error.to_string())?;
-        let rdp = vault
-            .connections
-            .iter()
-            .filter(|connection| connection.input.connection_type == "rdp")
-            .count();
-        Ok(XpipeInspectDto {
-            client: detection.client,
-            xpipe_type: detection.xpipe_type,
-            ssh: vault.connections.len() - rdp,
-            rdp,
-            unsupported: vault.unsupported,
-        })
+pub extern "C" fn scampi_xpipe_inspect(
+    storage_dir: *const c_char,
+    callback: ScampiCallback,
+    ctx: *mut c_void,
+) -> *mut ScampiRequest {
+    let dir = read_xpipe_dir(storage_dir);
+    spawn_request(callback, ctx, async move {
+        let dir = dir?;
+        blocking(move || inspect_xpipe_vault(Path::new(&dir))).await
+    })
+}
+
+fn read_xpipe_dir(storage_dir: *const c_char) -> Result<String, String> {
+    read_c_string(storage_dir, "storage_dir")?.ok_or_else(|| "Cartella XPipe mancante".to_owned())
+}
+
+fn inspect_xpipe_vault(dir: &Path) -> Result<XpipeInspectDto, String> {
+    let detection = detect_rdp_client(dir);
+    let vault = read_vault(dir, detection.client).map_err(|error| error.to_string())?;
+    let rdp = vault
+        .connections
+        .iter()
+        .filter(|connection| connection.input.connection_type == "rdp")
+        .count();
+    Ok(XpipeInspectDto {
+        client: detection.client,
+        xpipe_type: detection.xpipe_type,
+        ssh: vault.connections.len() - rdp,
+        rdp,
+        unsupported: vault.unsupported,
     })
 }
 
@@ -1164,41 +1332,101 @@ struct XpipeImportResult {
     credentials_failed: usize,
 }
 
+/// A credential of an imported connection, stored after the DB work.
+enum ImportedSecret {
+    Password {
+        connection_id: i64,
+        password: String,
+    },
+    Passphrase {
+        key_path: String,
+        passphrase: String,
+    },
+}
+
 /// Import SSH and RDP entries from an XPipe `storage` directory.
+/// `data`: `{"result": {connections, groups, skipped, unsupported, review,
+/// credentials_failed}, "snapshot"}`.
 ///
 /// `rdp_client` is `"mstsc"` or `"remmina"`: the client XPipe launched RDP
-/// entries with, as confirmed by the user.
+/// entries with, as confirmed by the user. The vault is read off the
+/// runtime workers, the DB work runs on one pooled connection, then the
+/// passwords/passphrases go to the keyring (serialised, after the DB work;
+/// failures are counted in `credentials_failed`). Strings are copied before
+/// returning. Async request: never-NULL handle, one callback on a runtime
+/// thread (see [`ScampiCallback`]).
 #[unsafe(no_mangle)]
 pub extern "C" fn scampi_import_xpipe(
     storage_dir: *const c_char,
     rdp_client: *const c_char,
-) -> *mut c_char {
-    ffi_guard(|| {
-        let dir = read_c_string(storage_dir, "storage_dir")?
-            .ok_or_else(|| "Cartella XPipe mancante".to_owned())?;
-        let client = read_c_string(rdp_client, "rdp_client")?
-            .ok_or_else(|| "Client RDP mancante".to_owned())?;
-        let client: RdpClient = serde_json::from_value(serde_json::Value::String(client))
-            .map_err(|error| format!("Client RDP non valido: {error}"))?;
-        let vault = read_vault(Path::new(&dir), client).map_err(|error| error.to_string())?;
-
-        // Transitional (Phase 3 makes this async): blocks the calling Qt
-        // thread while one pooled connection runs the whole import.
-        let state = require_state(app_state())?;
-        block_on(
-            state
-                .storage
-                .interact(move |conn| import_xpipe_vault(conn, vault, client)),
-        )?
-        .map_err(db_error)?
+    callback: ScampiCallback,
+    ctx: *mut c_void,
+) -> *mut ScampiRequest {
+    let dir = read_xpipe_dir(storage_dir);
+    let client = read_c_string(rdp_client, "rdp_client").and_then(|client| {
+        let client = client.ok_or_else(|| "Client RDP mancante".to_owned())?;
+        serde_json::from_value::<RdpClient>(serde_json::Value::String(client))
+            .map_err(|error| format!("Client RDP non valido: {error}"))
+    });
+    let state = app_state();
+    spawn_request(callback, ctx, async move {
+        let (dir, client) = (dir?, client?);
+        let state = require_state(state)?;
+        let vault = blocking(move || {
+            read_vault(Path::new(&dir), client).map_err(|error| error.to_string())
+        })
+        .await?;
+        let MutationDto {
+            result: (mut result, secrets),
+            snapshot,
+        } = mutate(Some(state), move |conn| {
+            import_xpipe_vault(conn, vault, client)
+        })
+        .await?;
+        result.credentials_failed = store_imported_secrets(secrets).await;
+        Ok(MutationDto { result, snapshot })
     })
 }
 
+/// Store the imported credentials; returns how many could not be stored.
+/// A keyring that stopped answering fails the rest without waiting for
+/// each one to time out.
+async fn store_imported_secrets(secrets: Vec<ImportedSecret>) -> usize {
+    let keyring = scampi_credentials::system();
+    let total = secrets.len();
+    let mut failed = 0;
+    for (index, secret) in secrets.into_iter().enumerate() {
+        let stored = match &secret {
+            ImportedSecret::Password {
+                connection_id,
+                password,
+            } => keyring.set_password(*connection_id, password).await,
+            ImportedSecret::Passphrase {
+                key_path,
+                passphrase,
+            } => keyring.set_passphrase(key_path, passphrase).await,
+        };
+        match stored {
+            Ok(()) => {}
+            Err(CredentialError::Timeout) => {
+                log::warn!("Import XPipe: keyring non risponde, credenziali non salvate");
+                return failed + (total - index);
+            }
+            Err(error) => {
+                log::warn!("Import XPipe: credenziale non salvata: {error}");
+                failed += 1;
+            }
+        }
+    }
+    failed
+}
+
+/// The DB part of an XPipe import; returns the credentials to store.
 fn import_xpipe_vault(
     conn: &SqliteConnection,
     vault: scampi_xpipe::XpipeVault,
     client: RdpClient,
-) -> Result<XpipeImportResult, String> {
+) -> Result<(XpipeImportResult, Vec<ImportedSecret>), String> {
     let mut groups = ops::list_groups(conn).map_err(db_error)?;
     let mut known: std::collections::HashMap<(String, i64, String, String), i64> =
         ops::list_connections(conn)
@@ -1224,6 +1452,7 @@ fn import_xpipe_vault(
     // gateways resolve on re-import too.
     let mut ids = std::collections::HashMap::new();
     let mut gateways = Vec::new();
+    let mut secrets = Vec::new();
     for connection in vault.connections {
         let mut input = connection.input;
         let identity = (
@@ -1252,15 +1481,17 @@ fn import_xpipe_vault(
             let tag_id = ops::get_or_create_tag(conn, tag, "#89b4fa").map_err(db_error)?;
             ops::add_tag_to_connection(conn, id, tag_id).map_err(db_error)?;
         }
-        if let Some(password) = &connection.password
-            && !CredentialManager::set_password(id, password)
-        {
-            result.credentials_failed += 1;
+        if let Some(password) = connection.password {
+            secrets.push(ImportedSecret::Password {
+                connection_id: id,
+                password,
+            });
         }
-        if let (Some(key_path), Some(passphrase)) = (&input.key_path, &connection.key_passphrase)
-            && !CredentialManager::set_passphrase(key_path, passphrase)
-        {
-            result.credentials_failed += 1;
+        if let (Some(key_path), Some(passphrase)) = (&input.key_path, connection.key_passphrase) {
+            secrets.push(ImportedSecret::Passphrase {
+                key_path: key_path.clone(),
+                passphrase,
+            });
         }
         match connection.gateway {
             Some(gateway) => gateways.push((id, input, gateway, connection.review_marks)),
@@ -1296,117 +1527,188 @@ fn import_xpipe_vault(
         result.unsupported,
         result.review
     );
-    Ok(result)
+    Ok((result, secrets))
 }
 
+/// Run under [`with_settings`].
 fn managed_keys() -> Result<Vec<String>, String> {
-    let paths = AppPaths::discover().map_err(|error| error.to_string())?;
-    let (settings, _) = load_or_migrate(&paths.settings(), &paths.legacy_settings())
-        .map_err(|error| error.to_string())?;
+    let (settings_path, legacy_path) = settings_paths()?;
+    let (settings, _) =
+        load_or_migrate(&settings_path, &legacy_path).map_err(|error| error.to_string())?;
     Ok(settings.managed_keys)
 }
 
+/// Run under [`with_settings`].
 fn update_managed_keys<F>(update: F) -> Result<(), String>
 where
     F: FnOnce(&mut Vec<String>),
 {
-    let paths = AppPaths::discover().map_err(|error| error.to_string())?;
-    let (mut settings, _) = load_or_migrate(&paths.settings(), &paths.legacy_settings())
-        .map_err(|error| error.to_string())?;
+    let (settings_path, legacy_path) = settings_paths()?;
+    let (mut settings, _) =
+        load_or_migrate(&settings_path, &legacy_path).map_err(|error| error.to_string())?;
     update(&mut settings.managed_keys);
     settings.managed_keys.sort();
     settings.managed_keys.dedup();
-    save(&paths.settings(), &settings).map_err(|error| error.to_string())
+    save(&settings_path, &settings).map_err(|error| error.to_string())
 }
 
+/// Inspect every managed key that still exists. `data`: array of key info.
+///
+/// Async request: never-NULL handle, one callback on a runtime thread (see
+/// [`ScampiCallback`]).
 #[unsafe(no_mangle)]
-pub extern "C" fn scampi_keys_list() -> *mut c_char {
-    ffi_guard(|| {
-        let mut result = Vec::new();
-        for path in managed_keys()? {
-            if Path::new(&path).is_file() {
-                match inspect_key(Path::new(&path)) {
-                    Ok(info) => result.push(info),
-                    Err(error) => log::warn!("managed SSH key {path}: {error}"),
+pub extern "C" fn scampi_keys_list(
+    callback: ScampiCallback,
+    ctx: *mut c_void,
+) -> *mut ScampiRequest {
+    spawn_request(callback, ctx, async {
+        let paths = with_settings(managed_keys).await?;
+        blocking(move || {
+            let mut result = Vec::new();
+            for path in paths {
+                if Path::new(&path).is_file() {
+                    match inspect_key(Path::new(&path)) {
+                        Ok(info) => result.push(info),
+                        Err(error) => log::warn!("managed SSH key {path}: {error}"),
+                    }
                 }
             }
-        }
-        Ok(result)
+            Ok(result)
+        })
+        .await
     })
 }
 
+fn read_key_file(path: *const c_char) -> Result<String, String> {
+    read_c_string(path, "path")?.ok_or_else(|| "percorso chiave mancante".to_owned())
+}
+
+/// Inspect a private key file. `data`: key info.
+///
+/// `path` is copied before returning. Async request: never-NULL handle,
+/// one callback on a runtime thread (see [`ScampiCallback`]).
 #[unsafe(no_mangle)]
-pub extern "C" fn scampi_key_inspect(path: *const c_char) -> *mut c_char {
-    ffi_guard(|| {
-        let path =
-            read_c_string(path, "path")?.ok_or_else(|| "percorso chiave mancante".to_owned())?;
-        inspect_key(Path::new(&path))
+pub extern "C" fn scampi_key_inspect(
+    path: *const c_char,
+    callback: ScampiCallback,
+    ctx: *mut c_void,
+) -> *mut ScampiRequest {
+    let path = read_key_file(path);
+    spawn_request(callback, ctx, async move {
+        let path = path?;
+        blocking(move || inspect_key(Path::new(&path))).await
     })
 }
 
+/// Generate a managed key at `path` (NULL/empty `algorithm` = ed25519,
+/// NULL/empty `passphrase` = unencrypted) and add it to the manifest.
+/// `data`: key info.
+///
+/// Generation runs off the runtime workers; the manifest update is
+/// serialised with settings patches. Strings are copied before returning.
+/// Async request: never-NULL handle, one callback on a runtime thread (see
+/// [`ScampiCallback`]).
 #[unsafe(no_mangle)]
 pub extern "C" fn scampi_key_generate(
     path: *const c_char,
     algorithm: *const c_char,
     passphrase: *const c_char,
-) -> *mut c_char {
-    ffi_guard(|| {
-        let path =
-            read_c_string(path, "path")?.ok_or_else(|| "percorso chiave mancante".to_owned())?;
+    callback: ScampiCallback,
+    ctx: *mut c_void,
+) -> *mut ScampiRequest {
+    let args = (|| {
+        let path = read_key_file(path)?;
         let algorithm =
             read_c_string(algorithm, "algorithm")?.unwrap_or_else(|| "ed25519".to_owned());
         let passphrase = read_c_string(passphrase, "passphrase")?;
-        let info = generate_key(Path::new(&path), &algorithm, passphrase.as_deref())?;
-        update_managed_keys(|keys| keys.push(path))?;
+        Ok::<_, String>((path, algorithm, passphrase))
+    })();
+    spawn_request(callback, ctx, async move {
+        let (path, algorithm, passphrase) = args?;
+        let target = path.clone();
+        let info =
+            blocking(move || generate_key(Path::new(&target), &algorithm, passphrase.as_deref()))
+                .await?;
+        with_settings(move || update_managed_keys(|keys| keys.push(path))).await?;
         Ok(info)
     })
 }
 
+/// Copy the private key `source` to `destination` (re-encrypting with
+/// `passphrase` when given) and add it to the manifest. `data`: key info.
+///
+/// Same execution and ownership rules as [`scampi_key_generate`].
 #[unsafe(no_mangle)]
 pub extern "C" fn scampi_key_import(
     source: *const c_char,
     destination: *const c_char,
     passphrase: *const c_char,
-) -> *mut c_char {
-    ffi_guard(|| {
+    callback: ScampiCallback,
+    ctx: *mut c_void,
+) -> *mut ScampiRequest {
+    let args = (|| {
         let source = read_c_string(source, "source")?
             .ok_or_else(|| "chiave di origine mancante".to_owned())?;
         let destination = read_c_string(destination, "destination")?
             .ok_or_else(|| "destinazione mancante".to_owned())?;
         let passphrase = read_c_string(passphrase, "passphrase")?;
-        let info = import_key(
-            Path::new(&source),
-            Path::new(&destination),
-            passphrase.as_deref(),
-        )?;
-        update_managed_keys(|keys| keys.push(destination))?;
+        Ok::<_, String>((source, destination, passphrase))
+    })();
+    spawn_request(callback, ctx, async move {
+        let (source, destination, passphrase) = args?;
+        let target = destination.clone();
+        let info = blocking(move || {
+            import_key(
+                Path::new(&source),
+                Path::new(&target),
+                passphrase.as_deref(),
+            )
+        })
+        .await?;
+        with_settings(move || update_managed_keys(|keys| keys.push(destination))).await?;
         Ok(info)
     })
 }
 
+/// The OpenSSH public key line of a private key. `data`: string.
+///
+/// `path` is copied before returning. Async request: never-NULL handle,
+/// one callback on a runtime thread (see [`ScampiCallback`]).
 #[unsafe(no_mangle)]
-pub extern "C" fn scampi_key_export_public(path: *const c_char) -> *mut c_char {
-    ffi_guard(|| {
-        let path =
-            read_c_string(path, "path")?.ok_or_else(|| "percorso chiave mancante".to_owned())?;
-        export_public_key(Path::new(&path))
+pub extern "C" fn scampi_key_export_public(
+    path: *const c_char,
+    callback: ScampiCallback,
+    ctx: *mut c_void,
+) -> *mut ScampiRequest {
+    let path = read_key_file(path);
+    spawn_request(callback, ctx, async move {
+        let path = path?;
+        blocking(move || export_public_key(Path::new(&path))).await
     })
 }
 
+/// Delete a managed key (private and public file) and drop it from the
+/// manifest; the manifest is updated even when the files could not be
+/// removed. `data`: `true`; a failure of either step is the error.
+///
+/// Same execution and ownership rules as [`scampi_key_generate`].
 #[unsafe(no_mangle)]
-pub extern "C" fn scampi_key_delete(path: *const c_char) -> i32 {
-    let Ok(Some(path)) = read_c_string(path, "path") else {
-        return -1;
-    };
-    let removed = match delete_key(Path::new(&path)) {
-        Ok(()) => true,
-        Err(error) => {
+pub extern "C" fn scampi_key_delete(
+    path: *const c_char,
+    callback: ScampiCallback,
+    ctx: *mut c_void,
+) -> *mut ScampiRequest {
+    let path = read_key_file(path);
+    spawn_request(callback, ctx, async move {
+        let path = path?;
+        let target = path.clone();
+        let removed = blocking(move || delete_key(Path::new(&target))).await;
+        if let Err(error) = &removed {
             log::warn!("managed SSH key deletion: {error}");
-            false
         }
-    };
-    let manifest = update_managed_keys(|keys| keys.retain(|key| key != &path));
-    if removed && manifest.is_ok() { 0 } else { -1 }
+        with_settings(move || update_managed_keys(|keys| keys.retain(|key| key != &path))).await?;
+        removed.map(|()| true)
+    })
 }
 
 #[unsafe(no_mangle)]
@@ -1613,21 +1915,34 @@ pub extern "C" fn scampi_rdp_free(handle: *mut ScampiRdp) {
     }
 }
 
+/// Whether `bw` is on `PATH` (1) or not (0). Synchronous: a `PATH` lookup.
 #[unsafe(no_mangle)]
 pub extern "C" fn scampi_bitwarden_available() -> i32 {
     i32::from(bitwarden_available())
 }
 
+/// Log in to Bitwarden (`cloud != 0`: bitwarden.com, else the https
+/// `server`), save the session and sync the connections both ways.
+/// `data`: `{"result": {pushed, pulled, conflicts, errors}, "snapshot"}`.
+///
+/// A login that needs a second factor fails with an error starting with
+/// `"2FA_RICHIESTA: "`; retry with `method`/`code`. `bw` runs as an async
+/// child process (killed on cancel). Strings are copied before returning.
+/// Async request: never-NULL handle, one callback on a runtime thread (see
+/// [`ScampiCallback`]).
 #[unsafe(no_mangle)]
+#[allow(clippy::too_many_arguments, reason = "C ABI fixed by the FFI contract")]
 pub extern "C" fn scampi_bitwarden_sync(
     server: *const c_char,
     email: *const c_char,
     password: *const c_char,
-    cloud: bool,
+    cloud: i32,
     method: *const c_char,
     code: *const c_char,
-) -> *mut c_char {
-    ffi_guard(|| {
+    callback: ScampiCallback,
+    ctx: *mut c_void,
+) -> *mut ScampiRequest {
+    let args = (|| {
         let server = read_c_string(server, "server")?.unwrap_or_default();
         let email =
             read_c_string(email, "email")?.ok_or_else(|| "email Bitwarden mancante".to_owned())?;
@@ -1635,17 +1950,23 @@ pub extern "C" fn scampi_bitwarden_sync(
             .ok_or_else(|| "master password Bitwarden mancante".to_owned())?;
         let method = read_c_string(method, "method")?;
         let code = read_c_string(code, "code")?;
-        let client = BwClient::connect(
-            &server,
-            &email,
-            &password,
-            cloud,
-            method.as_deref(),
-            code.as_deref(),
-        )?;
-        // Transitional (Phase 3): blocks the calling (non-runtime) thread.
-        let state = require_state(app_state())?;
-        block_on(sync_connections(&client, &state.storage))?
+        Ok::<_, String>((server, email, password, method, code))
+    })();
+    let state = app_state();
+    spawn_request(callback, ctx, async move {
+        let (server, email, password, method, code) = args?;
+        let state = require_state(state)?;
+        let client = BwClient::connect(&Login {
+            server: &server,
+            email: &email,
+            password: &password,
+            cloud: cloud != 0,
+            method: method.as_deref(),
+            code: code.as_deref(),
+        })
+        .await?;
+        let report = sync_connections(&client, &state.storage).await?;
+        with_snapshot(state, report).await
     })
 }
 
@@ -1658,26 +1979,37 @@ struct AutoSyncDto {
     errors: Vec<String>,
 }
 
+/// Sync with the session saved by the last login, if any. `data`:
+/// `{"result": {synced, pushed, pulled, conflicts, errors}, "snapshot"}`
+/// (`synced: false` when no session is saved).
+///
+/// Async request: never-NULL handle, one callback on a runtime thread (see
+/// [`ScampiCallback`]).
 #[unsafe(no_mangle)]
-pub extern "C" fn scampi_bitwarden_auto_sync() -> *mut c_char {
-    ffi_guard(|| {
-        let state = require_state(app_state())?;
-        match block_on(bitwarden_auto_sync(&state.storage))?? {
-            Some(report) => Ok(AutoSyncDto {
+pub extern "C" fn scampi_bitwarden_auto_sync(
+    callback: ScampiCallback,
+    ctx: *mut c_void,
+) -> *mut ScampiRequest {
+    let state = app_state();
+    spawn_request(callback, ctx, async move {
+        let state = require_state(state)?;
+        let result = match bitwarden_auto_sync(&state.storage).await? {
+            Some(report) => AutoSyncDto {
                 synced: true,
                 pushed: report.pushed,
                 pulled: report.pulled,
                 conflicts: report.conflicts,
                 errors: report.errors,
-            }),
-            None => Ok(AutoSyncDto {
+            },
+            None => AutoSyncDto {
                 synced: false,
                 pushed: 0,
                 pulled: 0,
                 conflicts: 0,
                 errors: Vec::new(),
-            }),
-        }
+            },
+        };
+        with_snapshot(state, result).await
     })
 }
 
@@ -1686,12 +2018,22 @@ struct DeleteRemoteDto {
     deleted: bool,
 }
 
+/// Delete the Bitwarden item linked to a connection, when a saved session
+/// and a link exist. `data`: `{"deleted": bool}`.
+///
+/// Async request: never-NULL handle, one callback on a runtime thread (see
+/// [`ScampiCallback`]).
 #[unsafe(no_mangle)]
-pub extern "C" fn scampi_bitwarden_delete_connection(id: i64) -> *mut c_char {
-    ffi_guard(|| {
-        let state = require_state(app_state())?;
+pub extern "C" fn scampi_bitwarden_delete_connection(
+    id: i64,
+    callback: ScampiCallback,
+    ctx: *mut c_void,
+) -> *mut ScampiRequest {
+    let state = app_state();
+    spawn_request(callback, ctx, async move {
+        let state = require_state(state)?;
         Ok(DeleteRemoteDto {
-            deleted: block_on(bitwarden_delete_remote_connection(&state.storage, id))??,
+            deleted: bitwarden_delete_remote_connection(&state.storage, id).await?,
         })
     })
 }
@@ -2001,44 +2343,58 @@ pub extern "C" fn scampi_ssh_trust_host(handle: *mut ScampiSsh) -> i32 {
 }
 
 /// Save the verified host key of a connected session as the connection's
-/// reachability fingerprint. Returns 1 when the stored value changed, 0 when
-/// unchanged or not yet verified, -1 on error.
+/// reachability fingerprint. `data`: `{"result": <changed: bool>,
+/// "snapshot"}`; `false` when unchanged or not yet verified.
+///
+/// The key is read from `handle` before returning, so the handle may be
+/// freed right after the call. NULL `handle` or `connection_id <= 0` fail
+/// asynchronously. Async request: never-NULL handle, one callback on a
+/// runtime thread (see [`ScampiCallback`]).
 #[unsafe(no_mangle)]
 pub extern "C" fn scampi_ssh_record_host_fingerprint(
     handle: *const ScampiSsh,
     connection_id: i64,
-) -> i32 {
-    if handle.is_null() || connection_id <= 0 {
-        return -1;
-    }
-    let key = match unsafe { (*handle).session.lock() } {
-        Ok(session) => session.verified_host_key(),
-        Err(_) => return -1,
-    };
-    let Some(fingerprint) = key.as_ref().and_then(host_key_fingerprint) else {
-        return 0;
-    };
-    // Transitional (Phase 4): blocks the calling Qt thread on the pool.
-    let result = require_state(app_state()).and_then(|state| {
-        block_on(state.storage.interact(move |conn| {
-            let current = ops::get_connection(conn, connection_id)?
+    callback: ScampiCallback,
+    ctx: *mut c_void,
+) -> *mut ScampiRequest {
+    let fingerprint = verified_fingerprint(handle, connection_id);
+    let state = app_state();
+    spawn_request(callback, ctx, async move {
+        let fingerprint = fingerprint?;
+        mutate(state, move |conn| {
+            let Some(fingerprint) = fingerprint else {
+                return Ok(false);
+            };
+            let current = ops::get_connection(conn, connection_id)
+                .map_err(db_error)?
                 .and_then(|connection| connection.host_fingerprint);
             if current.as_deref() == Some(fingerprint.as_str()) {
                 return Ok(false);
             }
-            ops::set_host_fingerprint(conn, connection_id, &fingerprint)
-        }))?
-        .and_then(|result| result)
-        .map_err(db_error)
-    });
-    match result {
-        Ok(true) => 1,
-        Ok(false) => 0,
-        Err(error) => {
+            ops::set_host_fingerprint(conn, connection_id, &fingerprint).map_err(db_error)
+        })
+        .await
+        .inspect_err(|error| {
             log::warn!("impronta host non salvata per la connessione {connection_id}: {error}");
-            -1
-        }
+        })
+    })
+}
+
+/// Fingerprint of the session's verified host key (`None`: not verified).
+fn verified_fingerprint(
+    handle: *const ScampiSsh,
+    connection_id: i64,
+) -> Result<Option<String>, String> {
+    if handle.is_null() {
+        return Err("null SSH session".to_owned());
     }
+    if connection_id <= 0 {
+        return Err(format!("invalid connection id {connection_id}"));
+    }
+    let key = unsafe { (*handle).session.lock() }
+        .map_err(|_| "SSH session lock poisoned".to_owned())?
+        .verified_host_key();
+    Ok(key.as_ref().and_then(host_key_fingerprint))
 }
 
 #[unsafe(no_mangle)]

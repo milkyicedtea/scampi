@@ -6,23 +6,16 @@
 #include <QComboBox>
 #include <QDialogButtonBox>
 #include <QFormLayout>
-#include <QFutureWatcher>
 #include <QHBoxLayout>
+#include <QJsonArray>
 #include <QLabel>
 #include <QLineEdit>
 #include <QMessageBox>
+#include <QPointer>
 #include <QPushButton>
 #include <QRadioButton>
 #include <QTextEdit>
 #include <QVBoxLayout>
-#include <QtConcurrent/QtConcurrentRun>
-
-namespace {
-struct BitwardenResult {
-    QJsonObject data;
-    QString error;
-};
-} // namespace
 
 BitwardenDialog::BitwardenDialog(const SettingsRecord &settings, QWidget *parent)
     : QDialog(parent) {
@@ -56,11 +49,14 @@ void BitwardenDialog::setupUi() {
     form->addRow(QStringLiteral("Modalità:"), mode);
 
     m_url = new QLineEdit(QStringLiteral("https://"), this);
+    m_url->setObjectName(QStringLiteral("bitwardenUrl"));
     form->addRow(QStringLiteral("URL server:"), m_url);
     m_email = new QLineEdit(this);
+    m_email->setObjectName(QStringLiteral("bitwardenEmail"));
     m_email->setPlaceholderText(QStringLiteral("utente@example.com"));
     form->addRow(QStringLiteral("Email:"), m_email);
     m_password = new QLineEdit(this);
+    m_password->setObjectName(QStringLiteral("bitwardenPassword"));
     m_password->setEchoMode(QLineEdit::Password);
     m_password->setPlaceholderText(QStringLiteral("Master password (non salvata)"));
     form->addRow(QStringLiteral("Master password:"), m_password);
@@ -76,6 +72,7 @@ void BitwardenDialog::setupUi() {
     layout->addLayout(form);
 
     m_log = new QTextEdit(this);
+    m_log->setObjectName(QStringLiteral("bitwardenLog"));
     m_log->setReadOnly(true);
     m_log->setPlaceholderText(QStringLiteral("Log sincronizzazione…"));
     layout->addWidget(m_log, 1);
@@ -83,6 +80,7 @@ void BitwardenDialog::setupUi() {
     auto *buttons = new QHBoxLayout();
     auto *close = new QPushButton(QStringLiteral("Chiudi"), this);
     m_sync = new QPushButton(QStringLiteral("Sincronizza ora"), this);
+    m_sync->setObjectName(QStringLiteral("bitwardenSyncButton"));
     m_sync->setDefault(true);
     buttons->addWidget(close);
     buttons->addStretch();
@@ -98,9 +96,9 @@ void BitwardenDialog::setupUi() {
     }
 }
 
-void BitwardenDialog::runSync() {
+QCoro::Task<> BitwardenDialog::runSync() {
     if (m_busy) {
-        return;
+        co_return;
     }
     const bool cloud = m_cloud->isChecked();
     const QString url = m_url->text().trimmed();
@@ -111,55 +109,50 @@ void BitwardenDialog::runSync() {
     if (!cloud && !url.startsWith(QStringLiteral("https://"))) {
         QMessageBox::warning(this, QStringLiteral("Bitwarden"),
                              QStringLiteral("L'URL self-hosted deve iniziare con https://."));
-        return;
+        co_return;
     }
     if (email.isEmpty() || password.isEmpty()) {
         QMessageBox::warning(this, QStringLiteral("Bitwarden"),
                              QStringLiteral("Email e master password sono obbligatori."));
-        return;
+        co_return;
     }
 
     setBusy(true, QStringLiteral("Sincronizzazione…"));
-    auto *watcher = new QFutureWatcher<BitwardenResult>(this);
-    connect(watcher, &QFutureWatcher<BitwardenResult>::finished, this, [this, watcher] {
-        const BitwardenResult result = watcher->result();
-        watcher->deleteLater();
-        setBusy(false, QStringLiteral("Pronto"));
-        if (!result.error.isEmpty()) {
-            if (result.error.startsWith(QStringLiteral("2FA_RICHIESTA:"))) {
-                const QString detail = result.error.section(QLatin1Char(':'), 1).trimmed();
-                m_log->append(QStringLiteral("Verifica in due passaggi richiesta: %1").arg(detail));
-                m_twoFactorCode->setFocus();
-                QMessageBox::information(this, QStringLiteral("Bitwarden"),
-                                         QStringLiteral("Inserisci il codice 2FA e riprova."));
-                return;
-            }
-            m_log->append(QStringLiteral("Errore: %1").arg(result.error));
-            emit syncFinished(false, QStringLiteral("Bitwarden: %1").arg(result.error));
-            return;
+    // The dialog can be closed (and destroyed) while `bw` runs: the result is
+    // then dropped.
+    const QPointer<BitwardenDialog> self(this);
+    Result<Mutation<QJsonObject>> response = co_await bridge::bitwardenSync(url, email, password, cloud, method, code);
+    if (self.isNull()) {
+        co_return;
+    }
+    setBusy(false, QStringLiteral("Pronto"));
+    if (!response.ok) {
+        const QString &error = response.error;
+        if (error.startsWith(QStringLiteral("2FA_RICHIESTA:"))) {
+            const QString detail = error.section(QLatin1Char(':'), 1).trimmed();
+            m_log->append(QStringLiteral("Verifica in due passaggi richiesta: %1").arg(detail));
+            m_twoFactorCode->setFocus();
+            QMessageBox::information(this, QStringLiteral("Bitwarden"),
+                                     QStringLiteral("Inserisci il codice 2FA e riprova."));
+            co_return;
         }
-        const int pushed = result.data.value(QStringLiteral("pushed")).toInt();
-        const int pulled = result.data.value(QStringLiteral("pulled")).toInt();
-        m_log->append(QStringLiteral("Invio: %1  Ricezione: %2").arg(pushed).arg(pulled));
-        const QJsonArray errors = result.data.value(QStringLiteral("errors")).toArray();
-        for (const auto &error : errors) {
-            m_log->append(QStringLiteral("Attenzione: %1").arg(error.toString()));
-        }
-        m_password->clear();
-        m_twoFactorCode->clear();
-        emit syncCompleted();
-        emit syncFinished(true,
-                          QStringLiteral("Bitwarden sincronizzato: %1 inviati, %2 ricevuti.").arg(pushed).arg(pulled));
-    });
-    watcher->setFuture(QtConcurrent::run([cloud, url, email, password, method, code] {
-        BitwardenResult result;
-        try {
-            result.data = bitwardenSync(url, email, password, cloud, method, code, &result.error);
-        } catch (const std::exception &error) {
-            result.error = QString::fromUtf8(error.what());
-        }
-        return result;
-    }));
+        m_log->append(QStringLiteral("Errore: %1").arg(error));
+        emit syncFinished(false, QStringLiteral("Bitwarden: %1").arg(error));
+        co_return;
+    }
+    const QJsonObject &report = response.value.result;
+    const int pushed = report.value(QStringLiteral("pushed")).toInt();
+    const int pulled = report.value(QStringLiteral("pulled")).toInt();
+    m_log->append(QStringLiteral("Invio: %1  Ricezione: %2").arg(pushed).arg(pulled));
+    const QJsonArray errors = report.value(QStringLiteral("errors")).toArray();
+    for (const auto &error : errors) {
+        m_log->append(QStringLiteral("Attenzione: %1").arg(error.toString()));
+    }
+    m_password->clear();
+    m_twoFactorCode->clear();
+    emit syncCompleted(response.value.snapshot);
+    emit syncFinished(true,
+                      QStringLiteral("Bitwarden sincronizzato: %1 inviati, %2 ricevuti.").arg(pushed).arg(pulled));
 }
 
 void BitwardenDialog::setBusy(bool busy, const QString &message) {
