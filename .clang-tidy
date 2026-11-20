@@ -6,6 +6,8 @@ Checks: >
   clang-analyzer-*,
   modernize-*,
   readability-*,
+  cppcoreguidelines-avoid-reference-coroutine-parameters,
+  cppcoreguidelines-avoid-capturing-lambda-coroutines,
   -bugprone-signed-bitwise,
   -bugprone-narrowing-conversions,
   -bugprone-easily-swappable-parameters,

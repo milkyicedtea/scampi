@@ -71,15 +71,15 @@ fn create_legacy_db(path: &Path) {
     .unwrap();
 }
 
-#[test]
-fn imports_old_python_schema_and_adds_new_columns() {
+#[tokio::test]
+async fn imports_old_python_schema_and_adds_new_columns() {
     let dir = tempfile::tempdir().unwrap();
     let legacy = dir.path().join("remmona.db");
     let target = dir.path().join("scampi.db");
     create_legacy_db(&legacy);
 
-    let mut storage = Storage::open(&target).unwrap();
-    let report = storage.import_legacy(&legacy).unwrap();
+    let storage = Storage::open(&target).await.unwrap();
+    let report = storage.import_legacy(&legacy).await.unwrap();
 
     assert_eq!(report.groups, 1);
     assert_eq!(report.tags, 1);
@@ -92,7 +92,7 @@ fn imports_old_python_schema_and_adds_new_columns() {
         "empty target needs no backup"
     );
 
-    let connections = storage.list_connections().unwrap();
+    let connections = storage.list_connections().await.unwrap();
     assert_eq!(connections.len(), 1);
     let connection = &connections[0];
     assert_eq!(connection.id, 2);
@@ -131,35 +131,36 @@ fn imports_old_python_schema_and_adds_new_columns() {
     assert_eq!(last_error, None);
 }
 
-#[test]
-fn missing_legacy_database_is_reported() {
+#[tokio::test]
+async fn missing_legacy_database_is_reported() {
     let dir = tempfile::tempdir().unwrap();
     let target = dir.path().join("scampi.db");
-    let mut storage = Storage::open(&target).unwrap();
+    let storage = Storage::open(&target).await.unwrap();
     let error = storage
         .import_legacy(&dir.path().join("does-not-exist.db"))
+        .await
         .unwrap_err();
     assert!(error.to_string().contains("legacy database does not exist"));
 }
 
-#[test]
-fn imported_database_is_replaced_not_duplicated() {
+#[tokio::test]
+async fn imported_database_is_replaced_not_duplicated() {
     let dir = tempfile::tempdir().unwrap();
     let legacy = dir.path().join("remmona.db");
     let target = dir.path().join("scampi.db");
     create_legacy_db(&legacy);
 
-    let mut storage = Storage::open(&target).unwrap();
-    storage.import_legacy(&legacy).unwrap();
-    storage.import_legacy(&legacy).unwrap();
+    let storage = Storage::open(&target).await.unwrap();
+    storage.import_legacy(&legacy).await.unwrap();
+    storage.import_legacy(&legacy).await.unwrap();
 
-    assert_eq!(storage.count_connections().unwrap(), 1);
+    assert_eq!(storage.count_connections().await.unwrap(), 1);
     assert!(fs::metadata(&target).unwrap().len() > 0);
 }
 
 #[cfg(unix)]
-#[test]
-fn read_only_legacy_dir_migrates_and_reimport_backs_up_scampi_data() {
+#[tokio::test]
+async fn read_only_legacy_dir_migrates_and_reimport_backs_up_scampi_data() {
     use std::os::unix::fs::PermissionsExt;
 
     let dir = tempfile::tempdir().unwrap();
@@ -170,25 +171,26 @@ fn read_only_legacy_dir_migrates_and_reimport_backs_up_scampi_data() {
     create_legacy_db(&legacy);
     fs::set_permissions(&legacy_dir, fs::Permissions::from_mode(0o555)).unwrap();
 
-    let mut storage = Storage::open(&target_dir.join("scampi.db")).unwrap();
-    storage.import_legacy(&legacy).unwrap();
+    let storage = Storage::open(&target_dir.join("scampi.db")).await.unwrap();
+    storage.import_legacy(&legacy).await.unwrap();
     let scampi_only = storage
-        .create_connection(&ConnectionInput {
+        .create_connection(ConnectionInput {
             name: "Scampi only".to_owned(),
             host: "10.9.9.9".to_owned(),
             username: "me".to_owned(),
             ..ConnectionInput::default()
         })
+        .await
         .unwrap();
 
-    let report = storage.import_legacy(&legacy).unwrap();
+    let report = storage.import_legacy(&legacy).await.unwrap();
     let backup = report
         .previous_backup
         .expect("non-empty target is backed up");
     assert_eq!(backup.parent(), Some(target_dir.as_path()));
-    let saved = Storage::open(&backup).unwrap();
-    assert!(saved.get_connection(scampi_only).unwrap().is_some());
-    assert!(storage.get_connection(scampi_only).unwrap().is_none());
+    let saved = Storage::open(&backup).await.unwrap();
+    assert!(saved.get_connection(scampi_only).await.unwrap().is_some());
+    assert!(storage.get_connection(scampi_only).await.unwrap().is_none());
 
     fs::set_permissions(&legacy_dir, fs::Permissions::from_mode(0o755)).unwrap();
     assert_eq!(

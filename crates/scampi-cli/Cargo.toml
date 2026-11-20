@@ -16,3 +16,4 @@ env_logger.workspace = true
 log.workspace = true
 scampi-core = { path = "../scampi-core" }
 scampi-storage = { path = "../scampi-storage" }
+tokio = { workspace = true, features = ["macros", "rt"] }

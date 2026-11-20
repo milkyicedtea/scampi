@@ -7,10 +7,12 @@
 #include <QApplication>
 #include <QCommandLineOption>
 #include <QCommandLineParser>
+#include <QCoroTask>
 #include <QFontDatabase>
 #include <QIcon>
 #include <QJsonArray>
 #include <QJsonObject>
+#include <QMessageBox>
 #include <QTemporaryDir>
 #include <QTextStream>
 
@@ -120,18 +122,29 @@ int main(int argc, char *argv[]) {
             {QStringLiteral("rdp_security"), QStringLiteral("nla")},
             {QStringLiteral("pinned"), false},
         };
-        const qint64 id = saveConnection(input);
-        const QString json = exportConnectionsJson();
-        deleteConnection(id);
-        QString error;
-        const QJsonObject result = importConnectionsJson(json, &error);
-        out << "imported: " << result.value(QStringLiteral("connections")).toInt() << "\n";
-        out << "after: " << loadSnapshot().connections.size() << "\n";
-        return result.value(QStringLiteral("connections")).toInt() == 1 ? 0 : 1;
+        if (const Result<QString> init = initBridge(QString()); !init.ok) {
+            out << "init: " << init.error << "\n";
+            return 1;
+        }
+        const qint64 id = QCoro::waitFor(bridge::saveConnection(input)).value.result;
+        const QString json = QCoro::waitFor(bridge::exportConnectionsJson()).value;
+        QCoro::waitFor(bridge::deleteConnection(id));
+        const Result<Mutation<QJsonObject>> imported = QCoro::waitFor(bridge::importConnectionsJson(json));
+        if (!imported.ok) {
+            out << "error: " << imported.error << "\n";
+        }
+        const int count = imported.value.result.value(QStringLiteral("connections")).toInt();
+        out << "imported: " << count << "\n";
+        out << "after: " << QCoro::waitFor(bridge::snapshot()).value.connections.size() << "\n";
+        return count == 1 ? 0 : 1;
     }
 
     if (parser.isSet(crudSmokeOption)) {
         QTextStream out(stdout);
+        if (const Result<QString> init = initBridge(parser.value(databaseOption)); !init.ok) {
+            out << "init: " << init.error << "\n";
+            return 1;
+        }
         QJsonObject input{
             {QStringLiteral("name"), QStringLiteral("Test")},
             {QStringLiteral("host"), QStringLiteral("127.0.0.1")},
@@ -143,30 +156,29 @@ int main(int argc, char *argv[]) {
             {QStringLiteral("rdp_security"), QStringLiteral("nla")},
             {QStringLiteral("pinned"), false},
         };
-        const qint64 id = saveConnection(input);
+        const qint64 id = QCoro::waitFor(bridge::saveConnection(input)).value.result;
         out << "created: " << id << "\n";
-        const QJsonObject fetched = getConnection(id);
+        const QJsonObject fetched = QCoro::waitFor(bridge::getConnection(id)).value;
         out << "name: " << fetched.value(QStringLiteral("name")).toString() << "\n";
         input.insert(QStringLiteral("name"), QStringLiteral("Test Updated"));
-        saveConnection(input, id);
-        out << "updated: " << getConnection(id).value(QStringLiteral("name")).toString() << "\n";
-        const qint64 copy = duplicateConnection(id);
+        QCoro::waitFor(bridge::saveConnection(input, id));
+        out << "updated: " << QCoro::waitFor(bridge::getConnection(id)).value.value(QStringLiteral("name")).toString()
+            << "\n";
+        const qint64 copy = QCoro::waitFor(bridge::duplicateConnection(id)).value.result;
         out << "duplicated: " << copy << "\n";
-        const qint64 group = createGroup(QStringLiteral("Test Group"));
+        const qint64 group = QCoro::waitFor(bridge::createGroup(QStringLiteral("Test Group"))).value.result;
         out << "group: " << group << "\n";
-        setConnectionGroup(id, group);
-        setConnectionPinned(id, true);
-        const QJsonObject pinned = getConnection(id);
+        QCoro::waitFor(bridge::setConnectionGroup(id, group));
+        QCoro::waitFor(bridge::setConnectionPinned(id, true));
+        const QJsonObject pinned = QCoro::waitFor(bridge::getConnection(id)).value;
         out << "pinned/group: " << static_cast<int>(pinned.value(QStringLiteral("pinned")).toBool()) << "/"
             << pinned.value(QStringLiteral("group")).toInt() << "\n";
-        QJsonArray sessionIds;
-        sessionIds.append(static_cast<double>(id));
-        saveLastSession(sessionIds);
-        out << "last session: " << lastSession().size() << "\n";
-        deleteConnection(copy);
-        deleteConnection(id);
-        deleteGroup(group);
-        out << "remaining: " << loadSnapshot().connections.size() << "\n";
+        QCoro::waitFor(bridge::saveLastSession({id}));
+        out << "last session: " << QCoro::waitFor(bridge::lastSession()).value.size() << "\n";
+        QCoro::waitFor(bridge::deleteConnection(copy));
+        QCoro::waitFor(bridge::deleteConnection(id));
+        QCoro::waitFor(bridge::deleteGroup(group));
+        out << "remaining: " << QCoro::waitFor(bridge::snapshot()).value.connections.size() << "\n";
         return 0;
     }
 
@@ -201,11 +213,22 @@ int main(int argc, char *argv[]) {
         return 0;
     }
 
+    // Every DB call below runs on the pool opened here, so --db holds for
+    // writes too.
+    if (const Result<QString> init = initBridge(parser.value(databaseOption)); !init.ok) {
+        if (parser.isSet(smokeOption)) {
+            QTextStream(stderr) << "init: " << init.error << "\n";
+        } else {
+            QMessageBox::critical(nullptr, QStringLiteral("Scampi"),
+                                  QStringLiteral("Impossibile aprire il database: %1").arg(init.error));
+        }
+        return 1;
+    }
     Tooltip::install();
-    MainWindow window(parser.value(databaseOption));
-    window.loadSnapshot();
+    MainWindow window;
 
     if (parser.isSet(smokeOption)) {
+        QCoro::waitFor(window.loadSnapshot());
         QTextStream out(stdout);
         out << "connections: " << window.connectionCount() << "\n";
         out << "database: " << window.databasePath() << "\n";
@@ -214,6 +237,7 @@ int main(int argc, char *argv[]) {
         return 0;
     }
 
+    window.loadSnapshot();
     window.show();
     return QApplication::exec();
 }

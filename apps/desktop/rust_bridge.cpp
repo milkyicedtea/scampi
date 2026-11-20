@@ -7,9 +7,12 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QJsonParseError>
+#include <QPromise>
 #include <QStringList>
 
+#include <memory>
 #include <stdexcept>
+#include <utility>
 
 AuthType parseAuthType(const QString &value) {
     if (value == QLatin1String("key")) {
@@ -175,35 +178,6 @@ QString bridgeVersion() {
     return response.value(QStringLiteral("data")).toString();
 }
 
-Snapshot loadSnapshot(const QString &databasePath) {
-    const QByteArray path = databasePath.toUtf8();
-    const char *pathPointer = path.isEmpty() ? nullptr : path.constData();
-    const QJsonObject response = parseResponse(takeString(scampi_snapshot(pathPointer)));
-    const QJsonObject data = responseData(response);
-
-    Snapshot snapshot;
-    snapshot.database = text(data, "database");
-    snapshot.exists = boolean(data, "exists");
-
-    for (const QJsonArray connections = data.value(QStringLiteral("connections")).toArray();
-         const auto &value : connections) {
-        if (value.isObject()) {
-            snapshot.connections.append(parseConnection(value.toObject()));
-        }
-    }
-    for (const QJsonArray groups = data.value(QStringLiteral("groups")).toArray(); const auto &value : groups) {
-        if (value.isObject()) {
-            snapshot.groups.append(parseGroup(value.toObject()));
-        }
-    }
-    for (const QJsonArray tags = data.value(QStringLiteral("tags")).toArray(); const auto &value : tags) {
-        if (value.isObject()) {
-            snapshot.tags.append(parseTag(value.toObject()));
-        }
-    }
-    return snapshot;
-}
-
 SettingsRecord loadSettings() {
     const QJsonObject response = parseResponse(takeString(scampi_settings()));
     const QJsonObject settings = responseData(response).value(QStringLiteral("settings")).toObject();
@@ -305,76 +279,253 @@ bool deleteStoredPassphrase(const QString &keyPath) {
     return scampi_passphrase_delete(path.constData()) == 0;
 }
 
-QJsonObject getConnection(const qint64 connectionId) {
-    const QJsonObject response = parseResponse(takeString(scampi_connection_get(connectionId)));
-    return response.value(QStringLiteral("data")).toObject();
-}
+namespace {
 
-qint64 saveConnection(const QJsonObject &data, const qint64 connectionId) {
-    const QByteArray json = QJsonDocument(data).toJson(QJsonDocument::Compact);
-    const QJsonObject response = parseResponse(takeString(scampi_connection_save(json.constData(), connectionId)));
-    return static_cast<qint64>(
-        response.value(QStringLiteral("data")).toObject().value(QStringLiteral("id")).toDouble());
-}
-
-bool deleteConnection(const qint64 connectionId) { return scampi_connection_delete(connectionId) == 0; }
-
-qint64 duplicateConnection(const qint64 connectionId) {
-    const QJsonObject response = parseResponse(takeString(scampi_connection_duplicate(connectionId)));
-    const QJsonValue data = response.value(QStringLiteral("data"));
-    return data.isDouble() ? static_cast<qint64>(data.toDouble()) : 0;
-}
-
-bool setConnectionPinned(const qint64 connectionId, const bool pinned) {
-    return scampi_connection_set_pinned(connectionId, pinned ? 1 : 0) == 0;
-}
-
-bool setConnectionGroup(const qint64 connectionId, const qint64 groupId) {
-    return scampi_connection_set_group(connectionId, groupId) == 0;
-}
-
-bool setConnectionLastError(const qint64 connectionId, const QString &message) {
-    const QByteArray value = message.toUtf8();
-    return scampi_connection_set_last_error(connectionId, value.isEmpty() ? nullptr : value.constData()) == 0;
-}
-
-qint64 createGroup(const QString &name) {
-    const QByteArray value = name.toUtf8();
-    const QJsonObject response = parseResponse(takeString(scampi_group_create(value.constData())));
-    return static_cast<qint64>(
-        response.value(QStringLiteral("data")).toObject().value(QStringLiteral("id")).toDouble());
-}
-
-bool renameGroup(const qint64 groupId, const QString &name) {
-    const QByteArray value = name.toUtf8();
-    return scampi_group_rename(groupId, value.constData()) == 0;
-}
-
-bool deleteGroup(const qint64 groupId) { return scampi_group_delete(groupId) == 0; }
-
-QJsonArray lastSession() {
-    const QJsonObject response = parseResponse(takeString(scampi_last_session_get()));
-    return response.value(QStringLiteral("data")).toArray();
-}
-
-bool saveLastSession(const QJsonArray &ids) {
-    const QByteArray json = QJsonDocument(ids).toJson(QJsonDocument::Compact);
-    return scampi_last_session_save(json.constData()) == 0;
-}
-
-QString exportConnectionsJson() {
-    const QJsonObject response = parseResponse(takeString(scampi_export_json()));
-    return response.value(QStringLiteral("data")).toString();
-}
-
-QJsonObject importConnectionsJson(const QString &json, QString *error) {
-    const QByteArray payload = json.toUtf8();
-    const QJsonObject response = parseResponse(takeString(scampi_import_json(payload.constData())));
-    if (error != nullptr) {
-        error->clear();
+Snapshot parseSnapshot(const QJsonObject &data) {
+    Snapshot snapshot;
+    snapshot.database = text(data, "database");
+    snapshot.exists = boolean(data, "exists");
+    snapshot.generation = static_cast<quint64>(data.value(QStringLiteral("generation")).toInteger());
+    for (const QJsonArray connections = data.value(QStringLiteral("connections")).toArray();
+         const auto &value : connections) {
+        if (value.isObject()) {
+            snapshot.connections.append(parseConnection(value.toObject()));
+        }
     }
-    return response.value(QStringLiteral("data")).toObject();
+    for (const QJsonArray groups = data.value(QStringLiteral("groups")).toArray(); const auto &value : groups) {
+        if (value.isObject()) {
+            snapshot.groups.append(parseGroup(value.toObject()));
+        }
+    }
+    for (const QJsonArray tags = data.value(QStringLiteral("tags")).toArray(); const auto &value : tags) {
+        if (value.isObject()) {
+            snapshot.tags.append(parseTag(value.toObject()));
+        }
+    }
+    return snapshot;
 }
+
+// Envelope {"ok", "data", "error"} → its `data`, or the error message.
+Result<QJsonValue> parseEnvelope(const char *response) {
+    Result<QJsonValue> result;
+    QJsonParseError error{};
+    const QJsonDocument document = QJsonDocument::fromJson(QByteArray(response), &error);
+    if (error.error != QJsonParseError::NoError || !document.isObject()) {
+        result.error = QStringLiteral("Invalid JSON from Scampi bridge");
+        return result;
+    }
+    const QJsonObject envelope = document.object();
+    if (!envelope.value(QStringLiteral("ok")).toBool()) {
+        result.error = envelope.value(QStringLiteral("error")).toString(QStringLiteral("Unknown Scampi bridge error"));
+        return result;
+    }
+    result.ok = true;
+    result.value = envelope.value(QStringLiteral("data"));
+    return result;
+}
+
+// Typed view of an envelope's `data`; lenient like the record parsers above.
+template <typename T> using DataParser = T (*)(const QJsonValue &data);
+
+Snapshot snapshotData(const QJsonValue &data) { return parseSnapshot(data.toObject()); }
+bool boolData(const QJsonValue &data) { return data.toBool(); }
+qint64 integerData(const QJsonValue &data) { return data.toInteger(); }
+qint64 idData(const QJsonValue &data) { return data.toObject().value(QStringLiteral("id")).toInteger(); }
+QString stringData(const QJsonValue &data) { return data.toString(); }
+QJsonObject objectData(const QJsonValue &data) { return data.toObject(); }
+
+QVector<qint64> idsData(const QJsonValue &data) {
+    QVector<qint64> ids;
+    for (const QJsonArray values = data.toArray(); const auto &value : values) {
+        if (value.isDouble()) {
+            ids.append(value.toInteger());
+        }
+    }
+    return ids;
+}
+
+// Mutations answer {"result": <value>, "snapshot": <snapshot>}.
+template <typename T, DataParser<T> ParseResult> Mutation<T> mutationData(const QJsonValue &data) {
+    const QJsonObject object = data.toObject();
+    return {
+        .result = ParseResult(object.value(QStringLiteral("result"))),
+        .snapshot = parseSnapshot(object.value(QStringLiteral("snapshot")).toObject()),
+    };
+}
+
+// Heap state of one async request; ScampiCallback's ctx. The callback owns it.
+template <typename T> struct PendingRequest {
+    QPromise<Result<T>> promise;
+    DataParser<T> parse = nullptr;
+};
+
+// ScampiCallback: runs exactly once on a Rust runtime thread. It only parses
+// and completes the promise (QFutureWatcher delivers to the GUI thread);
+// noexcept so nothing unwinds into Rust.
+template <typename T> void completeRequest(void *ctx, const int32_t status, char *response) noexcept {
+    const std::unique_ptr<PendingRequest<T>> pending(static_cast<PendingRequest<T> *>(ctx));
+    Result<T> result;
+    try {
+        if (status == SCAMPI_REQUEST_CANCELLED) {
+            result.cancelled = true;
+            result.error = QStringLiteral("Richiesta annullata.");
+        } else if (response == nullptr) {
+            result.error = QStringLiteral("Scampi bridge returned a null string");
+        } else if (const Result<QJsonValue> envelope = parseEnvelope(response); envelope.ok) {
+            result.value = pending->parse(envelope.value);
+            result.ok = true;
+        } else {
+            result.error = envelope.error;
+        }
+    } catch (const std::exception &exception) {
+        result = {};
+        result.error = QString::fromUtf8(exception.what());
+    }
+    if (response != nullptr) {
+        scampi_string_free(response);
+    }
+    pending->promise.addResult(std::move(result));
+    pending->promise.finish();
+}
+
+// Starts one request: `start(callback, ctx)` calls the scampi_* function. The
+// future always gets exactly one result (never cancelled itself), so awaiting
+// it is safe. No DB caller cancels, so the handle is released right away.
+template <typename T, typename Start> BridgeRequest<T> startRequest(const DataParser<T> parse, Start start) {
+    auto pending = std::make_unique<PendingRequest<T>>();
+    pending->parse = parse;
+    pending->promise.start();
+    QFuture<Result<T>> future = pending->promise.future();
+    scampi_request_free(start(&completeRequest<T>, pending.release()));
+    return BridgeRequest<T>(std::move(future));
+}
+
+} // namespace
+
+Result<QString> initBridge(const QString &databasePath) {
+    const QByteArray path = databasePath.toUtf8();
+    Result<QString> result;
+    char *raw = scampi_init(path.isEmpty() ? nullptr : path.constData());
+    if (raw == nullptr) {
+        result.error = QStringLiteral("Scampi bridge returned a null string");
+        return result;
+    }
+    const Result<QJsonValue> envelope = parseEnvelope(raw);
+    scampi_string_free(raw);
+    if (!envelope.ok) {
+        result.error = envelope.error;
+        return result;
+    }
+    result.ok = true;
+    result.value = envelope.value.toObject().value(QStringLiteral("database")).toString();
+    return result;
+}
+
+namespace bridge {
+
+BridgeRequest<Snapshot> snapshot() {
+    return startRequest(&snapshotData,
+                        [](const ScampiCallback callback, void *ctx) { return scampi_snapshot(callback, ctx); });
+}
+
+BridgeRequest<QJsonObject> getConnection(const qint64 connectionId) {
+    return startRequest(&objectData, [connectionId](const ScampiCallback callback, void *ctx) {
+        return scampi_connection_get(connectionId, callback, ctx);
+    });
+}
+
+BridgeRequest<Mutation<qint64>> saveConnection(const QJsonObject &data, const qint64 connectionId) {
+    const QByteArray json = QJsonDocument(data).toJson(QJsonDocument::Compact);
+    return startRequest(&mutationData<qint64, &idData>,
+                        [&json, connectionId](const ScampiCallback callback, void *ctx) {
+                            return scampi_connection_save(json.constData(), connectionId, callback, ctx);
+                        });
+}
+
+BridgeRequest<Mutation<bool>> deleteConnection(const qint64 connectionId) {
+    return startRequest(&mutationData<bool, &boolData>, [connectionId](const ScampiCallback callback, void *ctx) {
+        return scampi_connection_delete(connectionId, callback, ctx);
+    });
+}
+
+BridgeRequest<Mutation<qint64>> duplicateConnection(const qint64 connectionId) {
+    return startRequest(&mutationData<qint64, &integerData>, [connectionId](const ScampiCallback callback, void *ctx) {
+        return scampi_connection_duplicate(connectionId, callback, ctx);
+    });
+}
+
+BridgeRequest<Mutation<bool>> setConnectionPinned(const qint64 connectionId, const bool pinned) {
+    return startRequest(&mutationData<bool, &boolData>,
+                        [connectionId, pinned](const ScampiCallback callback, void *ctx) {
+                            return scampi_connection_set_pinned(connectionId, pinned ? 1 : 0, callback, ctx);
+                        });
+}
+
+BridgeRequest<Mutation<bool>> setConnectionGroup(const qint64 connectionId, const qint64 groupId) {
+    return startRequest(&mutationData<bool, &boolData>,
+                        [connectionId, groupId](const ScampiCallback callback, void *ctx) {
+                            return scampi_connection_set_group(connectionId, groupId, callback, ctx);
+                        });
+}
+
+BridgeRequest<Mutation<bool>> setConnectionLastError(const qint64 connectionId, const QString &message) {
+    const QByteArray value = message.toUtf8();
+    return startRequest(&mutationData<bool, &boolData>,
+                        [&value, connectionId](const ScampiCallback callback, void *ctx) {
+                            return scampi_connection_set_last_error(
+                                connectionId, value.isEmpty() ? nullptr : value.constData(), callback, ctx);
+                        });
+}
+
+BridgeRequest<Mutation<qint64>> createGroup(const QString &name) {
+    const QByteArray value = name.toUtf8();
+    return startRequest(&mutationData<qint64, &idData>, [&value](const ScampiCallback callback, void *ctx) {
+        return scampi_group_create(value.constData(), callback, ctx);
+    });
+}
+
+BridgeRequest<Mutation<bool>> renameGroup(const qint64 groupId, const QString &name) {
+    const QByteArray value = name.toUtf8();
+    return startRequest(&mutationData<bool, &boolData>, [&value, groupId](const ScampiCallback callback, void *ctx) {
+        return scampi_group_rename(groupId, value.constData(), callback, ctx);
+    });
+}
+
+BridgeRequest<Mutation<bool>> deleteGroup(const qint64 groupId) {
+    return startRequest(&mutationData<bool, &boolData>, [groupId](const ScampiCallback callback, void *ctx) {
+        return scampi_group_delete(groupId, callback, ctx);
+    });
+}
+
+BridgeRequest<Mutation<QJsonObject>> importConnectionsJson(const QString &json) {
+    const QByteArray payload = json.toUtf8();
+    return startRequest(&mutationData<QJsonObject, &objectData>, [&payload](const ScampiCallback callback, void *ctx) {
+        return scampi_import_json(payload.constData(), callback, ctx);
+    });
+}
+
+BridgeRequest<QString> exportConnectionsJson() {
+    return startRequest(&stringData,
+                        [](const ScampiCallback callback, void *ctx) { return scampi_export_json(callback, ctx); });
+}
+
+BridgeRequest<QVector<qint64>> lastSession() {
+    return startRequest(
+        &idsData, [](const ScampiCallback callback, void *ctx) { return scampi_last_session_get(callback, ctx); });
+}
+
+BridgeRequest<bool> saveLastSession(const QVector<qint64> &ids) {
+    QJsonArray values;
+    for (const qint64 id : ids) {
+        values.append(id);
+    }
+    const QByteArray json = QJsonDocument(values).toJson(QJsonDocument::Compact);
+    return startRequest(&boolData, [&json](const ScampiCallback callback, void *ctx) {
+        return scampi_last_session_save(json.constData(), callback, ctx);
+    });
+}
+
+} // namespace bridge
 
 XpipeInspection inspectXpipeVault(const QString &storageDir, QString *error) {
     const QByteArray dir = storageDir.toUtf8();

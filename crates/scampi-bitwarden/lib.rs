@@ -311,14 +311,18 @@ impl BwClient {
     }
 }
 
-pub fn auto_sync(storage: &Storage) -> std::result::Result<Option<SyncReport>, String> {
+/// Sync with the saved `bw` session, if any.
+///
+/// Transitional: `bw` still runs through blocking `std::process`, so the
+/// future blocks its executor thread while a subprocess is running.
+pub async fn auto_sync(storage: &Storage) -> std::result::Result<Option<SyncReport>, String> {
     let Some(client) = BwClient::from_saved_session() else {
         return Ok(None);
     };
-    sync_connections(&client, storage).map(Some)
+    sync_connections(&client, storage).await.map(Some)
 }
 
-pub fn sync_connections(
+pub async fn sync_connections(
     client: &BwClient,
     storage: &Storage,
 ) -> std::result::Result<SyncReport, String> {
@@ -358,6 +362,7 @@ pub fn sync_connections(
         };
         let existing = storage
             .list_connections()
+            .await
             .map_err(|error| error.to_string())?
             .into_iter()
             .find(|connection| connection.bitwarden_id.as_deref() == Some(id));
@@ -373,7 +378,7 @@ pub fn sync_connections(
                 .push(format!("{name}: modifica locale più recente, pull saltato"));
             continue;
         }
-        match pull_item(storage, id, &payload) {
+        match pull_item(storage, id, &payload).await {
             Ok(()) => report.pulled += 1,
             Err(error) => report.errors.push(format!("{name}: {error}")),
         }
@@ -381,6 +386,7 @@ pub fn sync_connections(
 
     let local = storage
         .list_connections()
+        .await
         .map_err(|error| error.to_string())?;
     for connection in &local {
         // A remote item deleted elsewhere should not make every later edit fail.
@@ -389,9 +395,10 @@ pub fn sync_connections(
         {
             storage
                 .set_bitwarden_id(connection.id, None)
+                .await
                 .map_err(|error| error.to_string())?;
         }
-        match push_connection(client, storage, connection.id) {
+        match push_connection(client, storage, connection.id).await {
             Ok(()) => report.pushed += 1,
             Err(error) => report.errors.push(format!("{}: {error}", connection.name)),
         }
@@ -402,12 +409,16 @@ pub fn sync_connections(
 
 /// Delete the Bitwarden item linked to a local connection, if a vault session
 /// is available. Returns `false` when there is no saved session or no link.
-pub fn delete_remote_connection(storage: &Storage, id: i64) -> std::result::Result<bool, String> {
+pub async fn delete_remote_connection(
+    storage: &Storage,
+    id: i64,
+) -> std::result::Result<bool, String> {
     let Some(client) = BwClient::from_saved_session() else {
         return Ok(false);
     };
     let Some(connection) = storage
         .get_connection(id)
+        .await
         .map_err(|error| error.to_string())?
     else {
         return Ok(false);
@@ -418,6 +429,7 @@ pub fn delete_remote_connection(storage: &Storage, id: i64) -> std::result::Resu
     client.delete_item(bw_id)?;
     storage
         .set_bitwarden_id(id, None)
+        .await
         .map_err(|error| error.to_string())?;
     Ok(true)
 }
@@ -465,25 +477,25 @@ fn timestamp(value: &str) -> Option<i64> {
         })
 }
 
-fn push_connection(
+async fn push_connection(
     client: &BwClient,
     storage: &Storage,
     id: i64,
 ) -> std::result::Result<(), String> {
     let connection = storage
         .get_connection(id)
+        .await
         .map_err(|error| error.to_string())?
         .ok_or_else(|| "connessione non trovata".to_owned())?;
-    let group_name = connection
-        .group
-        .and_then(|group_id| {
-            storage
-                .list_groups()
-                .ok()?
-                .into_iter()
-                .find(|g| g.id == group_id)
-        })
-        .map(|group| group.name);
+    let group_name = match connection.group {
+        Some(group_id) => storage
+            .list_groups()
+            .await
+            .ok()
+            .and_then(|groups| groups.into_iter().find(|g| g.id == group_id))
+            .map(|group| group.name),
+        None => None,
+    };
     let password = CredentialManager::password(id);
     let passphrase = connection
         .key_path
@@ -508,30 +520,40 @@ fn push_connection(
     } else {
         let new_id = client.create_item(&item)?;
         storage
-            .set_bitwarden_id(id, Some(&new_id))
+            .set_bitwarden_id(id, Some(new_id))
+            .await
             .map_err(|error| error.to_string())?;
     }
     Ok(())
 }
 
-fn pull_item(storage: &Storage, bw_id: &str, payload: &Value) -> std::result::Result<(), String> {
+async fn pull_item(
+    storage: &Storage,
+    bw_id: &str,
+    payload: &Value,
+) -> std::result::Result<(), String> {
     let payload = sanitize_item(payload);
     let existing = storage
         .list_connections()
+        .await
         .map_err(|error| error.to_string())?
         .into_iter()
         .find(|connection| connection.bitwarden_id.as_deref() == Some(bw_id));
-    let group = payload
-        .get("group_name")
-        .and_then(Value::as_str)
-        .map(|name| {
-            storage
+    let group = match payload.get("group_name").and_then(Value::as_str) {
+        Some(name) => {
+            let found = storage
                 .list_groups()
+                .await
                 .ok()
                 .and_then(|groups| groups.into_iter().find(|group| group.name == name))
-                .map(|group| group.id)
-                .unwrap_or_else(|| storage.create_group(name).unwrap_or(0))
-        });
+                .map(|group| group.id);
+            Some(match found {
+                Some(id) => id,
+                None => storage.create_group(name).await.unwrap_or(0),
+            })
+        }
+        None => None,
+    };
     let input = ConnectionInput {
         name: payload
             .get("name")
@@ -604,16 +626,19 @@ fn pull_item(storage: &Storage, bw_id: &str, payload: &Value) -> std::result::Re
     };
     let id = if let Some(existing) = existing {
         storage
-            .update_connection(existing.id, &input)
+            .update_connection(existing.id, input.clone())
+            .await
             .map_err(|error| error.to_string())?;
         existing.id
     } else {
         storage
-            .create_connection(&input)
+            .create_connection(input.clone())
+            .await
             .map_err(|error| error.to_string())?
     };
     storage
-        .set_bitwarden_id(id, Some(bw_id))
+        .set_bitwarden_id(id, Some(bw_id.to_owned()))
+        .await
         .map_err(|error| error.to_string())?;
     if let Some(password) = payload.get("password").and_then(Value::as_str) {
         CredentialManager::set_password(id, password);

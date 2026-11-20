@@ -18,6 +18,26 @@ endif()
 find_package(Threads REQUIRED)
 qt_standard_project_setup()
 
+# QCoro: the system package when present, otherwise built from source as a
+# static library with only the Core and Test modules.
+include(FetchContent)
+set(QCORO_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
+set(QCORO_BUILD_TESTING OFF CACHE BOOL "" FORCE)
+set(QCORO_WITH_QTDBUS OFF CACHE BOOL "" FORCE)
+set(QCORO_WITH_QTNETWORK OFF CACHE BOOL "" FORCE)
+set(QCORO_WITH_QTWEBSOCKETS OFF CACHE BOOL "" FORCE)
+set(QCORO_WITH_QTQUICK OFF CACHE BOOL "" FORCE)
+set(QCORO_WITH_QML OFF CACHE BOOL "" FORCE)
+set(QCORO_WITH_QTTEST ON CACHE BOOL "" FORCE)
+set(BUILD_SHARED_LIBS OFF)
+FetchContent_Declare(QCoro6
+    GIT_REPOSITORY https://github.com/qcoro/qcoro.git
+    GIT_TAG v0.13.0
+    GIT_SHALLOW TRUE
+    FIND_PACKAGE_ARGS 0.13 COMPONENTS Core Test)
+FetchContent_MakeAvailable(QCoro6)
+qcoro_enable_coroutines()
+
 if(UNIX AND NOT APPLE)
     find_package(PkgConfig REQUIRED)
     pkg_check_modules(DBUS REQUIRED dbus-1)

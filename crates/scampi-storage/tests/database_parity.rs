@@ -11,25 +11,26 @@ fn input(name: &str) -> ConnectionInput {
     }
 }
 
-fn storage() -> (tempfile::TempDir, Storage) {
+async fn storage() -> (tempfile::TempDir, Storage) {
     let dir = tempfile::tempdir().unwrap();
-    let storage = Storage::open(&dir.path().join("scampi.db")).unwrap();
+    let storage = Storage::open(&dir.path().join("scampi.db")).await.unwrap();
     (dir, storage)
 }
 
-#[test]
-fn get_connection_not_found() {
-    let (_dir, storage) = storage();
-    assert!(storage.get_connection(9999).unwrap().is_none());
+#[tokio::test]
+async fn get_connection_not_found() {
+    let (_dir, storage) = storage().await;
+    assert!(storage.get_connection(9999).await.unwrap().is_none());
 }
 
-#[test]
-fn list_connections_is_sorted_by_name() {
-    let (_dir, storage) = storage();
-    storage.create_connection(&input("B Server")).unwrap();
-    storage.create_connection(&input("A Server")).unwrap();
+#[tokio::test]
+async fn list_connections_is_sorted_by_name() {
+    let (_dir, storage) = storage().await;
+    storage.create_connection(input("B Server")).await.unwrap();
+    storage.create_connection(input("A Server")).await.unwrap();
     let names: Vec<_> = storage
         .list_connections()
+        .await
         .unwrap()
         .into_iter()
         .map(|connection| connection.name)
@@ -37,109 +38,156 @@ fn list_connections_is_sorted_by_name() {
     assert_eq!(names, ["A Server", "B Server"]);
 }
 
-#[test]
-fn delete_and_duplicate_missing_return_false_or_none() {
-    let (_dir, storage) = storage();
-    assert!(!storage.delete_connection(9999).unwrap());
-    assert!(storage.duplicate_connection(9999).unwrap().is_none());
+#[tokio::test]
+async fn delete_and_duplicate_missing_return_false_or_none() {
+    let (_dir, storage) = storage().await;
+    assert!(!storage.delete_connection(9999).await.unwrap());
+    assert!(storage.duplicate_connection(9999).await.unwrap().is_none());
 }
 
-#[test]
-fn search_matches_name_host_and_description() {
-    let (_dir, storage) = storage();
+#[tokio::test]
+async fn search_matches_name_host_and_description() {
+    let (_dir, storage) = storage().await;
     let mut web = input("Web Server");
     web.host = "web.example.com".to_owned();
-    storage.create_connection(&web).unwrap();
+    storage.create_connection(web).await.unwrap();
     let mut db = input("DB Server");
     db.host = "db.example.com".to_owned();
     db.description = Some("primary database".to_owned());
-    storage.create_connection(&db).unwrap();
-    assert_eq!(storage.search_connections("web").unwrap().len(), 1);
-    assert_eq!(storage.search_connections("example").unwrap().len(), 2);
-    assert_eq!(storage.search_connections("primary").unwrap().len(), 1);
+    storage.create_connection(db).await.unwrap();
+    assert_eq!(storage.search_connections("web").await.unwrap().len(), 1);
+    assert_eq!(
+        storage.search_connections("example").await.unwrap().len(),
+        2
+    );
+    assert_eq!(
+        storage.search_connections("primary").await.unwrap().len(),
+        1
+    );
 }
 
-#[test]
-fn connections_by_group_and_no_group() {
-    let (_dir, storage) = storage();
+#[tokio::test]
+async fn connections_by_group_and_no_group() {
+    let (_dir, storage) = storage().await;
     let group = storage
         .create_group_with_color("Production", "#ff0000")
+        .await
         .unwrap();
     let mut grouped = input("Prod A");
     grouped.group = Some(group);
-    storage.create_connection(&grouped).unwrap();
-    storage.create_connection(&input("No Group")).unwrap();
+    storage.create_connection(grouped).await.unwrap();
+    storage.create_connection(input("No Group")).await.unwrap();
     assert_eq!(
-        storage.get_connections_by_group(Some(group)).unwrap().len(),
+        storage
+            .get_connections_by_group(Some(group))
+            .await
+            .unwrap()
+            .len(),
         1
     );
-    assert_eq!(storage.get_connections_by_group(None).unwrap().len(), 1);
+    assert_eq!(
+        storage.get_connections_by_group(None).await.unwrap().len(),
+        1
+    );
 }
 
-#[test]
-fn create_group_preserves_color() {
-    let (_dir, storage) = storage();
+#[tokio::test]
+async fn create_group_preserves_color() {
+    let (_dir, storage) = storage().await;
     let id = storage
         .create_group_with_color("Production", "#ff0000")
+        .await
         .unwrap();
-    let groups = storage.list_groups().unwrap();
+    let groups = storage.list_groups().await.unwrap();
     let group = groups.iter().find(|group| group.id == id).unwrap();
     assert_eq!(group.color.as_deref(), Some("#ff0000"));
 }
 
-#[test]
-fn tag_crud_and_connection_association() {
-    let (_dir, storage) = storage();
-    let connection = storage.create_connection(&input("Tagged")).unwrap();
-    let tag = storage.create_tag("production", "#0000ff").unwrap();
+#[tokio::test]
+async fn tag_crud_and_connection_association() {
+    let (_dir, storage) = storage().await;
+    let connection = storage.create_connection(input("Tagged")).await.unwrap();
+    let tag = storage.create_tag("production", "#0000ff").await.unwrap();
 
-    assert!(storage.add_tag_to_connection(connection, tag).unwrap());
-    assert!(!storage.add_tag_to_connection(connection, tag).unwrap());
-    let tags = storage.tags_for_connection(connection).unwrap();
+    assert!(
+        storage
+            .add_tag_to_connection(connection, tag)
+            .await
+            .unwrap()
+    );
+    assert!(
+        !storage
+            .add_tag_to_connection(connection, tag)
+            .await
+            .unwrap()
+    );
+    let tags = storage.tags_for_connection(connection).await.unwrap();
     assert_eq!(tags.len(), 1);
     assert_eq!(tags[0].name, "production");
     assert_eq!(
-        storage.get_connection(connection).unwrap().unwrap().tags,
+        storage
+            .get_connection(connection)
+            .await
+            .unwrap()
+            .unwrap()
+            .tags,
         ["production"]
     );
-    assert_eq!(storage.list_connections().unwrap()[0].tags, ["production"]);
+    assert_eq!(
+        storage.list_connections().await.unwrap()[0].tags,
+        ["production"]
+    );
 
-    assert!(storage.remove_tag_from_connection(connection, tag).unwrap());
-    assert!(storage.tags_for_connection(connection).unwrap().is_empty());
-    assert!(storage.delete_tag(tag).unwrap());
-    assert!(!storage.delete_tag(tag).unwrap());
+    assert!(
+        storage
+            .remove_tag_from_connection(connection, tag)
+            .await
+            .unwrap()
+    );
+    assert!(
+        storage
+            .tags_for_connection(connection)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    assert!(storage.delete_tag(tag).await.unwrap());
+    assert!(!storage.delete_tag(tag).await.unwrap());
 }
 
-#[test]
-fn get_or_create_tag_is_idempotent() {
-    let (_dir, storage) = storage();
-    let first = storage.get_or_create_tag("linux", "#a6e3a1").unwrap();
-    let second = storage.get_or_create_tag("linux", "#ff0000").unwrap();
+#[tokio::test]
+async fn get_or_create_tag_is_idempotent() {
+    let (_dir, storage) = storage().await;
+    let first = storage.get_or_create_tag("linux", "#a6e3a1").await.unwrap();
+    let second = storage.get_or_create_tag("linux", "#ff0000").await.unwrap();
     assert_eq!(first, second);
-    assert_eq!(storage.list_tags().unwrap().len(), 1);
+    assert_eq!(storage.list_tags().await.unwrap().len(), 1);
 }
 
-#[test]
-fn export_is_empty_for_new_database() {
-    let (_dir, storage) = storage();
-    let exported = storage.export_all().unwrap();
+#[tokio::test]
+async fn export_is_empty_for_new_database() {
+    let (_dir, storage) = storage().await;
+    let exported = storage.export_all().await.unwrap();
     assert!(exported.connections.is_empty());
     assert!(exported.groups.is_empty());
     assert!(exported.tags.is_empty());
 }
 
-#[test]
-fn export_import_roundtrip() {
-    let (_dir, mut storage) = storage();
-    let group = storage.create_group_with_color("Prod", "#ff0000").unwrap();
+#[tokio::test]
+async fn export_import_roundtrip() {
+    let (_dir, storage) = storage().await;
+    let group = storage
+        .create_group_with_color("Prod", "#ff0000")
+        .await
+        .unwrap();
     let mut connection = input("Alpha");
     connection.group = Some(group);
-    storage.create_connection(&connection).unwrap();
-    storage.create_tag("web", "#a6e3a1").unwrap();
+    storage.create_connection(connection).await.unwrap();
+    storage.create_tag("web", "#a6e3a1").await.unwrap();
 
-    let exported = storage.export_all().unwrap();
-    storage.import_all(&exported).unwrap();
-    let re_exported = storage.export_all().unwrap();
+    let exported = storage.export_all().await.unwrap();
+    storage.import_all(exported).await.unwrap();
+    let re_exported = storage.export_all().await.unwrap();
 
     assert_eq!(re_exported.connections.len(), 1);
     assert_eq!(re_exported.connections[0].name, "Alpha");
@@ -149,31 +197,32 @@ fn export_import_roundtrip() {
     assert_eq!(re_exported.tags[0].name, "web");
 }
 
-#[test]
-fn import_all_overwrites_existing_data() {
-    let (_dir, mut storage) = storage();
-    storage.create_connection(&input("Old")).unwrap();
-    let mut exported = storage.export_all().unwrap();
+#[tokio::test]
+async fn import_all_overwrites_existing_data() {
+    let (_dir, storage) = storage().await;
+    storage.create_connection(input("Old")).await.unwrap();
+    let mut exported = storage.export_all().await.unwrap();
     exported.connections.clear();
     exported.groups.clear();
     exported.tags.clear();
-    storage.import_all(&exported).unwrap();
-    assert_eq!(storage.count_connections().unwrap(), 0);
+    storage.import_all(exported).await.unwrap();
+    assert_eq!(storage.count_connections().await.unwrap(), 0);
 }
 
-#[test]
-fn last_error_is_normalized_truncated_and_cleared() {
-    let (_dir, storage) = storage();
-    let connection = storage.create_connection(&input("T")).unwrap();
+#[tokio::test]
+async fn last_error_is_normalized_truncated_and_cleared() {
+    let (_dir, storage) = storage().await;
+    let connection = storage.create_connection(input("T")).await.unwrap();
     assert!(
         storage
             .set_last_error(
                 connection,
-                Some("  Autenticazione fallita:\n  password errata  ")
+                Some("  Autenticazione fallita:\n  password errata  ".to_owned())
             )
+            .await
             .unwrap()
     );
-    let loaded = storage.get_connection(connection).unwrap().unwrap();
+    let loaded = storage.get_connection(connection).await.unwrap().unwrap();
     assert_eq!(
         loaded.last_error.as_deref(),
         Some("Autenticazione fallita: password errata")
@@ -181,11 +230,13 @@ fn last_error_is_normalized_truncated_and_cleared() {
     assert!(loaded.last_error_at.is_some());
 
     storage
-        .set_last_error(connection, Some(&"x".repeat(500)))
+        .set_last_error(connection, Some("x".repeat(500)))
+        .await
         .unwrap();
     assert_eq!(
         storage
             .get_connection(connection)
+            .await
             .unwrap()
             .unwrap()
             .last_error
@@ -193,53 +244,58 @@ fn last_error_is_normalized_truncated_and_cleared() {
             .len(),
         160
     );
-    storage.set_last_error(connection, None).unwrap();
-    let loaded = storage.get_connection(connection).unwrap().unwrap();
+    storage.set_last_error(connection, None).await.unwrap();
+    let loaded = storage.get_connection(connection).await.unwrap().unwrap();
     assert!(loaded.last_error.is_none());
     assert!(loaded.last_error_at.is_none());
 }
 
-#[test]
-fn set_last_error_unknown_id_is_noop() {
-    let (_dir, storage) = storage();
-    assert!(!storage.set_last_error(9999, Some("boom")).unwrap());
+#[tokio::test]
+async fn set_last_error_unknown_id_is_noop() {
+    let (_dir, storage) = storage().await;
+    assert!(
+        !storage
+            .set_last_error(9999, Some("boom".to_owned()))
+            .await
+            .unwrap()
+    );
 }
 
-#[test]
-fn pinned_create_update_and_clear() {
-    let (_dir, storage) = storage();
+#[tokio::test]
+async fn pinned_create_update_and_clear() {
+    let (_dir, storage) = storage().await;
     let mut pinned = input("Pinned");
     pinned.pinned = true;
-    let id = storage.create_connection(&pinned).unwrap();
-    assert!(storage.get_connection(id).unwrap().unwrap().pinned);
-    assert!(storage.set_pinned(id, false).unwrap());
-    assert!(!storage.get_connection(id).unwrap().unwrap().pinned);
+    let id = storage.create_connection(pinned).await.unwrap();
+    assert!(storage.get_connection(id).await.unwrap().unwrap().pinned);
+    assert!(storage.set_pinned(id, false).await.unwrap());
+    assert!(!storage.get_connection(id).await.unwrap().unwrap().pinned);
 }
 
-#[test]
-fn duplicate_name_and_fields_are_copied() {
-    let (_dir, storage) = storage();
+#[tokio::test]
+async fn duplicate_name_and_fields_are_copied() {
+    let (_dir, storage) = storage().await;
     let mut original = input("Original");
     original.port = 2222;
-    let id = storage.create_connection(&original).unwrap();
-    let copy = storage.duplicate_connection(id).unwrap().unwrap();
-    let copied = storage.get_connection(copy).unwrap().unwrap();
+    let id = storage.create_connection(original).await.unwrap();
+    let copy = storage.duplicate_connection(id).await.unwrap().unwrap();
+    let copied = storage.get_connection(copy).await.unwrap().unwrap();
     assert_ne!(copy, id);
     assert_eq!(copied.name, "Original (Copy)");
     assert_eq!(copied.port, 2222);
 }
 
-#[test]
-fn connection_serialization_matches_python_fields() {
-    let (_dir, storage) = storage();
+#[tokio::test]
+async fn connection_serialization_matches_python_fields() {
+    let (_dir, storage) = storage().await;
     let mut connection = input("Test");
     connection.port = 2222;
     connection.description = Some("A test server".to_owned());
-    let id = storage.create_connection(&connection).unwrap();
-    let tag = storage.create_tag("production", "#a6e3a1").unwrap();
-    storage.add_tag_to_connection(id, tag).unwrap();
+    let id = storage.create_connection(connection).await.unwrap();
+    let tag = storage.create_tag("production", "#a6e3a1").await.unwrap();
+    storage.add_tag_to_connection(id, tag).await.unwrap();
 
-    let value = serde_json::to_value(storage.get_connection(id).unwrap().unwrap()).unwrap();
+    let value = serde_json::to_value(storage.get_connection(id).await.unwrap().unwrap()).unwrap();
     assert_eq!(value["name"], "Test");
     assert_eq!(value["host"], "192.168.1.1");
     assert_eq!(value["port"], 2222);
@@ -253,21 +309,24 @@ fn connection_serialization_matches_python_fields() {
     assert!(value["updated_at"].is_string());
 }
 
-#[test]
-fn group_and_tag_serialization_match_python_fields() {
-    let (_dir, storage) = storage();
+#[tokio::test]
+async fn group_and_tag_serialization_match_python_fields() {
+    let (_dir, storage) = storage().await;
     let group_id = storage
         .create_group_with_color("Staging", "#00ff00")
+        .await
         .unwrap();
-    let tag_id = storage.create_tag("docker", "#0000ff").unwrap();
+    let tag_id = storage.create_tag("docker", "#0000ff").await.unwrap();
     let group = storage
         .list_groups()
+        .await
         .unwrap()
         .into_iter()
         .find(|group| group.id == group_id)
         .unwrap();
     let tag = storage
         .list_tags()
+        .await
         .unwrap()
         .into_iter()
         .find(|tag| tag.id == tag_id)

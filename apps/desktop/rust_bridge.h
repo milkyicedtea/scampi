@@ -1,8 +1,14 @@
 #pragma once
 
+#include <QFuture>
+#include <QFutureWatcher>
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QVector>
+
+#include <coroutine>
+#include <memory>
+#include <utility>
 
 #include "rust_api.h"
 
@@ -79,6 +85,9 @@ struct Snapshot {
     QVector<ConnectionRecord> connections;
     QVector<GroupRecord> groups;
     QVector<TagRecord> tags;
+    // Process-wide read counter taken when the read started: a snapshot with a
+    // lower generation than the one shown is stale.
+    quint64 generation = 0;
 };
 
 struct XpipeInspection {
@@ -194,8 +203,83 @@ struct ReachabilityEvent {
     Reachability status = Reachability::Unknown;
 };
 
+// Value result of a bridge call: errors travel as values, never as exceptions
+// through a future.
+template <typename T> struct Result {
+    bool ok = false;
+    // Cancelled before it finished; `error` says so too.
+    bool cancelled = false;
+    T value{};
+    QString error;
+};
+
+// A DB mutation's own result plus the snapshot Rust read right after it, in
+// the same task: apply it instead of reloading.
+template <typename T> struct Mutation {
+    T result{};
+    Snapshot snapshot;
+};
+
+// One in-flight bridge request; it starts when created and dropping it does
+// not cancel it. co_await it inside a QCoro::Task: the coroutine resumes on
+// the awaiting thread's event loop (the GUI thread), never on the Rust thread
+// that completed the request. Outside a coroutine, QCoro::waitFor() it.
+template <typename T> class BridgeRequest {
+public:
+    explicit BridgeRequest(QFuture<Result<T>> future)
+        : m_future(std::move(future)) { }
+
+    // Blocking wait without an event loop; only where none may run (shutdown).
+    void waitForFinished() { m_future.waitForFinished(); }
+
+    [[nodiscard]] bool await_ready() const { return m_future.isFinished(); }
+    void await_suspend(const std::coroutine_handle<> awaiting) {
+        // Owned by the awaiter, which lives in the suspended coroutine frame
+        // until the resume, instead of by a QObject parent.
+        m_watcher = std::make_unique<QFutureWatcher<Result<T>>>();
+        QObject::connect(m_watcher.get(), &QFutureWatcherBase::finished, m_watcher.get(),
+                         [awaiting] { awaiting.resume(); });
+        m_watcher->setFuture(m_future);
+    }
+    // The adapter always adds exactly one result, also on cancel and errors.
+    Result<T> await_resume() const { return m_future.result(); }
+
+private:
+    QFuture<Result<T>> m_future;
+    std::unique_ptr<QFutureWatcher<Result<T>>> m_watcher;
+};
+
+// Opens the database (empty = default path) used by every bridge:: DB call;
+// the value is its absolute path. Synchronous: call it before any window
+// exists. Calling it again (UI tests) replaces the database.
+Result<QString> initBridge(const QString &databasePath);
+
+// Async DB calls, run on the Rust runtime.
+namespace bridge {
+BridgeRequest<Snapshot> snapshot();
+BridgeRequest<QJsonObject> getConnection(qint64 connectionId);
+// Mutation result: the connection id (new or updated).
+BridgeRequest<Mutation<qint64>> saveConnection(const QJsonObject &data, qint64 connectionId = 0);
+BridgeRequest<Mutation<bool>> deleteConnection(qint64 connectionId);
+// Mutation result: the copy's id (0 when nothing was copied).
+BridgeRequest<Mutation<qint64>> duplicateConnection(qint64 connectionId);
+BridgeRequest<Mutation<bool>> setConnectionPinned(qint64 connectionId, bool pinned);
+// groupId < 0 removes the connection from its group.
+BridgeRequest<Mutation<bool>> setConnectionGroup(qint64 connectionId, qint64 groupId);
+// An empty message clears the error.
+BridgeRequest<Mutation<bool>> setConnectionLastError(qint64 connectionId, const QString &message);
+// Mutation result: the new group's id.
+BridgeRequest<Mutation<qint64>> createGroup(const QString &name);
+BridgeRequest<Mutation<bool>> renameGroup(qint64 groupId, const QString &name);
+BridgeRequest<Mutation<bool>> deleteGroup(qint64 groupId);
+// Mutation result: {connections, groups, skipped} counts.
+BridgeRequest<Mutation<QJsonObject>> importConnectionsJson(const QString &json);
+BridgeRequest<QString> exportConnectionsJson();
+BridgeRequest<QVector<qint64>> lastSession();
+BridgeRequest<bool> saveLastSession(const QVector<qint64> &ids);
+} // namespace bridge
+
 QString bridgeVersion();
-Snapshot loadSnapshot(const QString &databasePath = {});
 SettingsRecord loadSettings();
 bool saveSettings(const QJsonObject &patch);
 QString storedPassword(qint64 connectionId);
@@ -207,20 +291,6 @@ struct StoredPassphrase {
 StoredPassphrase storedPassphraseInfo(const QString &keyPath);
 bool storePassphrase(const QString &keyPath, const QString &passphrase);
 bool deleteStoredPassphrase(const QString &keyPath);
-QJsonObject getConnection(qint64 connectionId);
-qint64 saveConnection(const QJsonObject &data, qint64 connectionId = 0);
-bool deleteConnection(qint64 connectionId);
-qint64 duplicateConnection(qint64 connectionId);
-bool setConnectionPinned(qint64 connectionId, bool pinned);
-bool setConnectionGroup(qint64 connectionId, qint64 groupId);
-bool setConnectionLastError(qint64 connectionId, const QString &message);
-qint64 createGroup(const QString &name);
-bool renameGroup(qint64 groupId, const QString &name);
-bool deleteGroup(qint64 groupId);
-QJsonArray lastSession();
-bool saveLastSession(const QJsonArray &ids);
-QString exportConnectionsJson();
-QJsonObject importConnectionsJson(const QString &json, QString *error = nullptr);
 XpipeInspection inspectXpipeVault(const QString &storageDir, QString *error);
 QJsonObject importXpipeVault(const QString &storageDir, const QString &rdpClient, QString *error);
 QVector<ManagedKeyRecord> listManagedKeys();

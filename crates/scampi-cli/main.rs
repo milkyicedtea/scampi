@@ -42,7 +42,8 @@ enum Command {
     Paths,
 }
 
-fn main() -> Result<()> {
+#[tokio::main(flavor = "current_thread")]
+async fn main() -> Result<()> {
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info")).init();
     let cli = Cli::parse();
     match cli.command {
@@ -51,19 +52,22 @@ fn main() -> Result<()> {
             legacy_config_dir,
             target_data_dir,
             target_config_dir,
-        } => migrate(
-            legacy_data_dir,
-            legacy_config_dir,
-            target_data_dir,
-            target_config_dir,
-        ),
-        Command::List { db } => list(db),
+        } => {
+            migrate(
+                legacy_data_dir,
+                legacy_config_dir,
+                target_data_dir,
+                target_config_dir,
+            )
+            .await
+        }
+        Command::List { db } => list(db).await,
         Command::Settings { file } => show_settings(file),
         Command::Paths => show_paths(),
     }
 }
 
-fn migrate(
+async fn migrate(
     legacy_data_dir: Option<PathBuf>,
     legacy_config_dir: Option<PathBuf>,
     target_data_dir: Option<PathBuf>,
@@ -80,6 +84,7 @@ fn migrate(
     let legacy_db = legacy_data.join(LEGACY_DB_FILE);
     if legacy_db.is_file() {
         Storage::peek_connections(&legacy_db)
+            .await
             .with_context(|| format!("reading legacy database {}", legacy_db.display()))?;
     }
     target.ensure()?;
@@ -115,8 +120,8 @@ fn migrate(
     }
 
     if legacy_db.is_file() {
-        let mut storage = Storage::open(&target.database())?;
-        let report = storage.import_legacy(&legacy_db)?;
+        let storage = Storage::open(&target.database()).await?;
+        let report = storage.import_legacy(&legacy_db).await?;
         writeln!(
             out,
             "database: {} connections, {} groups, {} tags, {} tag links",
@@ -147,7 +152,7 @@ fn migrate(
     Ok(())
 }
 
-fn list(db: Option<PathBuf>) -> Result<()> {
+async fn list(db: Option<PathBuf>) -> Result<()> {
     let paths = AppPaths::discover()?;
     let db = db.unwrap_or_else(|| paths.database());
     if !db.is_file() {
@@ -156,7 +161,7 @@ fn list(db: Option<PathBuf>) -> Result<()> {
             db.display()
         );
     }
-    let connections = Storage::peek_connections(&db)?;
+    let connections = Storage::peek_connections(&db).await?;
     let mut out = io::stdout();
     writeln!(
         out,

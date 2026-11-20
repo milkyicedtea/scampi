@@ -1,5 +1,6 @@
 #pragma once
 
+#include <QCoroTask>
 #include <QMainWindow>
 #include <QSet>
 #include <QString>
@@ -25,16 +26,20 @@ class MainWindow : public QMainWindow {
     Q_OBJECT
 
 public:
-    explicit MainWindow(QString databasePath = {}, QWidget *parent = nullptr);
+    explicit MainWindow(QWidget *parent = nullptr);
     ~MainWindow() override;
 
-    void loadSnapshot();
+    // Reads the snapshot on the Rust runtime and shows it unless a newer one
+    // is already shown.
+    QCoro::Task<> loadSnapshot();
     [[nodiscard]] int connectionCount() const;
     [[nodiscard]] QString databasePath() const;
     [[nodiscard]] bool isLightTheme() const;
 
 private:
     void setupUi();
+    // Shows `snapshot` unless its generation is older than the shown one.
+    void applySnapshot(Snapshot snapshot);
     void setupMenus();
     void setupStatusBar();
     void applyTheme();
@@ -57,8 +62,8 @@ private:
     void updateTailscaleButton();
     void applyMenuIcons() const;
     [[nodiscard]] const ConnectionRecord *findConnection(qint64 id) const;
-    void newConnection();
-    void editConnection(qint64 id);
+    QCoro::Task<> newConnection();
+    QCoro::Task<> editConnection(qint64 id);
     void openSftp(qint64 id);
     bool connectionCredentials(const ConnectionRecord &connection, QString *password, JumpHostRecord *jump,
                                QString *passphrase);
@@ -83,20 +88,26 @@ private:
     void openCommandPalette();
     void openAllReachable();
     void showToast(const QString &message, ToastKind kind = ToastKind::Info);
-    void dismissError(qint64 id);
+    QCoro::Task<> dismissError(qint64 id);
+    // Stores (or clears, when empty) the connection's last error and shows
+    // the snapshot that comes back; true when the row was updated.
+    QCoro::Task<bool> recordLastError(qint64 id, QString message);
     void toggleTailscale();
     // The session's owner is going away: close its SFTP browsers and detach
     // its child terminals (their shells end with the connection).
     void endSessionDependents(const ScampiSsh *session) const;
-    void deleteConnection(qint64 id);
-    void duplicateConnection(qint64 id);
-    void setConnectionPinned(qint64 id, bool pinned);
-    void moveConnectionToGroup(qint64 id, qint64 groupId);
-    void newGroup();
-    void renameGroup(qint64 id);
-    void deleteGroup(qint64 id);
+    QCoro::Task<> deleteConnection(qint64 id);
+    QCoro::Task<> duplicateConnection(qint64 id);
+    QCoro::Task<> setConnectionPinned(qint64 id, bool pinned);
+    QCoro::Task<> moveConnectionToGroup(qint64 id, qint64 groupId);
+    QCoro::Task<> newGroup();
+    QCoro::Task<> renameGroup(qint64 id);
+    QCoro::Task<> deleteGroup(qint64 id);
+    QCoro::Task<> importJsonFile();
+    QCoro::Task<> exportJsonFile();
     void closeTabsForConnection(qint64 id);
-    void restoreLastSession();
+    QCoro::Task<> restoreLastSession();
+    // Waits for the write: called while the window closes.
     void saveLastSession() const;
     [[nodiscard]] int activeSessionCount() const;
     void pollReachability();
@@ -131,8 +142,19 @@ private:
     QAction *m_themeColorsAction = nullptr;
     QAction *m_schemeColorsAction = nullptr;
     Snapshot m_snapshot;
+    bool m_snapshotLoaded = false;
+    int m_snapshotLoads = 0;
     SettingsRecord m_settings;
     QString m_databasePath;
+    QAction *m_refreshAction = nullptr;
+    QAction *m_newConnectionAction = nullptr;
+    QAction *m_newGroupAction = nullptr;
+    QAction *m_importJsonAction = nullptr;
+    QAction *m_exportJsonAction = nullptr;
+    // Connections and groups with a mutation in flight: a second request for
+    // the same row is ignored until the first one lands.
+    QSet<qint64> m_busyConnections;
+    QSet<qint64> m_busyGroups;
     Palette m_palette;
     ScampiReachability *m_reachability = nullptr;
     QTimer *m_reachabilityTimer = nullptr;

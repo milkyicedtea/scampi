@@ -34,9 +34,34 @@ typedef struct ScampiFrame {
     size_t cell_count;
 } ScampiFrame;
 
+// Async requests. Each call below that returns a ScampiRequest* fires its
+// callback exactly once (done, error, panic or cancel), never inside the call
+// that started it, always from a runtime worker thread. The handle is never
+// NULL; release it with scampi_request_free exactly once, before or after the
+// callback (freeing does not cancel). String arguments are copied before the
+// call returns.
+typedef struct ScampiRequest ScampiRequest;
+// `response` is the JSON envelope {"ok", "data", "error"}; the callback
+// receiver owns it and frees it with scampi_string_free.
+#define SCAMPI_REQUEST_DONE 0
+// `response` is NULL.
+#define SCAMPI_REQUEST_CANCELLED 1
+typedef void (*ScampiCallback)(void *ctx, int32_t status, char *response);
+// Best effort: the callback still fires once (CANCELLED, or DONE when the
+// request had already finished).
+void scampi_request_cancel(ScampiRequest *request);
+void scampi_request_free(ScampiRequest *request);
+
+// Opens the database (NULL/empty = default path), runs migrations and stores
+// the app state used by every async DB call. May be called again: the state
+// is replaced, in-flight requests keep the old one. Envelope data:
+// {"database": "<absolute path>"}.
+char *scampi_init(const char *database_path);
+
 char *scampi_bridge_version(void);
 char *scampi_paths(void);
-char *scampi_snapshot(const char *database_path);
+// data: {database, exists, connections, groups, tags, generation}.
+ScampiRequest *scampi_snapshot(ScampiCallback callback, void *ctx);
 char *scampi_settings(void);
 int32_t scampi_settings_patch(const char *patch_json);
 char *scampi_password_get(int64_t connection_id);
@@ -46,20 +71,25 @@ char *scampi_passphrase_get(const char *key_path);
 int32_t scampi_passphrase_set(const char *key_path, const char *passphrase);
 int32_t scampi_passphrase_has(const char *key_path);
 int32_t scampi_passphrase_delete(const char *key_path);
-char *scampi_connection_get(int64_t connection_id);
-char *scampi_connection_save(const char *input_json, int64_t connection_id);
-int32_t scampi_connection_delete(int64_t connection_id);
-char *scampi_connection_duplicate(int64_t connection_id);
-int32_t scampi_connection_set_pinned(int64_t connection_id, int pinned);
-int32_t scampi_connection_set_group(int64_t connection_id, int64_t group_id);
-int32_t scampi_connection_set_last_error(int64_t connection_id, const char *message);
-char *scampi_group_create(const char *name);
-int32_t scampi_group_rename(int64_t group_id, const char *name);
-int32_t scampi_group_delete(int64_t group_id);
-char *scampi_last_session_get(void);
-int32_t scampi_last_session_save(const char *ids_json);
-char *scampi_export_json(void);
-char *scampi_import_json(const char *json);
+ScampiRequest *scampi_connection_get(int64_t connection_id, ScampiCallback callback, void *ctx);
+// Mutations below answer {"result": <value>, "snapshot": <snapshot>}, the
+// snapshot read after the mutation in the same task.
+ScampiRequest *scampi_connection_save(const char *input_json, int64_t connection_id, ScampiCallback callback,
+                                      void *ctx);
+ScampiRequest *scampi_connection_delete(int64_t connection_id, ScampiCallback callback, void *ctx);
+ScampiRequest *scampi_connection_duplicate(int64_t connection_id, ScampiCallback callback, void *ctx);
+ScampiRequest *scampi_connection_set_pinned(int64_t connection_id, int pinned, ScampiCallback callback, void *ctx);
+ScampiRequest *scampi_connection_set_group(int64_t connection_id, int64_t group_id, ScampiCallback callback, void *ctx);
+ScampiRequest *scampi_connection_set_last_error(int64_t connection_id, const char *message, ScampiCallback callback,
+                                                void *ctx);
+ScampiRequest *scampi_group_create(const char *name, ScampiCallback callback, void *ctx);
+ScampiRequest *scampi_group_rename(int64_t group_id, const char *name, ScampiCallback callback, void *ctx);
+ScampiRequest *scampi_group_delete(int64_t group_id, ScampiCallback callback, void *ctx);
+ScampiRequest *scampi_import_json(const char *json, ScampiCallback callback, void *ctx);
+// Plain data (no snapshot).
+ScampiRequest *scampi_last_session_get(ScampiCallback callback, void *ctx);
+ScampiRequest *scampi_last_session_save(const char *ids_json, ScampiCallback callback, void *ctx);
+ScampiRequest *scampi_export_json(ScampiCallback callback, void *ctx);
 char *scampi_xpipe_inspect(const char *storage_dir);
 char *scampi_import_xpipe(const char *storage_dir, const char *rdp_client);
 char *scampi_keys_list(void);

@@ -9,9 +9,12 @@
 #include <QClipboard>
 #include <QCheckBox>
 #include <QCoreApplication>
+#include <QCoroTask>
+#include <QCoroTest>
 #include <QEvent>
 #include <QFile>
 #include <QElapsedTimer>
+#include <QFileInfo>
 #include <QFontDatabase>
 #include <QFrame>
 #include <QGraphicsEffect>
@@ -33,6 +36,8 @@
 #include <QTreeWidget>
 #include <QToolButton>
 #include <QVBoxLayout>
+
+#include <algorithm>
 
 #include "bitwarden_dialog.h"
 #include "connection_dialog.h"
@@ -93,6 +98,46 @@ QLabel *findSection(DashboardWidget &dashboard, const QString &title) {
     return nullptr;
 }
 
+bool hasGroup(const Snapshot &snapshot, const QString &name) {
+    return std::any_of(snapshot.groups.cbegin(), snapshot.groups.cend(),
+                       [&name](const GroupRecord &group) { return group.name == name; });
+}
+
+// Group CRUD through the async bridge; leaves a group named "Server prod".
+// QCORO_* checks co_return on failure (QTest records it).
+QCoro::Task<> exerciseGroupMutations(const QString databasePath) {
+    const Result<Snapshot> before = co_await bridge::snapshot();
+    QCORO_VERIFY2(before.ok, qPrintable(before.error));
+    QCORO_COMPARE(before.value.database, databasePath);
+
+    const Result<Mutation<qint64>> created = co_await bridge::createGroup(QStringLiteral("Server"));
+    QCORO_VERIFY2(created.ok, qPrintable(created.error));
+    QCORO_VERIFY(created.value.result > 0);
+    // The mutation answers with the snapshot read after the write.
+    QCORO_VERIFY(created.value.snapshot.generation > before.value.generation);
+    QCORO_COMPARE(created.value.snapshot.groups.size(), before.value.groups.size() + 1);
+    QCORO_VERIFY(hasGroup(created.value.snapshot, QStringLiteral("Server")));
+
+    const Result<Mutation<bool>> renamed =
+        co_await bridge::renameGroup(created.value.result, QStringLiteral("Server prod"));
+    QCORO_VERIFY2(renamed.ok, qPrintable(renamed.error));
+    QCORO_VERIFY(renamed.value.result);
+    QCORO_VERIFY(renamed.value.snapshot.generation > created.value.snapshot.generation);
+    QCORO_VERIFY(hasGroup(renamed.value.snapshot, QStringLiteral("Server prod")));
+
+    const Result<Mutation<qint64>> extra = co_await bridge::createGroup(QStringLiteral("Temporaneo"));
+    QCORO_VERIFY2(extra.ok, qPrintable(extra.error));
+    const Result<Mutation<bool>> deleted = co_await bridge::deleteGroup(extra.value.result);
+    QCORO_VERIFY2(deleted.ok, qPrintable(deleted.error));
+    QCORO_VERIFY(deleted.value.result);
+    QCORO_VERIFY(!hasGroup(deleted.value.snapshot, QStringLiteral("Temporaneo")));
+
+    // A missing row is a value result, not an error.
+    const Result<Mutation<bool>> missing = co_await bridge::deleteGroup(extra.value.result);
+    QCORO_VERIFY2(missing.ok, qPrintable(missing.error));
+    QCORO_VERIFY(!missing.value.result);
+}
+
 } // namespace
 
 class UiTests : public QObject {
@@ -114,6 +159,8 @@ private slots:
     void sftpBrowserPanesFilterAndKeyboard();
     void bitwardenDialogLoadsSavedSettings();
     void menuAndStatusIconsLoad();
+    void bridgeMutationsUseInitialisedDatabase();
+    void mainWindowLoadsSnapshotAsynchronously();
     void mainWindowMenuActionsHaveIcons();
     void mainWindowNetworkRefreshDoesNotBlock();
     void terminalStartsDisconnected();
@@ -780,6 +827,68 @@ void UiTests::menuAndStatusIconsLoad() {
     }
 }
 
+void UiTests::bridgeMutationsUseInitialisedDatabase() {
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    ScopedEnv dataHome("XDG_DATA_HOME", dir.path().toUtf8());
+    ScopedEnv configHome("XDG_CONFIG_HOME", dir.path().toUtf8());
+    const QString selected = dir.filePath(QStringLiteral("selected.db"));
+    const QString other = dir.filePath(QStringLiteral("other.db"));
+
+    const Result<QString> init = initBridge(selected);
+    QVERIFY2(init.ok, qPrintable(init.error));
+    QCOMPARE(QFileInfo(init.value).canonicalFilePath(), QFileInfo(selected).canonicalFilePath());
+    QCoro::waitFor(exerciseGroupMutations(init.value));
+    if (QTest::currentTestFailed()) {
+        return;
+    }
+
+    // Re-init (as --db does at startup) moves every call to the new file.
+    const Result<QString> reinit = initBridge(other);
+    QVERIFY2(reinit.ok, qPrintable(reinit.error));
+    const Result<Snapshot> otherSnapshot = QCoro::waitFor(bridge::snapshot());
+    QVERIFY2(otherSnapshot.ok, qPrintable(otherSnapshot.error));
+    QVERIFY(!hasGroup(otherSnapshot.value, QStringLiteral("Server prod")));
+
+    QVERIFY(initBridge(selected).ok);
+    const Result<Snapshot> selectedSnapshot = QCoro::waitFor(bridge::snapshot());
+    QVERIFY2(selectedSnapshot.ok, qPrintable(selectedSnapshot.error));
+    QVERIFY(hasGroup(selectedSnapshot.value, QStringLiteral("Server prod")));
+    QVERIFY(selectedSnapshot.value.generation > otherSnapshot.value.generation);
+}
+
+void UiTests::mainWindowLoadsSnapshotAsynchronously() {
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    ScopedEnv dataHome("XDG_DATA_HOME", dir.path().toUtf8());
+    ScopedEnv configHome("XDG_CONFIG_HOME", dir.path().toUtf8());
+    const Result<QString> init = initBridge(dir.filePath(QStringLiteral("scampi.db")));
+    QVERIFY2(init.ok, qPrintable(init.error));
+    QVERIFY(QCoro::waitFor(bridge::createGroup(QStringLiteral("Server"))).ok);
+
+    MainWindow window;
+    QVERIFY(window.databasePath().isEmpty());
+    QCoro::waitFor(window.loadSnapshot());
+    QCOMPARE(window.databasePath(), init.value);
+    QCOMPARE(window.connectionCount(), 0);
+
+    // Fire-and-forget from a slot (the dashboard's refresh button): the
+    // snapshot lands later through the event loop.
+    QVERIFY(QCoro::waitFor(bridge::saveConnection(QJsonObject{
+                                {QStringLiteral("name"), QStringLiteral("Async")},
+                                {QStringLiteral("host"), QStringLiteral("10.0.0.1")},
+                                {QStringLiteral("port"), 22},
+                                {QStringLiteral("username"), QStringLiteral("tester")},
+                                {QStringLiteral("auth_type"), QStringLiteral("password")},
+                                {QStringLiteral("connection_type"), QStringLiteral("ssh")},
+                            }))
+                .ok);
+    auto *refresh = window.findChild<QToolButton *>(QStringLiteral("refreshButton"));
+    QVERIFY(refresh != nullptr);
+    refresh->click();
+    QTRY_COMPARE(window.connectionCount(), 1);
+}
+
 void UiTests::mainWindowNetworkRefreshDoesNotBlock() {
 #ifndef Q_OS_LINUX
     QSKIP("network info runs `ip` on Linux only");
@@ -799,9 +908,12 @@ void UiTests::mainWindowNetworkRefreshDoesNotBlock() {
     QVERIFY(stub.setPermissions(QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner));
     ScopedEnv path("PATH", (bin + QLatin1Char(':') + qEnvironmentVariable("PATH")).toUtf8());
 
+    const Result<QString> init = initBridge(dir.filePath(QStringLiteral("scampi.db")));
+    QVERIFY2(init.ok, qPrintable(init.error));
+
     QElapsedTimer timer;
     timer.start();
-    MainWindow window(dir.filePath(QStringLiteral("scampi.db")));
+    MainWindow window;
     const qint64 construction = timer.elapsed();
     QVERIFY2(construction < 1000, qPrintable(QStringLiteral("constructor took %1 ms").arg(construction)));
 
@@ -820,7 +932,8 @@ void UiTests::mainWindowMenuActionsHaveIcons() {
     ScopedEnv configHome("XDG_CONFIG_HOME", dir.path().toUtf8());
 
     QApplication::setStyle(QStringLiteral("Fusion"));
-    MainWindow window(dir.filePath(QStringLiteral("scampi.db")));
+    QVERIFY(initBridge(dir.filePath(QStringLiteral("scampi.db"))).ok);
+    MainWindow window;
     const auto actions = window.findChildren<QAction *>();
     const QStringList expected = {
         QStringLiteral("Nuova connessione"),

@@ -33,6 +33,7 @@
 #include <QMenuBar>
 #include <QMessageBox>
 #include <QProcess>
+#include <QPointer>
 #include <QPushButton>
 #include <QSplitter>
 #include <QStatusBar>
@@ -49,7 +50,7 @@
 
 #include <algorithm>
 #include <array>
-#include <exception>
+#include <optional>
 #include <utility>
 
 namespace {
@@ -223,11 +224,97 @@ TerminalOptions terminalOptions(const SettingsRecord &settings) {
     return options;
 }
 
+// Disables the action that started a coroutine until the coroutine ends, so a
+// double trigger cannot start a second one. QPointer: a suspended coroutine
+// can outlive the window.
+class BusyAction {
+public:
+    explicit BusyAction(QAction *action)
+        : m_action(action) {
+        if (m_action != nullptr) {
+            m_action->setEnabled(false);
+        }
+    }
+    ~BusyAction() {
+        if (m_action != nullptr) {
+            m_action->setEnabled(true);
+        }
+    }
+    Q_DISABLE_COPY_MOVE(BusyAction)
+
+private:
+    QPointer<QAction> m_action;
+};
+
+// Marks a connection/group row busy in its owner's set until the coroutine
+// ends; the set lives as long as `owner`.
+class BusyRow {
+public:
+    BusyRow(QObject *owner, QSet<qint64> &rows, const qint64 id)
+        : m_owner(owner)
+        , m_rows(&rows)
+        , m_id(id) {
+        rows.insert(id);
+    }
+    ~BusyRow() {
+        if (m_owner != nullptr) {
+            m_rows->remove(m_id);
+        }
+    }
+    Q_DISABLE_COPY_MOVE(BusyRow)
+
+private:
+    QPointer<QObject> m_owner;
+    QSet<qint64> *m_rows;
+    qint64 m_id;
+};
+
+// What the connection dialog collected. The dialog is a child of the window,
+// so it never lives across a co_await: its values are copied out first.
+struct ConnectionForm {
+    QJsonObject data;
+    QString password; // empty: nothing to store
+    bool savePassphrase = false;
+    QString passphrase;
+};
+
+std::optional<ConnectionForm> askConnection(QWidget *parent, const Snapshot &snapshot, const QJsonObject &data,
+                                            const qint64 id, const QString &password,
+                                            const StoredPassphrase &passphrase) {
+    ConnectionDialog dialog(snapshot.groups, snapshot.connections, data, password, passphrase.value, id, parent,
+                            passphrase.present);
+    if (dialog.exec() != QDialog::Accepted) {
+        return std::nullopt;
+    }
+    return ConnectionForm{
+        .data = dialog.data(),
+        .password = dialog.savePassword() ? dialog.password() : QString(),
+        .savePassphrase = dialog.savePassphrase(),
+        .passphrase = dialog.passphrase(),
+    };
+}
+
+// Keyring side of a saved connection dialog (still synchronous until the
+// keyring moves to the runtime); false when the passphrase was not stored.
+bool storeConnectionSecrets(const qint64 id, const ConnectionForm &form) {
+    if (!form.password.isEmpty()) {
+        storePassword(id, form.password);
+    }
+    const QString keyPath = form.data.value(QStringLiteral("key_path")).toString();
+    if (keyPath.isEmpty() || form.data.value(QStringLiteral("auth_type")).toString() != QStringLiteral("key")) {
+        return true;
+    }
+    if (!form.savePassphrase) {
+        deleteStoredPassphrase(keyPath);
+        return true;
+    }
+    return storePassphrase(keyPath, form.passphrase);
+}
+
 } // namespace
 
-MainWindow::MainWindow(QString databasePath, QWidget *parent)
+MainWindow::MainWindow(QWidget *parent)
     : QMainWindow(parent)
-    , m_databasePath(std::move(databasePath))
     , m_palette(mochaPalette()) {
     m_settings = loadSettings();
     m_theme = themeFromId(m_settings.theme);
@@ -364,42 +451,20 @@ void MainWindow::setupMenus() {
     QAction *newConnection = fileMenu->addAction(QStringLiteral("&Nuova connessione"));
     newConnection->setShortcut(QKeySequence::New);
     connect(newConnection, &QAction::triggered, this, &MainWindow::newConnection);
+    m_newConnectionAction = newConnection;
     QAction *newGroup = fileMenu->addAction(QStringLiteral("Nuovo &gruppo"));
     newGroup->setShortcut(QStringLiteral("Ctrl+Shift+N"));
     connect(newGroup, &QAction::triggered, this, &MainWindow::newGroup);
+    m_newGroupAction = newGroup;
     fileMenu->addSeparator();
     QAction *refresh = fileMenu->addAction(QStringLiteral("&Aggiorna"));
     refresh->setShortcut(QKeySequence::Refresh);
     connect(refresh, &QAction::triggered, this, &MainWindow::loadSnapshot);
+    m_refreshAction = refresh;
     fileMenu->addSeparator();
     QAction *importJson = fileMenu->addAction(QStringLiteral("&Importa JSON…"));
-    connect(importJson, &QAction::triggered, this, [this] {
-        const QString path = QFileDialog::getOpenFileName(this, QStringLiteral("Importa connessioni"), QDir::homePath(),
-                                                          QStringLiteral("JSON (*.json);;Tutti i file (*)"));
-        if (path.isEmpty()) {
-            return;
-        }
-        QFile file(path);
-        if (!file.open(QIODevice::ReadOnly)) {
-            QMessageBox::warning(this, QStringLiteral("Importa"), QStringLiteral("Impossibile leggere %1.").arg(path));
-            return;
-        }
-        try {
-            QString error;
-            const QJsonObject result = importConnectionsJson(QString::fromUtf8(file.readAll()), &error);
-            if (!error.isEmpty()) {
-                QMessageBox::warning(this, QStringLiteral("Importa"), error);
-                return;
-            }
-            loadSnapshot();
-            showToast(QStringLiteral("Importate %1 connessioni, %2 gruppi (%3 saltate).")
-                          .arg(result.value(QStringLiteral("connections")).toInt())
-                          .arg(result.value(QStringLiteral("groups")).toInt())
-                          .arg(result.value(QStringLiteral("skipped")).toInt()));
-        } catch (const std::exception &error) {
-            QMessageBox::warning(this, QStringLiteral("Importa"), QString::fromUtf8(error.what()));
-        }
-    });
+    m_importJsonAction = importJson;
+    connect(importJson, &QAction::triggered, this, &MainWindow::importJsonFile);
     QAction *importXpipe = fileMenu->addAction(QStringLiteral("Importa da &XPipe…"));
     connect(importXpipe, &QAction::triggered, this, [this] {
         XpipeImportDialog dialog(this);
@@ -429,26 +494,8 @@ void MainWindow::setupMenus() {
         showToast(message, failed > 0 ? ToastKind::Error : ToastKind::Success);
     });
     QAction *exportJson = fileMenu->addAction(QStringLiteral("&Esporta JSON…"));
-    connect(exportJson, &QAction::triggered, this, [this] {
-        const QString path = QFileDialog::getSaveFileName(this, QStringLiteral("Esporta connessioni"),
-                                                          QDir::home().filePath(QStringLiteral("scampi-export.json")),
-                                                          QStringLiteral("JSON (*.json)"));
-        if (path.isEmpty()) {
-            return;
-        }
-        try {
-            QFile file(path);
-            if (!file.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
-                QMessageBox::warning(this, QStringLiteral("Esporta"),
-                                     QStringLiteral("Impossibile scrivere %1.").arg(path));
-                return;
-            }
-            file.write(exportConnectionsJson().toUtf8());
-            showToast(QStringLiteral("Esportato in %1.").arg(path));
-        } catch (const std::exception &error) {
-            QMessageBox::warning(this, QStringLiteral("Esporta"), QString::fromUtf8(error.what()));
-        }
-    });
+    m_exportJsonAction = exportJson;
+    connect(exportJson, &QAction::triggered, this, &MainWindow::exportJsonFile);
     fileMenu->addSeparator();
     QAction *quit = fileMenu->addAction(QStringLiteral("&Esci"));
     quit->setShortcut(QKeySequence::Quit);
@@ -643,27 +690,47 @@ void MainWindow::setupStatusBar() {
     statusBar()->addPermanentWidget(version);
 }
 
-void MainWindow::loadSnapshot() {
-    try {
-        m_snapshot = ::loadSnapshot(m_databasePath);
-        m_databasePath = m_snapshot.database;
-        QSet<qint64> collapsed;
-        for (qint64 group : std::as_const(m_settings.collapsedGroups)) {
-            collapsed.insert(group);
-        }
-        m_sidebar->setCollapsedGroups(collapsed);
-        m_sidebar->setSnapshot(m_snapshot);
-        m_dashboard->setSnapshot(m_snapshot);
-        refreshReachability();
-        syncDashboardReachability();
-        refreshDashboardSessions();
-        if (!m_snapshot.exists) {
-            m_statusLabel->setText(QStringLiteral("Database non trovato: %1").arg(m_snapshot.database));
-        } else {
-            m_statusLabel->setText(QStringLiteral("Pronto · %1").arg(m_snapshot.database));
-        }
-    } catch (const std::exception &error) {
-        m_statusLabel->setText(QStringLiteral("Errore: %1").arg(QString::fromUtf8(error.what())));
+QCoro::Task<> MainWindow::loadSnapshot() {
+    const QPointer<MainWindow> self(this);
+    ++m_snapshotLoads;
+    m_refreshAction->setEnabled(false);
+    Result<Snapshot> response = co_await bridge::snapshot();
+    if (self.isNull()) {
+        co_return;
+    }
+    if (--m_snapshotLoads == 0) {
+        m_refreshAction->setEnabled(true);
+    }
+    if (!response.ok) {
+        m_statusLabel->setText(QStringLiteral("Errore: %1").arg(response.error));
+        co_return;
+    }
+    applySnapshot(std::move(response.value));
+}
+
+void MainWindow::applySnapshot(Snapshot snapshot) {
+    // Reads and mutations finish in any order: an older read must not
+    // overwrite what a newer one already showed.
+    if (m_snapshotLoaded && snapshot.generation < m_snapshot.generation) {
+        return;
+    }
+    m_snapshot = std::move(snapshot);
+    m_snapshotLoaded = true;
+    m_databasePath = m_snapshot.database;
+    QSet<qint64> collapsed;
+    for (qint64 group : std::as_const(m_settings.collapsedGroups)) {
+        collapsed.insert(group);
+    }
+    m_sidebar->setCollapsedGroups(collapsed);
+    m_sidebar->setSnapshot(m_snapshot);
+    m_dashboard->setSnapshot(m_snapshot);
+    refreshReachability();
+    syncDashboardReachability();
+    refreshDashboardSessions();
+    if (!m_snapshot.exists) {
+        m_statusLabel->setText(QStringLiteral("Database non trovato: %1").arg(m_snapshot.database));
+    } else {
+        m_statusLabel->setText(QStringLiteral("Pronto · %1").arg(m_snapshot.database));
     }
 }
 
@@ -700,31 +767,31 @@ bool MainWindow::connectionCredentials(const ConnectionRecord &connection, QStri
         break;
     }
 
-    if (connection.jumpHostId >= 0) {
-        if (const ConnectionRecord *jumpConnection = findConnection(connection.jumpHostId); jumpConnection != nullptr &&
-            jumpConnection->connectionType.compare(QStringLiteral("ssh"), Qt::CaseInsensitive) == 0) {
-            jump->present = true;
-            jump->connection = *jumpConnection;
-            switch (jumpConnection->authType) {
-            case AuthType::Password:
-            case AuthType::KeyboardInteractive:
-                jump->password = promptPassword(QStringLiteral("Password jump host"),
-                                                QStringLiteral("Password per %1@%2 (jump host):")
-                                                    .arg(jumpConnection->username, jumpConnection->host),
-                                                storedPassword(jumpConnection->id));
-                if (jump->password.isEmpty()) {
-                    return false;
-                }
-                storePassword(jumpConnection->id, jump->password);
-                break;
-            case AuthType::Key:
-                if (!jumpConnection->keyPath.isEmpty()) {
-                    jump->passphrase = storedPassphraseInfo(jumpConnection->keyPath).value;
-                }
-                break;
-            case AuthType::Agent:
-                break;
+    const ConnectionRecord *jumpRecord = connection.jumpHostId >= 0 ? findConnection(connection.jumpHostId) : nullptr;
+    if (jumpRecord != nullptr && jumpRecord->connectionType.compare(QStringLiteral("ssh"), Qt::CaseInsensitive) == 0) {
+        // Copied: a snapshot can land while a password prompt is open.
+        const ConnectionRecord jumpConnection = *jumpRecord;
+        jump->present = true;
+        jump->connection = jumpConnection;
+        switch (jumpConnection.authType) {
+        case AuthType::Password:
+        case AuthType::KeyboardInteractive:
+            jump->password = promptPassword(
+                QStringLiteral("Password jump host"),
+                QStringLiteral("Password per %1@%2 (jump host):").arg(jumpConnection.username, jumpConnection.host),
+                storedPassword(jumpConnection.id));
+            if (jump->password.isEmpty()) {
+                return false;
             }
+            storePassword(jumpConnection.id, jump->password);
+            break;
+        case AuthType::Key:
+            if (!jumpConnection.keyPath.isEmpty()) {
+                jump->passphrase = storedPassphraseInfo(jumpConnection.keyPath).value;
+            }
+            break;
+        case AuthType::Agent:
+            break;
         }
     }
 
@@ -740,10 +807,8 @@ bool MainWindow::connectionCredentials(const ConnectionRecord &connection, QStri
 void MainWindow::attachTerminalHandlers(TerminalTab *terminal, qint64 id) {
     connect(terminal, &TerminalTab::sessionEnded, this,
             [this](const QString &reason) { m_statusLabel->setText(reason); });
-    connect(terminal, &TerminalTab::connectionFailed, this, [this](const qint64 failedId, const QString &message) {
-        setConnectionLastError(failedId, message);
-        loadSnapshot();
-    });
+    connect(terminal, &TerminalTab::connectionFailed, this,
+            [this](const qint64 failedId, const QString &message) { recordLastError(failedId, message); });
     connect(terminal, &TerminalTab::notification, this, [this](const QString &message, const bool error) {
         showToast(message, error ? ToastKind::Error : ToastKind::Info);
     });
@@ -760,8 +825,7 @@ void MainWindow::attachTerminalHandlers(TerminalTab *terminal, qint64 id) {
             // Like Remmona: the verified host key becomes the
             // fingerprint reachability compares against (green badge).
             recordHostFingerprint(terminal->sshHandle(), id);
-            setConnectionLastError(id, QString());
-            loadSnapshot();
+            recordLastError(id, QString());
         }
         m_sidebar->setConnectionStatus(id, connected);
         syncDashboardReachability();
@@ -841,10 +905,12 @@ bool MainWindow::promoteSftpOnlySession(const qint64 id) {
 }
 
 void MainWindow::openConnection(const qint64 id, const bool restoring) {
-    const ConnectionRecord *connection = findConnection(id);
-    if (connection == nullptr) {
+    const ConnectionRecord *found = findConnection(id);
+    if (found == nullptr) {
         return;
     }
+    // Copied: a snapshot can land while a credential prompt is open.
+    const ConnectionRecord connection = *found;
     if (restoring) {
         for (int i = 1; i < m_tabs->count(); ++i) {
             if (const auto *terminal = qobject_cast<TerminalTab *>(m_tabs->widget(i));
@@ -853,7 +919,7 @@ void MainWindow::openConnection(const qint64 id, const bool restoring) {
             }
         }
     }
-    if (connection->connectionType.compare(QStringLiteral("rdp"), Qt::CaseInsensitive) == 0) {
+    if (connection.connectionType.compare(QStringLiteral("rdp"), Qt::CaseInsensitive) == 0) {
         openRdpConnection(id);
         return;
     }
@@ -867,15 +933,15 @@ void MainWindow::openConnection(const qint64 id, const bool restoring) {
     QString password;
     JumpHostRecord jump;
     QString passphrase;
-    if (!connectionCredentials(*connection, &password, &jump, &passphrase)) {
+    if (!connectionCredentials(connection, &password, &jump, &passphrase)) {
         return;
     }
 
-    auto *terminal = new TerminalTab(*connection, password, passphrase, jump, m_palette, m_tabs);
+    auto *terminal = new TerminalTab(connection, password, passphrase, jump, m_palette, m_tabs);
     attachTerminalHandlers(terminal, id);
-    addTerminalTab(terminal, *connection);
+    addTerminalTab(terminal, connection);
     terminal->start();
-    m_statusLabel->setText(QStringLiteral("Connessione a %1…").arg(connection->host));
+    m_statusLabel->setText(QStringLiteral("Connessione a %1…").arg(connection.host));
 }
 
 void MainWindow::promptForPassphrase(const TerminalTab *terminal, const QString &keyPath, const bool jumpHost) {
@@ -958,16 +1024,18 @@ void MainWindow::closeTab(const int index) {
 void MainWindow::toggleSidebar(const bool visible) const { m_sidebar->setVisible(visible); }
 
 void MainWindow::openRdpConnection(qint64 id) {
-    const ConnectionRecord *connection = findConnection(id);
-    if (connection == nullptr) {
+    const ConnectionRecord *found = findConnection(id);
+    if (found == nullptr) {
         return;
     }
+    // Copied: a snapshot can land while the password prompt is open.
+    const ConnectionRecord connection = *found;
     QString password = storedPassword(id);
     if (password.isEmpty()) {
         bool accepted = false;
         password =
             QInputDialog::getText(this, QStringLiteral("Password RDP"),
-                                  QStringLiteral("Password per %1@%2:").arg(connection->username, connection->host),
+                                  QStringLiteral("Password per %1@%2:").arg(connection.username, connection.host),
                                   QLineEdit::Password, QString(), &accepted);
         if (!accepted) {
             return;
@@ -976,18 +1044,18 @@ void MainWindow::openRdpConnection(qint64 id) {
             storePassword(id, password);
         }
     }
-    ScampiRdp *rdp = startRdp(*connection, password);
+    ScampiRdp *rdp = startRdp(connection, password);
     if (rdp == nullptr) {
         QMessageBox::critical(this, QStringLiteral("RDP"),
                               QStringLiteral("Impossibile avviare il client RDP. Verifica che "
                                              "xfreerdp/wfreerdp o mstsc sia disponibile."));
         return;
     }
-    auto *widget = new RDPWidget(*connection, rdp, m_tabs);
-    QString title = connection->name;
+    auto *widget = new RDPWidget(connection, rdp, m_tabs);
+    QString title = connection.name;
     for (const GroupRecord &group : std::as_const(m_snapshot.groups)) {
-        if (group.id == connection->group) {
-            title = QStringLiteral("%1 / %2").arg(group.name, connection->name);
+        if (group.id == connection.group) {
+            title = QStringLiteral("%1 / %2").arg(group.name, connection.name);
             break;
         }
     }
@@ -997,10 +1065,8 @@ void MainWindow::openRdpConnection(qint64 id) {
     m_tabs->setCurrentIndex(index);
     m_sidebar->setConnectionStatus(id, true);
     refreshDashboardSessions();
-    connect(widget, &RDPWidget::sessionFailed, this, [this](const qint64 failedId, const QString &message) {
-        setConnectionLastError(failedId, message);
-        loadSnapshot();
-    });
+    connect(widget, &RDPWidget::sessionFailed, this,
+            [this](const qint64 failedId, const QString &message) { recordLastError(failedId, message); });
     connect(widget, &RDPWidget::sessionEnded, this, [this, widget, id] {
         if (const int tabIndex = m_tabs->indexOf(widget); tabIndex >= 0) {
             m_tabs->removeTab(tabIndex);
@@ -1009,146 +1075,211 @@ void MainWindow::openRdpConnection(qint64 id) {
         refreshDashboardSessions();
         widget->deleteLater();
     });
-    m_statusLabel->setText(QStringLiteral("RDP connesso a %1:%2").arg(connection->host).arg(connection->port));
+    m_statusLabel->setText(QStringLiteral("RDP connesso a %1:%2").arg(connection.host).arg(connection.port));
 }
 
-void MainWindow::newConnection() {
-    ConnectionDialog dialog(m_snapshot.groups, m_snapshot.connections, QJsonObject(), QString(), QString(), 0, this);
-    if (dialog.exec() != QDialog::Accepted) {
-        return;
+QCoro::Task<> MainWindow::newConnection() {
+    // Also reached from the sidebar and the dashboard: the action is the busy flag.
+    if (!m_newConnectionAction->isEnabled()) {
+        co_return;
     }
-    const QJsonObject data = dialog.data();
-    const qint64 id = saveConnection(data);
-    if (id <= 0) {
+    const BusyAction busy(m_newConnectionAction);
+    const std::optional<ConnectionForm> form =
+        askConnection(this, m_snapshot, QJsonObject(), 0, QString(), StoredPassphrase());
+    if (!form) {
+        co_return;
+    }
+    const QPointer<MainWindow> self(this);
+    Result<Mutation<qint64>> response = co_await bridge::saveConnection(form->data);
+    if (self.isNull()) {
+        co_return;
+    }
+    if (response.ok) {
+        applySnapshot(std::move(response.value.snapshot));
+    }
+    const qint64 id = response.value.result;
+    if (!response.ok || id <= 0) {
         QMessageBox::critical(this, QStringLiteral("Errore"), QStringLiteral("Impossibile creare la connessione."));
-        return;
+        co_return;
     }
-    if (dialog.savePassword() && !dialog.password().isEmpty()) {
-        storePassword(id, dialog.password());
+    if (!storeConnectionSecrets(id, *form)) {
+        showToast(QStringLiteral("Impossibile salvare la passphrase nel keyring."), ToastKind::Error);
     }
-    if (const QString keyPath = data.value(QStringLiteral("key_path")).toString();
-        !keyPath.isEmpty() && data.value(QStringLiteral("auth_type")).toString() == QStringLiteral("key")) {
-        if (dialog.savePassphrase()) {
-            if (!storePassphrase(keyPath, dialog.passphrase())) {
-                showToast(QStringLiteral("Impossibile salvare la passphrase nel keyring."), ToastKind::Error);
-            }
-        } else {
-            deleteStoredPassphrase(keyPath);
-        }
-    }
-    loadSnapshot();
     syncBitwardenInBackground();
     m_statusLabel->setText(QStringLiteral("Connessione creata."));
 }
 
-void MainWindow::editConnection(const qint64 id) {
-    const QJsonObject data = getConnection(id);
-    if (data.isEmpty()) {
-        return;
+QCoro::Task<> MainWindow::editConnection(const qint64 id) {
+    if (m_busyConnections.contains(id)) {
+        co_return;
     }
-    const QString keyPath = data.value(QStringLiteral("key_path")).toString();
-    const auto [present, value] = storedPassphraseInfo(keyPath);
-    ConnectionDialog dialog(m_snapshot.groups, m_snapshot.connections, data, storedPassword(id), value, id, this,
-                            present);
-    if (dialog.exec() != QDialog::Accepted) {
-        return;
+    const BusyRow busy(this, m_busyConnections, id);
+    const QPointer<MainWindow> self(this);
+    const Result<QJsonObject> loaded = co_await bridge::getConnection(id);
+    if (self.isNull()) {
+        co_return;
     }
-    const QJsonObject updated = dialog.data();
-    if (saveConnection(updated, id) == 0) {
+    if (!loaded.ok) {
+        m_statusLabel->setText(QStringLiteral("Errore: %1").arg(loaded.error));
+        co_return;
+    }
+    if (loaded.value.isEmpty()) {
+        co_return;
+    }
+    const QString keyPath = loaded.value.value(QStringLiteral("key_path")).toString();
+    const std::optional<ConnectionForm> form =
+        askConnection(this, m_snapshot, loaded.value, id, storedPassword(id), storedPassphraseInfo(keyPath));
+    if (!form) {
+        co_return;
+    }
+    Result<Mutation<qint64>> response = co_await bridge::saveConnection(form->data, id);
+    if (self.isNull()) {
+        co_return;
+    }
+    if (!response.ok) {
         QMessageBox::critical(this, QStringLiteral("Errore"), QStringLiteral("Impossibile aggiornare la connessione."));
-        return;
+        co_return;
     }
-    if (dialog.savePassword() && !dialog.password().isEmpty()) {
-        storePassword(id, dialog.password());
+    applySnapshot(std::move(response.value.snapshot));
+    if (!storeConnectionSecrets(id, *form)) {
+        showToast(QStringLiteral("Impossibile salvare la passphrase nel keyring."), ToastKind::Error);
     }
-    if (const QString updatedKeyPath = updated.value(QStringLiteral("key_path")).toString();
-        !updatedKeyPath.isEmpty() && updated.value(QStringLiteral("auth_type")).toString() == QStringLiteral("key")) {
-        if (dialog.savePassphrase()) {
-            if (!storePassphrase(updatedKeyPath, dialog.passphrase())) {
-                showToast(QStringLiteral("Impossibile salvare la passphrase nel keyring."), ToastKind::Error);
-            }
-        } else {
-            deleteStoredPassphrase(updatedKeyPath);
-        }
-    }
-    loadSnapshot();
     syncBitwardenInBackground();
     m_statusLabel->setText(QStringLiteral("Connessione aggiornata."));
 }
 
-void MainWindow::deleteConnection(const qint64 id) {
+QCoro::Task<> MainWindow::deleteConnection(const qint64 id) {
     const ConnectionRecord *connection = findConnection(id);
-    if (connection == nullptr) {
-        return;
+    if (connection == nullptr || m_busyConnections.contains(id)) {
+        co_return;
     }
+    // Copied: a snapshot can land while the question is open.
+    const QString name = connection->name;
+    const bool inBitwarden = !connection->bitwardenId.isEmpty();
+    const BusyRow busy(this, m_busyConnections, id);
     if (m_settings.confirmDelete) {
         const QMessageBox::StandardButton answer = QMessageBox::question(
-            this, QStringLiteral("Elimina connessione"), QStringLiteral("Eliminare '%1'?").arg(connection->name),
+            this, QStringLiteral("Elimina connessione"), QStringLiteral("Eliminare '%1'?").arg(name),
             QMessageBox::Yes | QMessageBox::No, QMessageBox::No);
         if (answer != QMessageBox::Yes) {
-            return;
+            co_return;
         }
     }
     closeTabsForConnection(id);
-    if (!connection->bitwardenId.isEmpty()) {
+    if (inBitwarden) {
         QString remoteError;
         if (!bitwardenDeleteConnection(id, &remoteError) && !remoteError.isEmpty()) {
             showToast(QStringLiteral("Bitwarden: %1").arg(remoteError), ToastKind::Error);
         }
     }
-    if (!::deleteConnection(id)) {
+    const QPointer<MainWindow> self(this);
+    Result<Mutation<bool>> response = co_await bridge::deleteConnection(id);
+    if (self.isNull()) {
+        co_return;
+    }
+    if (response.ok) {
+        applySnapshot(std::move(response.value.snapshot));
+    }
+    if (!response.ok || !response.value.result) {
         QMessageBox::critical(this, QStringLiteral("Errore"), QStringLiteral("Impossibile eliminare la connessione."));
-        return;
+        co_return;
     }
     storePassword(id, QString());
-    loadSnapshot();
     syncBitwardenInBackground();
     m_statusLabel->setText(QStringLiteral("Connessione eliminata."));
 }
 
-void MainWindow::duplicateConnection(const qint64 id) {
-    if (const qint64 newId = ::duplicateConnection(id); newId <= 0) {
-        QMessageBox::critical(this, QStringLiteral("Errore"), QStringLiteral("Impossibile duplicare la connessione."));
-        return;
+QCoro::Task<> MainWindow::duplicateConnection(const qint64 id) {
+    if (m_busyConnections.contains(id)) {
+        co_return;
     }
-    loadSnapshot();
+    const BusyRow busy(this, m_busyConnections, id);
+    const QPointer<MainWindow> self(this);
+    Result<Mutation<qint64>> response = co_await bridge::duplicateConnection(id);
+    if (self.isNull()) {
+        co_return;
+    }
+    if (response.ok) {
+        applySnapshot(std::move(response.value.snapshot));
+    }
+    if (!response.ok || response.value.result <= 0) {
+        QMessageBox::critical(this, QStringLiteral("Errore"), QStringLiteral("Impossibile duplicare la connessione."));
+        co_return;
+    }
     syncBitwardenInBackground();
     m_statusLabel->setText(QStringLiteral("Connessione duplicata."));
 }
 
-void MainWindow::setConnectionPinned(const qint64 id, const bool pinned) {
-    if (!::setConnectionPinned(id, pinned)) {
+QCoro::Task<> MainWindow::setConnectionPinned(const qint64 id, const bool pinned) {
+    if (m_busyConnections.contains(id)) {
+        co_return;
+    }
+    const BusyRow busy(this, m_busyConnections, id);
+    const QPointer<MainWindow> self(this);
+    Result<Mutation<bool>> response = co_await bridge::setConnectionPinned(id, pinned);
+    if (self.isNull()) {
+        co_return;
+    }
+    if (response.ok) {
+        applySnapshot(std::move(response.value.snapshot));
+    }
+    if (!response.ok || !response.value.result) {
         m_statusLabel->setText(QStringLiteral("Impossibile aggiornare i preferiti."));
-        return;
+        co_return;
     }
-    loadSnapshot();
     syncBitwardenInBackground();
 }
 
-void MainWindow::moveConnectionToGroup(const qint64 id, const qint64 groupId) {
-    if (!::setConnectionGroup(id, groupId)) {
+QCoro::Task<> MainWindow::moveConnectionToGroup(const qint64 id, const qint64 groupId) {
+    if (m_busyConnections.contains(id)) {
+        co_return;
+    }
+    const BusyRow busy(this, m_busyConnections, id);
+    const QPointer<MainWindow> self(this);
+    Result<Mutation<bool>> response = co_await bridge::setConnectionGroup(id, groupId);
+    if (self.isNull()) {
+        co_return;
+    }
+    if (response.ok) {
+        applySnapshot(std::move(response.value.snapshot));
+    }
+    if (!response.ok || !response.value.result) {
         m_statusLabel->setText(QStringLiteral("Impossibile spostare la connessione."));
-        return;
+        co_return;
     }
-    loadSnapshot();
     syncBitwardenInBackground();
 }
 
-void MainWindow::newGroup() {
+QCoro::Task<> MainWindow::newGroup() {
+    // Also reached from the sidebar: the action is the busy flag.
+    if (!m_newGroupAction->isEnabled()) {
+        co_return;
+    }
+    const BusyAction busy(m_newGroupAction);
     bool accepted = false;
     const QString name = QInputDialog::getText(this, QStringLiteral("Nuovo gruppo"), QStringLiteral("Nome gruppo:"),
                                                QLineEdit::Normal, QString(), &accepted);
     if (!accepted || name.trimmed().isEmpty()) {
-        return;
+        co_return;
     }
-    if (::createGroup(name.trimmed()) <= 0) {
+    const QPointer<MainWindow> self(this);
+    Result<Mutation<qint64>> response = co_await bridge::createGroup(name.trimmed());
+    if (self.isNull()) {
+        co_return;
+    }
+    if (response.ok) {
+        applySnapshot(std::move(response.value.snapshot));
+    }
+    if (!response.ok || response.value.result <= 0) {
         QMessageBox::critical(this, QStringLiteral("Errore"), QStringLiteral("Impossibile creare il gruppo."));
-        return;
     }
-    loadSnapshot();
 }
 
-void MainWindow::renameGroup(const qint64 id) {
+QCoro::Task<> MainWindow::renameGroup(const qint64 id) {
+    if (m_busyGroups.contains(id)) {
+        co_return;
+    }
+    const BusyRow busy(this, m_busyGroups, id);
     QString current;
     for (const GroupRecord &group : std::as_const(m_snapshot.groups)) {
         if (group.id == id) {
@@ -1160,16 +1291,26 @@ void MainWindow::renameGroup(const qint64 id) {
     const QString name = QInputDialog::getText(this, QStringLiteral("Rinomina gruppo"), QStringLiteral("Nuovo nome:"),
                                                QLineEdit::Normal, current, &accepted);
     if (!accepted || name.trimmed().isEmpty()) {
-        return;
+        co_return;
     }
-    if (!::renameGroup(id, name.trimmed())) {
+    const QPointer<MainWindow> self(this);
+    Result<Mutation<bool>> response = co_await bridge::renameGroup(id, name.trimmed());
+    if (self.isNull()) {
+        co_return;
+    }
+    if (response.ok) {
+        applySnapshot(std::move(response.value.snapshot));
+    }
+    if (!response.ok || !response.value.result) {
         QMessageBox::critical(this, QStringLiteral("Errore"), QStringLiteral("Impossibile rinominare il gruppo."));
-        return;
     }
-    loadSnapshot();
 }
 
-void MainWindow::deleteGroup(const qint64 id) {
+QCoro::Task<> MainWindow::deleteGroup(const qint64 id) {
+    if (m_busyGroups.contains(id)) {
+        co_return;
+    }
+    const BusyRow busy(this, m_busyGroups, id);
     QString name = QString::number(id);
     for (const GroupRecord &group : std::as_const(m_snapshot.groups)) {
         if (group.id == id) {
@@ -1184,13 +1325,76 @@ void MainWindow::deleteGroup(const qint64 id) {
                                   .arg(name),
                               QMessageBox::Yes | QMessageBox::No, QMessageBox::No);
     if (answer != QMessageBox::Yes) {
-        return;
+        co_return;
     }
-    if (!::deleteGroup(id)) {
+    const QPointer<MainWindow> self(this);
+    Result<Mutation<bool>> response = co_await bridge::deleteGroup(id);
+    if (self.isNull()) {
+        co_return;
+    }
+    if (response.ok) {
+        applySnapshot(std::move(response.value.snapshot));
+    }
+    if (!response.ok || !response.value.result) {
         QMessageBox::critical(this, QStringLiteral("Errore"), QStringLiteral("Impossibile eliminare il gruppo."));
-        return;
     }
-    loadSnapshot();
+}
+
+QCoro::Task<> MainWindow::importJsonFile() {
+    const BusyAction busy(m_importJsonAction);
+    const QString path = QFileDialog::getOpenFileName(this, QStringLiteral("Importa connessioni"), QDir::homePath(),
+                                                      QStringLiteral("JSON (*.json);;Tutti i file (*)"));
+    if (path.isEmpty()) {
+        co_return;
+    }
+    QFile file(path);
+    if (!file.open(QIODevice::ReadOnly)) {
+        QMessageBox::warning(this, QStringLiteral("Importa"), QStringLiteral("Impossibile leggere %1.").arg(path));
+        co_return;
+    }
+    const QString json = QString::fromUtf8(file.readAll());
+    file.close();
+    const QPointer<MainWindow> self(this);
+    Result<Mutation<QJsonObject>> response = co_await bridge::importConnectionsJson(json);
+    if (self.isNull()) {
+        co_return;
+    }
+    if (!response.ok) {
+        QMessageBox::warning(this, QStringLiteral("Importa"), response.error);
+        co_return;
+    }
+    applySnapshot(std::move(response.value.snapshot));
+    const QJsonObject &result = response.value.result;
+    showToast(QStringLiteral("Importate %1 connessioni, %2 gruppi (%3 saltate).")
+                  .arg(result.value(QStringLiteral("connections")).toInt())
+                  .arg(result.value(QStringLiteral("groups")).toInt())
+                  .arg(result.value(QStringLiteral("skipped")).toInt()));
+}
+
+QCoro::Task<> MainWindow::exportJsonFile() {
+    const BusyAction busy(m_exportJsonAction);
+    const QString path = QFileDialog::getSaveFileName(this, QStringLiteral("Esporta connessioni"),
+                                                      QDir::home().filePath(QStringLiteral("scampi-export.json")),
+                                                      QStringLiteral("JSON (*.json)"));
+    if (path.isEmpty()) {
+        co_return;
+    }
+    const QPointer<MainWindow> self(this);
+    const Result<QString> response = co_await bridge::exportConnectionsJson();
+    if (self.isNull()) {
+        co_return;
+    }
+    if (!response.ok) {
+        QMessageBox::warning(this, QStringLiteral("Esporta"), response.error);
+        co_return;
+    }
+    QFile file(path);
+    if (!file.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
+        QMessageBox::warning(this, QStringLiteral("Esporta"), QStringLiteral("Impossibile scrivere %1.").arg(path));
+        co_return;
+    }
+    file.write(response.value.toUtf8());
+    showToast(QStringLiteral("Esportato in %1.").arg(path));
 }
 
 void MainWindow::showSftpTab(ScampiSsh *session, const QString &name) {
@@ -1356,7 +1560,7 @@ void MainWindow::attachSftpSessionHandlers(TerminalTab *terminal, qint64 id, con
                 }
                 m_sftpOnlySessions.insert(terminal->sshHandle(), terminal);
                 recordHostFingerprint(terminal->sshHandle(), id);
-                setConnectionLastError(id, QString());
+                recordLastError(id, QString());
                 m_sidebar->setConnectionStatus(id, true);
                 if (openBrowserOnConnect) {
                     showSftpTab(terminal->sshHandle(), name);
@@ -1366,10 +1570,9 @@ void MainWindow::attachSftpSessionHandlers(TerminalTab *terminal, qint64 id, con
             });
     connect(terminal, &TerminalTab::connectionFailed, this,
             [this, terminal](const qint64 failedId, const QString &message) {
-                setConnectionLastError(failedId, message);
+                recordLastError(failedId, message);
                 showToast(message, ToastKind::Error);
                 closeSftpOnlySession(terminal);
-                loadSnapshot();
             });
     connect(terminal, &TerminalTab::sessionEnded, this, [this, terminal](const QString &reason) {
         m_statusLabel->setText(reason);
@@ -1378,12 +1581,14 @@ void MainWindow::attachSftpSessionHandlers(TerminalTab *terminal, qint64 id, con
 }
 
 void MainWindow::openSftp(const qint64 id) {
-    const ConnectionRecord *connection = findConnection(id);
-    if (connection == nullptr) {
+    const ConnectionRecord *found = findConnection(id);
+    if (found == nullptr) {
         return;
     }
-    const QString name = connection->name;
-    if (connection->connectionType.compare(QStringLiteral("rdp"), Qt::CaseInsensitive) == 0) {
+    // Copied: a snapshot can land while a credential prompt is open.
+    const ConnectionRecord connection = *found;
+    const QString name = connection.name;
+    if (connection.connectionType.compare(QStringLiteral("rdp"), Qt::CaseInsensitive) == 0) {
         showToast(QStringLiteral("SFTP non è disponibile per le connessioni RDP."), ToastKind::Error);
         return;
     }
@@ -1412,17 +1617,17 @@ void MainWindow::openSftp(const qint64 id) {
     QString password;
     JumpHostRecord jump;
     QString passphrase;
-    if (!connectionCredentials(*connection, &password, &jump, &passphrase)) {
+    if (!connectionCredentials(connection, &password, &jump, &passphrase)) {
         return;
     }
 
     // No terminal tab exists: a hidden TerminalTab owns the SSH session until
     // the last SFTP browser attached to it is closed.
-    auto *terminal = new TerminalTab(*connection, password, passphrase, jump, m_palette, m_tabs);
+    auto *terminal = new TerminalTab(connection, password, passphrase, jump, m_palette, m_tabs);
     m_sftpConnecting.insert(id, terminal);
     terminal->setTerminalOptions(terminalOptions(m_settings));
     attachSftpSessionHandlers(terminal, id, name, true);
-    m_statusLabel->setText(QStringLiteral("Connessione SFTP a %1…").arg(connection->host));
+    m_statusLabel->setText(QStringLiteral("Connessione SFTP a %1…").arg(connection.host));
     terminal->start();
 }
 
@@ -1524,12 +1729,29 @@ void MainWindow::showToast(const QString &message, const ToastKind kind) {
     Toast::showOn(this, message, kind, m_palette);
 }
 
-void MainWindow::dismissError(const qint64 id) {
-    if (!setConnectionLastError(id, QString())) {
-        showToast(QStringLiteral("Impossibile rimuovere l'errore."), ToastKind::Error);
-        return;
+QCoro::Task<> MainWindow::dismissError(const qint64 id) {
+    if (m_busyConnections.contains(id)) {
+        co_return;
     }
-    loadSnapshot();
+    const BusyRow busy(this, m_busyConnections, id);
+    const QPointer<MainWindow> self(this);
+    const bool cleared = co_await recordLastError(id, QString());
+    if (self.isNull()) {
+        co_return;
+    }
+    if (!cleared) {
+        showToast(QStringLiteral("Impossibile rimuovere l'errore."), ToastKind::Error);
+    }
+}
+
+QCoro::Task<bool> MainWindow::recordLastError(const qint64 id, const QString message) {
+    const QPointer<MainWindow> self(this);
+    Result<Mutation<bool>> response = co_await bridge::setConnectionLastError(id, message);
+    if (self.isNull() || !response.ok) {
+        co_return false;
+    }
+    applySnapshot(std::move(response.value.snapshot));
+    co_return response.value.result;
 }
 
 // Remmona `_on_tailscale_clicked` / `_on_tailscale_finished`.
@@ -1653,19 +1875,38 @@ int MainWindow::activeSessionCount() const {
 }
 
 void MainWindow::saveLastSession() const {
-    QJsonArray ids;
+    QVector<qint64> ids;
     for (int i = 1; i < m_tabs->count(); ++i) {
         if (const auto *terminal = qobject_cast<TerminalTab *>(m_tabs->widget(i));
             terminal != nullptr && terminal->isConnected()) {
-            ids.append(static_cast<double>(terminal->connectionId()));
+            ids.append(terminal->connectionId());
         }
     }
-    ::saveLastSession(ids);
+    // The window is closing and the process may exit right after: wait for
+    // the write without spinning an event loop (no re-entrancy while tabs
+    // are torn down). The runtime completes the future, so this cannot
+    // deadlock on the GUI thread.
+    bridge::saveLastSession(ids).waitForFinished();
 }
 
-void MainWindow::restoreLastSession() {
-    for (const QJsonArray ids = ::lastSession(); const auto &value : ids) {
-        if (const auto id = static_cast<qint64>(value.toDouble()); findConnection(id) != nullptr) {
+QCoro::Task<> MainWindow::restoreLastSession() {
+    const QPointer<MainWindow> self(this);
+    if (!m_snapshotLoaded) {
+        co_await loadSnapshot();
+        if (self.isNull()) {
+            co_return;
+        }
+    }
+    const Result<QVector<qint64>> ids = co_await bridge::lastSession();
+    if (self.isNull() || !ids.ok) {
+        co_return;
+    }
+    for (const qint64 id : ids.value) {
+        // A credential prompt runs a nested event loop: the window may be gone.
+        if (self.isNull()) {
+            co_return;
+        }
+        if (findConnection(id) != nullptr) {
             openConnection(id, true);
         }
     }

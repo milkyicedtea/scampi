@@ -115,6 +115,7 @@ target_link_libraries(scampi PRIVATE
     Qt6::Widgets
     Qt6::Concurrent
     Qt6::Svg
+    QCoro6::Core
     scampi_bridge
     ${CMAKE_DL_LIBS}
     Threads::Threads)
@@ -221,6 +222,8 @@ if(BUILD_TESTING)
         Qt6::Concurrent
         Qt6::Svg
         Qt6::Test
+        QCoro6::Core
+        QCoro6::Test
         scampi_bridge
         ${CMAKE_DL_LIBS}
         Threads::Threads)

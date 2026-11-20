@@ -2,13 +2,24 @@
 //!
 //! Every JSON-returning function returns a heap-allocated string. The caller
 //! owns it and must release it with `scampi_string_free`.
+//!
+//! Database access goes through the pool opened by [`scampi_init`]; the DB
+//! functions are asynchronous (see [`request`]): they return a
+//! [`ScampiRequest`] handle and report through a [`ScampiCallback`].
 #![allow(clippy::not_unsafe_ptr_arg_deref)]
 
-use std::ffi::{CStr, CString, c_char};
+#[cfg(test)]
+#[path = "bridge_tests.rs"]
+mod contract_tests;
+mod request;
+
+use std::ffi::{CStr, CString, c_char, c_void};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
 use std::ptr;
 use std::slice;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, PoisonError, RwLock};
 use std::time::{Duration as StdDuration, Instant};
 
 use base64::Engine as _;
@@ -29,9 +40,18 @@ use scampi_ssh::{
     TransferKind, TransferProgress, delete_key, export_public_key, generate_key, import_key,
     inspect_key,
 };
-use scampi_storage::{Connection, ConnectionInput, Group, ReviewMark, Storage, Tag};
+use scampi_storage::{
+    Connection, ConnectionInput, Group, ReviewMark, SqliteConnection, Storage, StorageError, Tag,
+    ops,
+};
 use scampi_terminal::{TerminalCell, TerminalFrame, TerminalSession};
 use scampi_xpipe::{RdpClient, detect_rdp_client, read_vault};
+
+use request::{PANIC_MESSAGE, block_on, spawn_request};
+pub use request::{
+    SCAMPI_REQUEST_CANCELLED, SCAMPI_REQUEST_DONE, ScampiCallback, ScampiRequest,
+    scampi_request_cancel, scampi_request_free,
+};
 
 #[derive(Debug, Serialize)]
 struct ApiResponse<T> {
@@ -65,6 +85,21 @@ struct Snapshot {
     connections: Vec<Connection>,
     groups: Vec<Group>,
     tags: Vec<Tag>,
+    /// Process-wide, monotonic: a higher value never holds older data.
+    generation: u64,
+}
+
+/// `data` of every async mutation: its own result plus the snapshot read
+/// right after it in the same task.
+#[derive(Debug, Serialize)]
+struct MutationDto<T> {
+    result: T,
+    snapshot: Snapshot,
+}
+
+#[derive(Debug, Serialize)]
+struct InitDto {
+    database: String,
 }
 
 #[derive(Debug, Serialize)]
@@ -214,9 +249,103 @@ fn auth_from_fields(
     }
 }
 
-fn open_default_storage() -> std::result::Result<Storage, String> {
-    let paths = AppPaths::discover().map_err(|error| error.to_string())?;
-    Storage::open(&paths.database()).map_err(|error| error.to_string())
+/// Process state set up by [`scampi_init`].
+struct AppState {
+    storage: Storage,
+}
+
+/// Replaced atomically by [`scampi_init`]; requests already running keep
+/// the `Arc` they started with.
+static APP_STATE: RwLock<Option<Arc<AppState>>> = RwLock::new(None);
+
+const NOT_INITIALISED: &str = "bridge not initialised";
+
+fn app_state() -> Option<Arc<AppState>> {
+    APP_STATE
+        .read()
+        .unwrap_or_else(PoisonError::into_inner)
+        .clone()
+}
+
+fn require_state(state: Option<Arc<AppState>>) -> Result<Arc<AppState>, String> {
+    state.ok_or_else(|| NOT_INITIALISED.to_owned())
+}
+
+fn db_error(error: StorageError) -> String {
+    error.to_string()
+}
+
+static SNAPSHOT_GENERATION: AtomicU64 = AtomicU64::new(0);
+/// Orders "pin the read snapshot" with "take a generation", so a higher
+/// generation always comes from an equal or newer database state.
+static SNAPSHOT_ORDER: Mutex<()> = Mutex::new(());
+
+fn read_snapshot(conn: &mut SqliteConnection, database: &Path) -> Result<Snapshot, String> {
+    let tx = conn.transaction().map_err(|error| error.to_string())?;
+    let (generation, groups) = {
+        let _order = SNAPSHOT_ORDER
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        // The first read pins the WAL snapshot of this transaction.
+        let groups = ops::list_groups(&tx).map_err(db_error)?;
+        (
+            SNAPSHOT_GENERATION.fetch_add(1, Ordering::SeqCst) + 1,
+            groups,
+        )
+    };
+    let connections = ops::list_connections(&tx).map_err(db_error)?;
+    let tags = ops::list_tags(&tx).map_err(db_error)?;
+    tx.commit().map_err(|error| error.to_string())?;
+    Ok(Snapshot {
+        database: database.display().to_string(),
+        exists: database.is_file(),
+        connections,
+        groups,
+        tags,
+        generation,
+    })
+}
+
+/// Run `work` on a pooled connection of the initialised database.
+async fn with_db<T, F>(state: Option<Arc<AppState>>, work: F) -> Result<T, String>
+where
+    T: Send + 'static,
+    F: FnOnce(&mut SqliteConnection, &Path) -> Result<T, String> + Send + 'static,
+{
+    let state = require_state(state)?;
+    let database = state.storage.path().to_path_buf();
+    state
+        .storage
+        .interact(move |conn| work(conn, &database))
+        .await
+        .map_err(db_error)?
+}
+
+/// Run the mutation `work`, then read the new snapshot in the same task.
+async fn mutate<T, F>(state: Option<Arc<AppState>>, work: F) -> Result<MutationDto<T>, String>
+where
+    T: Send + 'static,
+    F: FnOnce(&mut SqliteConnection) -> Result<T, String> + Send + 'static,
+{
+    with_db(state, move |conn, database| {
+        let result = work(conn)?;
+        let snapshot = read_snapshot(conn, database)?;
+        Ok(MutationDto { result, snapshot })
+    })
+    .await
+}
+
+/// Run blocking file work off the runtime workers.
+async fn blocking<T, F>(work: F) -> Result<T, String>
+where
+    T: Send + 'static,
+    F: FnOnce() -> Result<T, String> + Send + 'static,
+{
+    match tokio::task::spawn_blocking(work).await {
+        Ok(result) => result,
+        Err(error) if error.is_panic() => Err(PANIC_MESSAGE.to_owned()),
+        Err(_) => Err("blocking task aborted".to_owned()),
+    }
 }
 
 fn default_last_session_path() -> std::result::Result<PathBuf, String> {
@@ -259,7 +388,7 @@ where
 {
     match catch_unwind(AssertUnwindSafe(work)) {
         Ok(result) => respond(result),
-        Err(_) => respond::<T>(Err("panic inside Scampi bridge".to_owned())),
+        Err(_) => respond::<T>(Err(PANIC_MESSAGE.to_owned())),
     }
 }
 
@@ -298,34 +427,45 @@ pub extern "C" fn scampi_paths() -> *mut c_char {
     })
 }
 
+/// Open (creating and migrating if needed) the database and set up the
+/// process state every DB call uses. NULL or empty `database_path` selects
+/// the default `AppPaths` database.
+///
+/// Synchronous; call from a non-runtime thread (normally once at startup,
+/// before any async DB call). Calling it again replaces the state
+/// atomically: requests already in flight finish on the database they
+/// started with. Returns the envelope with `data: {"database": "<absolute
+/// path>"}`; the caller frees it with `scampi_string_free`.
 #[unsafe(no_mangle)]
-pub extern "C" fn scampi_snapshot(database_path: *const c_char) -> *mut c_char {
+pub extern "C" fn scampi_init(database_path: *const c_char) -> *mut c_char {
     ffi_guard(|| {
-        let paths = AppPaths::discover().map_err(|error| error.to_string())?;
-        let requested = read_c_string(database_path, "database_path")?;
-        let database = requested.map_or_else(|| paths.database(), PathBuf::from);
-        let exists = database.is_file();
-
-        let (connections, groups, tags) = if exists {
-            let storage = Storage::open(&database).map_err(|error| error.to_string())?;
-            let connections = storage
-                .list_connections()
-                .map_err(|error| error.to_string())?;
-            let groups = storage.list_groups().map_err(|error| error.to_string())?;
-            let tags = storage.list_tags().map_err(|error| error.to_string())?;
-            (connections, groups, tags)
-        } else {
-            (Vec::new(), Vec::new(), Vec::new())
+        let database = match read_c_string(database_path, "database_path")? {
+            Some(path) => std::path::absolute(path).map_err(|error| error.to_string())?,
+            None => AppPaths::discover()
+                .map_err(|error| error.to_string())?
+                .database(),
         };
-
-        Ok(Snapshot {
-            database: database.display().to_string(),
-            exists,
-            connections,
-            groups,
-            tags,
-        })
+        let storage = block_on(Storage::open(&database))?.map_err(db_error)?;
+        let database = storage.path().display().to_string();
+        *APP_STATE.write().unwrap_or_else(PoisonError::into_inner) =
+            Some(Arc::new(AppState { storage }));
+        log::info!("database aperto: {database}");
+        Ok(InitDto { database })
     })
+}
+
+/// Read connections, groups and tags of the initialised database.
+///
+/// `data`: `{database, exists, connections, groups, tags, generation}`.
+/// Returns a never-NULL handle (free with `scampi_request_free`); the result
+/// arrives once through `callback` on a runtime thread (see
+/// [`ScampiCallback`] for ownership).
+#[unsafe(no_mangle)]
+pub extern "C" fn scampi_snapshot(
+    callback: ScampiCallback,
+    ctx: *mut c_void,
+) -> *mut ScampiRequest {
+    spawn_request(callback, ctx, with_db(app_state(), read_snapshot))
 }
 
 #[unsafe(no_mangle)]
@@ -529,319 +669,437 @@ pub extern "C" fn scampi_passphrase_delete(key_path: *const c_char) -> i32 {
     0
 }
 
+/// Load one connection (`data`: the connection or `null`).
+///
+/// Async request: never-NULL handle, one callback on a runtime thread (see
+/// [`ScampiCallback`]).
 #[unsafe(no_mangle)]
-pub extern "C" fn scampi_connection_get(connection_id: i64) -> *mut c_char {
-    ffi_guard(|| {
-        let storage = open_default_storage()?;
-        let connection = storage
-            .get_connection(connection_id)
-            .map_err(|error| error.to_string())?;
-        Ok(connection)
-    })
+pub extern "C" fn scampi_connection_get(
+    connection_id: i64,
+    callback: ScampiCallback,
+    ctx: *mut c_void,
+) -> *mut ScampiRequest {
+    spawn_request(
+        callback,
+        ctx,
+        with_db(app_state(), move |conn, _| {
+            ops::get_connection(conn, connection_id).map_err(db_error)
+        }),
+    )
 }
 
+/// Create (`connection_id == 0`) or update a connection from
+/// `ConnectionInput` JSON. `data`: `{"result": {"id"}, "snapshot"}`.
+///
+/// `input_json` is copied before returning. Async request: never-NULL
+/// handle, one callback on a runtime thread (see [`ScampiCallback`]).
 #[unsafe(no_mangle)]
 pub extern "C" fn scampi_connection_save(
     input_json: *const c_char,
     connection_id: i64,
-) -> *mut c_char {
-    ffi_guard(|| {
-        let json = read_c_string(input_json, "input_json")?
-            .ok_or_else(|| "missing connection JSON".to_owned())?;
-        let input: ConnectionInput =
-            serde_json::from_str(&json).map_err(|error| format!("invalid connection: {error}"))?;
-        let storage = open_default_storage()?;
-        let id = if connection_id == 0 {
-            storage
-                .create_connection(&input)
-                .map_err(|error| error.to_string())?
-        } else {
-            if !storage
-                .update_connection(connection_id, &input)
-                .map_err(|error| error.to_string())?
-            {
-                return Err(format!("connection {connection_id} not found"));
-            }
-            // Saving from the dialog is the user's review of imported fields.
-            storage
-                .set_review_marks(connection_id, &[])
-                .map_err(|error| error.to_string())?;
-            connection_id
-        };
-        Ok(IdDto { id })
+    callback: ScampiCallback,
+    ctx: *mut c_void,
+) -> *mut ScampiRequest {
+    let input = read_c_string(input_json, "input_json").and_then(|json| {
+        let json = json.ok_or_else(|| "missing connection JSON".to_owned())?;
+        serde_json::from_str::<ConnectionInput>(&json)
+            .map_err(|error| format!("invalid connection: {error}"))
+    });
+    let state = app_state();
+    spawn_request(callback, ctx, async move {
+        let input = input?;
+        mutate(state, move |conn| {
+            let id = if connection_id == 0 {
+                ops::create_connection(conn, &input).map_err(db_error)?
+            } else {
+                if !ops::update_connection(conn, connection_id, &input).map_err(db_error)? {
+                    return Err(format!("connection {connection_id} not found"));
+                }
+                // Saving from the dialog is the user's review of imported fields.
+                ops::set_review_marks(conn, connection_id, &[]).map_err(db_error)?;
+                connection_id
+            };
+            Ok(IdDto { id })
+        })
+        .await
     })
 }
 
+/// Delete a connection. `data`: `{"result": <deleted: bool>, "snapshot"}`.
+///
+/// Async request: never-NULL handle, one callback on a runtime thread (see
+/// [`ScampiCallback`]).
 #[unsafe(no_mangle)]
-pub extern "C" fn scampi_connection_delete(connection_id: i64) -> i32 {
-    match open_default_storage() {
-        Ok(storage) => match storage.delete_connection(connection_id) {
-            Ok(true) => 0,
-            _ => -1,
-        },
-        Err(_) => -1,
-    }
+pub extern "C" fn scampi_connection_delete(
+    connection_id: i64,
+    callback: ScampiCallback,
+    ctx: *mut c_void,
+) -> *mut ScampiRequest {
+    spawn_request(
+        callback,
+        ctx,
+        mutate(app_state(), move |conn| {
+            ops::delete_connection(conn, connection_id).map_err(db_error)
+        }),
+    )
 }
 
+/// Duplicate a connection. `data`: `{"result": <new id or null>,
+/// "snapshot"}`.
+///
+/// Async request: never-NULL handle, one callback on a runtime thread (see
+/// [`ScampiCallback`]).
 #[unsafe(no_mangle)]
-pub extern "C" fn scampi_connection_duplicate(connection_id: i64) -> *mut c_char {
-    ffi_guard(|| {
-        let storage = open_default_storage()?;
-        let id = storage
-            .duplicate_connection(connection_id)
-            .map_err(|error| error.to_string())?;
-        Ok(id)
-    })
+pub extern "C" fn scampi_connection_duplicate(
+    connection_id: i64,
+    callback: ScampiCallback,
+    ctx: *mut c_void,
+) -> *mut ScampiRequest {
+    spawn_request(
+        callback,
+        ctx,
+        mutate(app_state(), move |conn| {
+            ops::duplicate_connection(conn, connection_id).map_err(db_error)
+        }),
+    )
 }
 
+/// Pin (`pinned != 0`) or unpin a connection. `data`: `{"result": <changed:
+/// bool>, "snapshot"}`.
+///
+/// Async request: never-NULL handle, one callback on a runtime thread (see
+/// [`ScampiCallback`]).
 #[unsafe(no_mangle)]
-pub extern "C" fn scampi_connection_set_pinned(connection_id: i64, pinned: bool) -> i32 {
-    match open_default_storage() {
-        Ok(storage) => match storage.set_pinned(connection_id, pinned) {
-            Ok(true) => 0,
-            _ => -1,
-        },
-        Err(_) => -1,
-    }
+pub extern "C" fn scampi_connection_set_pinned(
+    connection_id: i64,
+    pinned: i32,
+    callback: ScampiCallback,
+    ctx: *mut c_void,
+) -> *mut ScampiRequest {
+    spawn_request(
+        callback,
+        ctx,
+        mutate(app_state(), move |conn| {
+            ops::set_pinned(conn, connection_id, pinned != 0).map_err(db_error)
+        }),
+    )
 }
 
+/// Move a connection to `group_id` (negative = no group). `data`:
+/// `{"result": <changed: bool>, "snapshot"}`.
+///
+/// Async request: never-NULL handle, one callback on a runtime thread (see
+/// [`ScampiCallback`]).
 #[unsafe(no_mangle)]
-pub extern "C" fn scampi_connection_set_group(connection_id: i64, group_id: i64) -> i32 {
+pub extern "C" fn scampi_connection_set_group(
+    connection_id: i64,
+    group_id: i64,
+    callback: ScampiCallback,
+    ctx: *mut c_void,
+) -> *mut ScampiRequest {
     let group = if group_id < 0 { None } else { Some(group_id) };
-    match open_default_storage() {
-        Ok(storage) => match storage.set_group(connection_id, group) {
-            Ok(true) => 0,
-            _ => -1,
-        },
-        Err(_) => -1,
-    }
+    spawn_request(
+        callback,
+        ctx,
+        mutate(app_state(), move |conn| {
+            ops::set_group(conn, connection_id, group).map_err(db_error)
+        }),
+    )
 }
 
+/// Store (or clear, with NULL/empty `message`) the last connection error.
+/// `data`: `{"result": <changed: bool>, "snapshot"}`.
+///
+/// `message` is copied before returning. Async request: never-NULL handle,
+/// one callback on a runtime thread (see [`ScampiCallback`]).
 #[unsafe(no_mangle)]
 pub extern "C" fn scampi_connection_set_last_error(
     connection_id: i64,
     message: *const c_char,
-) -> i32 {
-    let message = match read_c_string(message, "message") {
-        Ok(value) => value,
-        Err(_) => return -1,
-    };
-    match open_default_storage() {
-        Ok(storage) => match storage.set_last_error(connection_id, message.as_deref()) {
-            Ok(true) => 0,
-            _ => -1,
-        },
-        Err(_) => -1,
-    }
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn scampi_group_create(name: *const c_char) -> *mut c_char {
-    ffi_guard(|| {
-        let name = read_c_string(name, "name")?.ok_or_else(|| "missing group name".to_owned())?;
-        let storage = open_default_storage()?;
-        let id = storage
-            .create_group(&name)
-            .map_err(|error| error.to_string())?;
-        Ok(IdDto { id })
+    callback: ScampiCallback,
+    ctx: *mut c_void,
+) -> *mut ScampiRequest {
+    let message = read_c_string(message, "message");
+    let state = app_state();
+    spawn_request(callback, ctx, async move {
+        let message = message?;
+        mutate(state, move |conn| {
+            ops::set_last_error(conn, connection_id, message.as_deref()).map_err(db_error)
+        })
+        .await
     })
 }
 
+/// Create a group. `data`: `{"result": {"id"}, "snapshot"}`.
+///
+/// `name` is copied before returning. Async request: never-NULL handle, one
+/// callback on a runtime thread (see [`ScampiCallback`]).
 #[unsafe(no_mangle)]
-pub extern "C" fn scampi_group_rename(group_id: i64, name: *const c_char) -> i32 {
-    let name = match read_c_string(name, "name") {
-        Ok(Some(value)) => value,
-        _ => return -1,
-    };
-    match open_default_storage() {
-        Ok(storage) => match storage.rename_group(group_id, &name) {
-            Ok(true) => 0,
-            _ => -1,
-        },
-        Err(_) => -1,
-    }
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn scampi_group_delete(group_id: i64) -> i32 {
-    match open_default_storage() {
-        Ok(storage) => match storage.delete_group(group_id) {
-            Ok(true) => 0,
-            _ => -1,
-        },
-        Err(_) => -1,
-    }
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn scampi_last_session_get() -> *mut c_char {
-    ffi_guard(|| {
-        let path = default_last_session_path()?;
-        if !path.is_file() {
-            return Ok(Vec::<i64>::new());
-        }
-        let text = std::fs::read_to_string(&path).map_err(|error| error.to_string())?;
-        let value: serde_json::Value =
-            serde_json::from_str(&text).map_err(|error| error.to_string())?;
-        let ids = value
-            .get("open_connections")
-            .and_then(|value| value.as_array())
-            .map(|items| {
-                items
-                    .iter()
-                    .filter_map(|item| item.as_i64())
-                    .collect::<Vec<_>>()
-            })
-            .unwrap_or_default();
-        Ok(ids)
+pub extern "C" fn scampi_group_create(
+    name: *const c_char,
+    callback: ScampiCallback,
+    ctx: *mut c_void,
+) -> *mut ScampiRequest {
+    let name = read_group_name(name);
+    let state = app_state();
+    spawn_request(callback, ctx, async move {
+        let name = name?;
+        mutate(state, move |conn| {
+            let id = ops::create_group(conn, &name).map_err(db_error)?;
+            Ok(IdDto { id })
+        })
+        .await
     })
 }
 
+/// Rename a group. `data`: `{"result": <changed: bool>, "snapshot"}`.
+///
+/// `name` is copied before returning. Async request: never-NULL handle, one
+/// callback on a runtime thread (see [`ScampiCallback`]).
 #[unsafe(no_mangle)]
-pub extern "C" fn scampi_last_session_save(ids_json: *const c_char) -> i32 {
-    let json = match read_c_string(ids_json, "ids_json") {
-        Ok(Some(value)) => value,
-        _ => return -1,
-    };
-    let ids: Vec<i64> = match serde_json::from_str(&json) {
-        Ok(value) => value,
-        Err(error) => {
-            log::warn!("invalid last-session JSON: {error}");
-            return -1;
-        }
-    };
-    let path = match default_last_session_path() {
-        Ok(path) => path,
-        Err(_) => return -1,
-    };
-    if let Some(parent) = path.parent()
-        && let Err(error) = std::fs::create_dir_all(parent)
-    {
-        log::warn!("last-session directory: {error}");
-        return -1;
+pub extern "C" fn scampi_group_rename(
+    group_id: i64,
+    name: *const c_char,
+    callback: ScampiCallback,
+    ctx: *mut c_void,
+) -> *mut ScampiRequest {
+    let name = read_group_name(name);
+    let state = app_state();
+    spawn_request(callback, ctx, async move {
+        let name = name?;
+        mutate(state, move |conn| {
+            ops::rename_group(conn, group_id, &name).map_err(db_error)
+        })
+        .await
+    })
+}
+
+/// Delete a group; its connections become ungrouped. `data`: `{"result":
+/// <deleted: bool>, "snapshot"}`.
+///
+/// Async request: never-NULL handle, one callback on a runtime thread (see
+/// [`ScampiCallback`]).
+#[unsafe(no_mangle)]
+pub extern "C" fn scampi_group_delete(
+    group_id: i64,
+    callback: ScampiCallback,
+    ctx: *mut c_void,
+) -> *mut ScampiRequest {
+    spawn_request(
+        callback,
+        ctx,
+        mutate(app_state(), move |conn| {
+            ops::delete_group(conn, group_id).map_err(db_error)
+        }),
+    )
+}
+
+fn read_group_name(name: *const c_char) -> Result<String, String> {
+    read_c_string(name, "name")?.ok_or_else(|| "missing group name".to_owned())
+}
+
+/// Connection ids open at the last exit (`data`: array of ids).
+///
+/// Async request: never-NULL handle, one callback on a runtime thread (see
+/// [`ScampiCallback`]).
+#[unsafe(no_mangle)]
+pub extern "C" fn scampi_last_session_get(
+    callback: ScampiCallback,
+    ctx: *mut c_void,
+) -> *mut ScampiRequest {
+    spawn_request(callback, ctx, blocking(read_last_session))
+}
+
+fn read_last_session() -> Result<Vec<i64>, String> {
+    let path = default_last_session_path()?;
+    if !path.is_file() {
+        return Ok(Vec::new());
+    }
+    let text = std::fs::read_to_string(&path).map_err(|error| error.to_string())?;
+    let value: serde_json::Value =
+        serde_json::from_str(&text).map_err(|error| error.to_string())?;
+    let ids = value
+        .get("open_connections")
+        .and_then(|value| value.as_array())
+        .map(|items| {
+            items
+                .iter()
+                .filter_map(|item| item.as_i64())
+                .collect::<Vec<_>>()
+        })
+        .unwrap_or_default();
+    Ok(ids)
+}
+
+/// Save the open connection ids (`ids_json`: JSON array). `data`: `true`.
+///
+/// `ids_json` is copied before returning. Async request: never-NULL handle,
+/// one callback on a runtime thread (see [`ScampiCallback`]).
+#[unsafe(no_mangle)]
+pub extern "C" fn scampi_last_session_save(
+    ids_json: *const c_char,
+    callback: ScampiCallback,
+    ctx: *mut c_void,
+) -> *mut ScampiRequest {
+    let json = read_c_string(ids_json, "ids_json");
+    spawn_request(callback, ctx, async move {
+        let json = json?.ok_or_else(|| "missing ids JSON".to_owned())?;
+        blocking(move || write_last_session(&json)).await
+    })
+}
+
+fn write_last_session(json: &str) -> Result<bool, String> {
+    let ids: Vec<i64> = serde_json::from_str(json).map_err(|error| {
+        log::warn!("invalid last-session JSON: {error}");
+        format!("invalid last-session JSON: {error}")
+    })?;
+    let path = default_last_session_path()?;
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent).map_err(|error| {
+            log::warn!("last-session directory: {error}");
+            error.to_string()
+        })?;
     }
     let payload = serde_json::json!({ "open_connections": ids });
-    match std::fs::write(
+    std::fs::write(
         &path,
         serde_json::to_string_pretty(&payload).unwrap_or_default(),
-    ) {
-        Ok(()) => {
-            #[cfg(unix)]
-            {
-                use std::os::unix::fs::PermissionsExt;
-                if let Ok(metadata) = std::fs::metadata(&path) {
-                    let mut permissions = metadata.permissions();
-                    permissions.set_mode(0o600);
-                    let _ = std::fs::set_permissions(&path, permissions);
-                }
-            }
-            0
-        }
-        Err(error) => {
-            log::warn!("last-session save: {error}");
-            -1
+    )
+    .map_err(|error| {
+        log::warn!("last-session save: {error}");
+        error.to_string()
+    })?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        if let Ok(metadata) = std::fs::metadata(&path) {
+            let mut permissions = metadata.permissions();
+            permissions.set_mode(0o600);
+            let _ = std::fs::set_permissions(&path, permissions);
         }
     }
+    Ok(true)
 }
 
+/// Export every connection, group and tag (`data`: the export JSON text).
+///
+/// Async request: never-NULL handle, one callback on a runtime thread (see
+/// [`ScampiCallback`]).
 #[unsafe(no_mangle)]
-pub extern "C" fn scampi_export_json() -> *mut c_char {
-    ffi_guard(|| {
-        let storage = open_default_storage()?;
-        let connections = storage
-            .list_connections()
-            .map_err(|error| error.to_string())?;
-        let groups = storage.list_groups().map_err(|error| error.to_string())?;
-        let tags = storage.list_tags().map_err(|error| error.to_string())?;
-        let export = ExportDto {
-            format: "scampi-export",
-            version: 1,
-            connections: &connections,
-            groups: &groups,
-            tags: &tags,
-        };
-        serde_json::to_string_pretty(&export).map_err(|error| error.to_string())
+pub extern "C" fn scampi_export_json(
+    callback: ScampiCallback,
+    ctx: *mut c_void,
+) -> *mut ScampiRequest {
+    spawn_request(
+        callback,
+        ctx,
+        with_db(app_state(), |conn, _| {
+            let data = ops::export_all(conn).map_err(db_error)?;
+            let export = ExportDto {
+                format: "scampi-export",
+                version: 1,
+                connections: &data.connections,
+                groups: &data.groups,
+                tags: &data.tags,
+            };
+            serde_json::to_string_pretty(&export).map_err(|error| error.to_string())
+        }),
+    )
+}
+
+/// Import connections (and groups) from export JSON or a plain connection
+/// array, skipping duplicates. `data`: `{"result": {"connections", "groups",
+/// "skipped"}, "snapshot"}`.
+///
+/// `json` is copied before returning. Async request: never-NULL handle, one
+/// callback on a runtime thread (see [`ScampiCallback`]).
+#[unsafe(no_mangle)]
+pub extern "C" fn scampi_import_json(
+    json: *const c_char,
+    callback: ScampiCallback,
+    ctx: *mut c_void,
+) -> *mut ScampiRequest {
+    let json = read_c_string(json, "json");
+    let state = app_state();
+    spawn_request(callback, ctx, async move {
+        let json = json?.ok_or_else(|| "JSON vuoto".to_owned())?;
+        let payload = parse_import_payload(&json)?;
+        mutate(state, move |conn| import_payload(conn, payload)).await
     })
 }
 
-#[unsafe(no_mangle)]
-pub extern "C" fn scampi_import_json(json: *const c_char) -> *mut c_char {
-    ffi_guard(|| {
-        let json = read_c_string(json, "json")?.ok_or_else(|| "JSON vuoto".to_owned())?;
-        let value: serde_json::Value =
-            serde_json::from_str(&json).map_err(|error| format!("JSON non valido: {error}"))?;
-        let payload: ImportPayload = if value.is_array() {
-            ImportPayload {
-                connections: serde_json::from_value(value)
-                    .map_err(|error| format!("JSON non valido: {error}"))?,
-                groups: Vec::new(),
-            }
-        } else {
-            serde_json::from_value(value).map_err(|error| format!("JSON non valido: {error}"))?
-        };
-        let storage = open_default_storage()?;
-        let mut groups = storage.list_groups().map_err(|error| error.to_string())?;
-        let existing = storage
-            .list_connections()
-            .map_err(|error| error.to_string())?;
-        let mut group_count = 0usize;
-        let mut group_map = std::collections::HashMap::new();
-        for group in &payload.groups {
-            let name = group.name.trim();
-            if name.is_empty() {
-                continue;
-            }
-            let id = group_id_by_name(&storage, &mut groups, name, &mut group_count)?;
-            if let Some(exported_id) = group.id {
-                group_map.insert(exported_id, id);
-            }
-        }
-
-        let mut seen: std::collections::HashSet<(String, i64, String, String)> = existing
-            .iter()
-            .map(|connection| {
-                (
-                    connection.host.clone(),
-                    connection.port,
-                    connection.username.clone(),
-                    connection.name.clone(),
-                )
-            })
-            .collect();
-        let mut imported = 0usize;
-        let mut skipped = 0usize;
-        for mut input in payload.connections {
-            input.group = input.group.and_then(|id| group_map.get(&id).copied());
-            let identity = (
-                input.host.clone(),
-                input.port,
-                input.username.clone(),
-                input.name.clone(),
-            );
-            if input.name.trim().is_empty() || input.host.trim().is_empty() {
-                skipped += 1;
-                continue;
-            }
-            if !seen.insert(identity) {
-                skipped += 1;
-                continue;
-            }
-            storage
-                .create_connection(&input)
-                .map_err(|error| error.to_string())?;
-            imported += 1;
-        }
-        Ok(ImportResult {
-            connections: imported,
-            groups: group_count,
-            skipped,
+fn parse_import_payload(json: &str) -> Result<ImportPayload, String> {
+    let value: serde_json::Value =
+        serde_json::from_str(json).map_err(|error| format!("JSON non valido: {error}"))?;
+    if value.is_array() {
+        Ok(ImportPayload {
+            connections: serde_json::from_value(value)
+                .map_err(|error| format!("JSON non valido: {error}"))?,
+            groups: Vec::new(),
         })
+    } else {
+        serde_json::from_value(value).map_err(|error| format!("JSON non valido: {error}"))
+    }
+}
+
+fn import_payload(conn: &SqliteConnection, payload: ImportPayload) -> Result<ImportResult, String> {
+    let mut groups = ops::list_groups(conn).map_err(db_error)?;
+    let existing = ops::list_connections(conn).map_err(db_error)?;
+    let mut group_count = 0usize;
+    let mut group_map = std::collections::HashMap::new();
+    for group in &payload.groups {
+        let name = group.name.trim();
+        if name.is_empty() {
+            continue;
+        }
+        let id = group_id_by_name(conn, &mut groups, name, &mut group_count)?;
+        if let Some(exported_id) = group.id {
+            group_map.insert(exported_id, id);
+        }
+    }
+
+    let mut seen: std::collections::HashSet<(String, i64, String, String)> = existing
+        .iter()
+        .map(|connection| {
+            (
+                connection.host.clone(),
+                connection.port,
+                connection.username.clone(),
+                connection.name.clone(),
+            )
+        })
+        .collect();
+    let mut imported = 0usize;
+    let mut skipped = 0usize;
+    for mut input in payload.connections {
+        input.group = input.group.and_then(|id| group_map.get(&id).copied());
+        let identity = (
+            input.host.clone(),
+            input.port,
+            input.username.clone(),
+            input.name.clone(),
+        );
+        if input.name.trim().is_empty() || input.host.trim().is_empty() {
+            skipped += 1;
+            continue;
+        }
+        if !seen.insert(identity) {
+            skipped += 1;
+            continue;
+        }
+        ops::create_connection(conn, &input).map_err(db_error)?;
+        imported += 1;
+    }
+    Ok(ImportResult {
+        connections: imported,
+        groups: group_count,
+        skipped,
     })
 }
 
 /// Existing group with `name`, or a new one (counted in `created`).
 fn group_id_by_name(
-    storage: &Storage,
+    conn: &SqliteConnection,
     groups: &mut Vec<Group>,
     name: &str,
     created: &mut usize,
@@ -849,9 +1107,7 @@ fn group_id_by_name(
     if let Some(existing) = groups.iter().find(|candidate| candidate.name == name) {
         return Ok(existing.id);
     }
-    let id = storage
-        .create_group(name)
-        .map_err(|error| error.to_string())?;
+    let id = ops::create_group(conn, name).map_err(db_error)?;
     groups.push(Group {
         id,
         name: name.to_owned(),
@@ -926,11 +1182,27 @@ pub extern "C" fn scampi_import_xpipe(
             .map_err(|error| format!("Client RDP non valido: {error}"))?;
         let vault = read_vault(Path::new(&dir), client).map_err(|error| error.to_string())?;
 
-        let storage = open_default_storage()?;
-        let mut groups = storage.list_groups().map_err(|error| error.to_string())?;
-        let mut known: std::collections::HashMap<(String, i64, String, String), i64> = storage
-            .list_connections()
-            .map_err(|error| error.to_string())?
+        // Transitional (Phase 3 makes this async): blocks the calling Qt
+        // thread while one pooled connection runs the whole import.
+        let state = require_state(app_state())?;
+        block_on(
+            state
+                .storage
+                .interact(move |conn| import_xpipe_vault(conn, vault, client)),
+        )?
+        .map_err(db_error)?
+    })
+}
+
+fn import_xpipe_vault(
+    conn: &SqliteConnection,
+    vault: scampi_xpipe::XpipeVault,
+    client: RdpClient,
+) -> Result<XpipeImportResult, String> {
+    let mut groups = ops::list_groups(conn).map_err(db_error)?;
+    let mut known: std::collections::HashMap<(String, i64, String, String), i64> =
+        ops::list_connections(conn)
+            .map_err(db_error)?
             .into_iter()
             .map(|connection| {
                 (
@@ -944,101 +1216,87 @@ pub extern "C" fn scampi_import_xpipe(
                 )
             })
             .collect();
-        let mut result = XpipeImportResult {
-            unsupported: vault.unsupported.values().sum(),
-            ..XpipeImportResult::default()
-        };
-        // XPipe uuid -> Scampi id, including already-present duplicates, so
-        // gateways resolve on re-import too.
-        let mut ids = std::collections::HashMap::new();
-        let mut gateways = Vec::new();
-        for connection in vault.connections {
-            let mut input = connection.input;
-            let identity = (
-                input.host.clone(),
-                input.port,
-                input.username.clone(),
-                input.name.clone(),
-            );
-            if let Some(&existing) = known.get(&identity) {
-                ids.insert(connection.uuid, existing);
-                result.skipped += 1;
-                continue;
-            }
-            if let Some(name) = &connection.group {
-                input.group = Some(group_id_by_name(
-                    &storage,
-                    &mut groups,
-                    name,
-                    &mut result.groups,
-                )?);
-            }
-            let id = storage
-                .create_connection(&input)
-                .map_err(|error| error.to_string())?;
-            known.insert(identity, id);
-            ids.insert(connection.uuid, id);
-            for tag in &connection.tags {
-                let tag_id = storage
-                    .get_or_create_tag(tag, "#89b4fa")
-                    .map_err(|error| error.to_string())?;
-                storage
-                    .add_tag_to_connection(id, tag_id)
-                    .map_err(|error| error.to_string())?;
-            }
-            if let Some(password) = &connection.password
-                && !CredentialManager::set_password(id, password)
-            {
-                result.credentials_failed += 1;
-            }
-            if let (Some(key_path), Some(passphrase)) =
-                (&input.key_path, &connection.key_passphrase)
-                && !CredentialManager::set_passphrase(key_path, passphrase)
-            {
-                result.credentials_failed += 1;
-            }
-            match connection.gateway {
-                Some(gateway) => gateways.push((id, input, gateway, connection.review_marks)),
-                None => {
-                    if !connection.review_marks.is_empty() {
-                        storage
-                            .set_review_marks(id, &connection.review_marks)
-                            .map_err(|error| error.to_string())?;
-                        result.review += 1;
-                    }
+    let mut result = XpipeImportResult {
+        unsupported: vault.unsupported.values().sum(),
+        ..XpipeImportResult::default()
+    };
+    // XPipe uuid -> Scampi id, including already-present duplicates, so
+    // gateways resolve on re-import too.
+    let mut ids = std::collections::HashMap::new();
+    let mut gateways = Vec::new();
+    for connection in vault.connections {
+        let mut input = connection.input;
+        let identity = (
+            input.host.clone(),
+            input.port,
+            input.username.clone(),
+            input.name.clone(),
+        );
+        if let Some(&existing) = known.get(&identity) {
+            ids.insert(connection.uuid, existing);
+            result.skipped += 1;
+            continue;
+        }
+        if let Some(name) = &connection.group {
+            input.group = Some(group_id_by_name(
+                conn,
+                &mut groups,
+                name,
+                &mut result.groups,
+            )?);
+        }
+        let id = ops::create_connection(conn, &input).map_err(db_error)?;
+        known.insert(identity, id);
+        ids.insert(connection.uuid, id);
+        for tag in &connection.tags {
+            let tag_id = ops::get_or_create_tag(conn, tag, "#89b4fa").map_err(db_error)?;
+            ops::add_tag_to_connection(conn, id, tag_id).map_err(db_error)?;
+        }
+        if let Some(password) = &connection.password
+            && !CredentialManager::set_password(id, password)
+        {
+            result.credentials_failed += 1;
+        }
+        if let (Some(key_path), Some(passphrase)) = (&input.key_path, &connection.key_passphrase)
+            && !CredentialManager::set_passphrase(key_path, passphrase)
+        {
+            result.credentials_failed += 1;
+        }
+        match connection.gateway {
+            Some(gateway) => gateways.push((id, input, gateway, connection.review_marks)),
+            None => {
+                if !connection.review_marks.is_empty() {
+                    ops::set_review_marks(conn, id, &connection.review_marks).map_err(db_error)?;
+                    result.review += 1;
                 }
             }
-            result.connections += 1;
         }
-        for (id, mut input, gateway, mut marks) in gateways {
-            if let Some(&jump_host_id) = ids.get(&gateway) {
-                input.jump_host_id = Some(jump_host_id);
-                storage
-                    .update_connection(id, &input)
-                    .map_err(|error| error.to_string())?;
-            } else {
-                marks.push(ReviewMark {
-                    field: "jump_host_id".to_owned(),
-                    reason: "il jump host di XPipe non è stato importato".to_owned(),
-                });
-            }
-            if !marks.is_empty() {
-                storage
-                    .set_review_marks(id, &marks)
-                    .map_err(|error| error.to_string())?;
-                result.review += 1;
-            }
+        result.connections += 1;
+    }
+    for (id, mut input, gateway, mut marks) in gateways {
+        if let Some(&jump_host_id) = ids.get(&gateway) {
+            input.jump_host_id = Some(jump_host_id);
+            ops::update_connection(conn, id, &input).map_err(db_error)?;
+        } else {
+            marks.push(ReviewMark {
+                field: "jump_host_id".to_owned(),
+                reason: "il jump host di XPipe non è stato importato".to_owned(),
+            });
         }
-        log::info!(
-            "Import XPipe ({client:?}): {} connessioni, {} gruppi, {} saltate, {} non supportate, {} da verificare",
-            result.connections,
-            result.groups,
-            result.skipped,
-            result.unsupported,
-            result.review
-        );
-        Ok(result)
-    })
+        if !marks.is_empty() {
+            ops::set_review_marks(conn, id, &marks).map_err(db_error)?;
+            result.review += 1;
+        }
+    }
+    log::info!(
+        "Import XPipe ({client:?}): {} connessioni, {} gruppi, {} saltate, {} non supportate, {} da verificare",
+        result.connections,
+        result.groups,
+        result.skipped,
+        result.unsupported,
+        result.review
+    );
+    Ok(result)
 }
 
 fn managed_keys() -> Result<Vec<String>, String> {
@@ -1385,8 +1643,9 @@ pub extern "C" fn scampi_bitwarden_sync(
             method.as_deref(),
             code.as_deref(),
         )?;
-        let storage = open_default_storage()?;
-        sync_connections(&client, &storage)
+        // Transitional (Phase 3): blocks the calling (non-runtime) thread.
+        let state = require_state(app_state())?;
+        block_on(sync_connections(&client, &state.storage))?
     })
 }
 
@@ -1402,8 +1661,8 @@ struct AutoSyncDto {
 #[unsafe(no_mangle)]
 pub extern "C" fn scampi_bitwarden_auto_sync() -> *mut c_char {
     ffi_guard(|| {
-        let storage = open_default_storage()?;
-        match bitwarden_auto_sync(&storage)? {
+        let state = require_state(app_state())?;
+        match block_on(bitwarden_auto_sync(&state.storage))?? {
             Some(report) => Ok(AutoSyncDto {
                 synced: true,
                 pushed: report.pushed,
@@ -1430,9 +1689,9 @@ struct DeleteRemoteDto {
 #[unsafe(no_mangle)]
 pub extern "C" fn scampi_bitwarden_delete_connection(id: i64) -> *mut c_char {
     ffi_guard(|| {
-        let storage = open_default_storage()?;
+        let state = require_state(app_state())?;
         Ok(DeleteRemoteDto {
-            deleted: bitwarden_delete_remote_connection(&storage, id)?,
+            deleted: block_on(bitwarden_delete_remote_connection(&state.storage, id))??,
         })
     })
 }
@@ -1759,17 +2018,18 @@ pub extern "C" fn scampi_ssh_record_host_fingerprint(
     let Some(fingerprint) = key.as_ref().and_then(host_key_fingerprint) else {
         return 0;
     };
-    let result = open_default_storage().and_then(|storage| {
-        let current = storage
-            .get_connection(connection_id)
-            .map_err(|error| error.to_string())?
-            .and_then(|connection| connection.host_fingerprint);
-        if current.as_deref() == Some(fingerprint.as_str()) {
-            return Ok(false);
-        }
-        storage
-            .set_host_fingerprint(connection_id, &fingerprint)
-            .map_err(|error| error.to_string())
+    // Transitional (Phase 4): blocks the calling Qt thread on the pool.
+    let result = require_state(app_state()).and_then(|state| {
+        block_on(state.storage.interact(move |conn| {
+            let current = ops::get_connection(conn, connection_id)?
+                .and_then(|connection| connection.host_fingerprint);
+            if current.as_deref() == Some(fingerprint.as_str()) {
+                return Ok(false);
+            }
+            ops::set_host_fingerprint(conn, connection_id, &fingerprint)
+        }))?
+        .and_then(|result| result)
+        .map_err(db_error)
     });
     match result {
         Ok(true) => 1,
