@@ -62,8 +62,7 @@ Source: Remmona commit `72792bd` (`perf(startup)`), assessed 2026-11-19.
 
 Connection count: 5 (`scampi-cli list`), no repeated `(host, port, type)`;
 synthetic DB: 60 connections / 15 groups. Build: `just build` (Debug, the
-binary `just run` starts). Instrumentation: `startup-perf-timing.patch`
-(`git apply` it to repeat the measurements; never commit it applied).
+binary `just run` starts)
 
 Offscreen (`--smoke-test`, agent), duration of each step in ms, median of 7
 (cold: 3; cold = `POSIX_FADV_DONTNEED` on the binary, its `ldd` libraries and

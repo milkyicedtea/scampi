@@ -39,10 +39,7 @@ gated on Phase 0 numbers.
 - [ ] Developer: the same checkpoints on the real Wayland session (agents must
       not start the app on a display; see AGENTS.md), with the real DB
       (`scampi-cli list` for the count).
-- [x] Record everything in `startup-perf-progress.md`, then remove the
-      instrumentation; it must not ship. Kept as
-      `startup-perf-timing.patch` (applies to the final code) for the
-      developer step above.
+- [x] Record everything in `startup-perf-progress.md`
 
 Acceptance: the table shows the per-step split of the constructor, the
 `rebuild()`/`setReachability()` costs, and the real-display show → first-paint
