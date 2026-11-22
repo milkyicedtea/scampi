@@ -1038,10 +1038,14 @@ void MainWindow::disconnectCurrent() {
         closeTab(index);
         return;
     }
+    const qint64 id = terminal->connectionId();
     endSessionDependents(terminal->sshHandle());
     ScampiSsh *parent = terminal->parentSession();
     m_tabs->removeTab(index);
     terminal->deleteLater();
+    if (!hasConnectedSession(id)) {
+        m_sidebar->setConnectionStatus(id, false);
+    }
     closeUnusedSftpOwner(parent);
     refreshDashboardSessions();
 }
@@ -1052,10 +1056,12 @@ void MainWindow::closeTab(const int index) {
     }
     QWidget *widget = m_tabs->widget(index);
     ScampiSsh *ownerSession = nullptr;
+    qint64 closedConnection = -1;
     if (auto *terminal = qobject_cast<TerminalTab *>(widget)) {
         if (demoteTerminalToSftp(terminal)) {
             return;
         }
+        closedConnection = terminal->connectionId();
         ownerSession = terminal->parentSession();
         endSessionDependents(terminal->sshHandle());
     } else if (const auto *browser = qobject_cast<SftpBrowserWidget *>(widget)) {
@@ -1067,6 +1073,9 @@ void MainWindow::closeTab(const int index) {
     }
     m_tabs->removeTab(index);
     widget->deleteLater();
+    if (closedConnection > 0 && !hasConnectedSession(closedConnection)) {
+        m_sidebar->setConnectionStatus(closedConnection, false);
+    }
     closeUnusedSftpOwner(ownerSession);
     refreshDashboardSessions();
 }
@@ -2285,6 +2294,12 @@ void MainWindow::syncDashboardReachability() const {
 }
 
 void MainWindow::markConnectionReachability(const qint64 id, const Reachability status) {
+    if (status == Reachability::Unreachable && !hasConnectedSession(id)) {
+        // A tab closed while connected used to leave this flag behind. It
+        // overrides reachability in the badge and in the dashboard, so the
+        // failed attempt must drop it before the red update.
+        m_sidebar->setConnectionStatus(id, false);
+    }
     m_sidebar->setReachability({ReachabilityEvent{.id = id, .status = status}});
     syncDashboardReachability();
 }
