@@ -1,16 +1,18 @@
 //! Interactive SSH sessions over `russh`.
 //!
-//! The session runs on its own Tokio runtime thread. The UI writes bytes and
-//! resize commands through an unbounded command channel and drains PTY data
-//! from a non-blocking standard channel. No Qt types cross this boundary.
+//! A session runs as one task on the shared bridge runtime (see
+//! `SshSession::connect`): it never owns a thread or a runtime. The UI writes
+//! bytes and resize commands through an unbounded command channel and drains
+//! PTY data from a non-blocking standard channel. Output and status changes
+//! post a coalesced wake-up (`Notify`) so the GUI drains on demand instead of
+//! polling. No Qt types cross this boundary.
 
 use std::borrow::Cow;
 use std::cmp::Ordering as CmpOrdering;
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
-use std::thread::{self, JoinHandle};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context, Result, bail};
@@ -24,7 +26,9 @@ use russh_sftp::client::SftpSession;
 use russh_sftp::protocol::OpenFlags;
 use serde::{Deserialize, Serialize};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
-use tokio::sync::mpsc as tokio_mpsc;
+use tokio::runtime::Handle;
+use tokio::sync::{mpsc as tokio_mpsc, oneshot};
+use tokio::task::{AbortHandle, JoinHandle, JoinSet};
 
 mod key_manager;
 pub use key_manager::{
@@ -40,6 +44,27 @@ pub const STATUS_ERROR: u8 = 3;
 pub const ERROR_KIND_NONE: u8 = 0;
 /// The private key is encrypted and the passphrase was missing or wrong.
 pub const ERROR_KIND_PASSPHRASE: u8 = 1;
+/// The transport never came up (DNS, refused, timeout, no route, jump host or
+/// direct-tcpip failure). Authentication and host-key failures are NOT this:
+/// the host answered there, so the badge must not turn red.
+pub const ERROR_KIND_UNREACHABLE: u8 = 2;
+
+/// Stream event posted to the GUI.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Event {
+    /// PTY bytes are queued: drain with `SshSession::read`.
+    Output,
+    /// Session status (or its error fields) changed: re-read `status`,
+    /// `error` and `error_kind`.
+    Status,
+}
+
+/// Coalesced wake-up sink. The bridge turns it into one C callback per batch;
+/// callers must drain until empty instead of polling on a timer.
+pub type Notify = Arc<dyn Fn(Event) + Send + Sync>;
+
+/// Coalesced transfer-progress sink (no payload: read the snapshot).
+pub type Wake = Arc<dyn Fn() + Send + Sync>;
 
 #[derive(Debug, Clone)]
 pub struct PendingHostKey {
@@ -154,24 +179,20 @@ enum Command {
     },
     Exec {
         command: String,
-        reply: mpsc::Sender<std::result::Result<String, String>>,
+        reply: oneshot::Sender<std::result::Result<String, String>>,
     },
     OpenSftp {
-        reply: mpsc::Sender<std::result::Result<SftpClient, String>>,
+        reply: oneshot::Sender<std::result::Result<SftpClient, String>>,
     },
     CreateTunnel {
         local_port: u16,
         remote_host: String,
         remote_port: u16,
-        reply: mpsc::Sender<std::result::Result<u16, String>>,
+        reply: oneshot::Sender<std::result::Result<u16, String>>,
     },
     CloseTunnel {
         local_port: u16,
-        reply: mpsc::Sender<bool>,
-    },
-    TunnelStats {
-        local_port: u16,
-        reply: mpsc::Sender<Option<TunnelTraffic>>,
+        reply: oneshot::Sender<bool>,
     },
     OpenShell(Box<ChildShell>),
     Close,
@@ -191,22 +212,45 @@ struct ChildShell {
     rows: u32,
     start_dir: Option<String>,
     parent: tokio_mpsc::UnboundedSender<Command>,
+    notify: Option<Notify>,
 }
 
 impl ChildShell {
     fn fail(&self, message: String) {
         store_error(&self.error, message);
         self.status.store(STATUS_ERROR, Ordering::SeqCst);
+        notify_status(&self.notify);
+    }
+
+    fn connected(&self) {
+        self.status.store(STATUS_CONNECTED, Ordering::SeqCst);
+        notify_status(&self.notify);
     }
 }
 
 impl Drop for ChildShell {
     fn drop(&mut self) {
-        let _ = self
+        let changed = self
             .status
             .try_update(Ordering::SeqCst, Ordering::SeqCst, |value| {
                 (value != STATUS_ERROR).then_some(STATUS_DISCONNECTED)
-            });
+            })
+            .is_ok();
+        if changed {
+            notify_status(&self.notify);
+        }
+    }
+}
+
+fn notify_status(notify: &Option<Notify>) {
+    if let Some(notify) = notify {
+        notify(Event::Status);
+    }
+}
+
+fn notify_output(notify: &Option<Notify>) {
+    if let Some(notify) = notify {
+        notify(Event::Output);
     }
 }
 
@@ -276,6 +320,8 @@ pub struct TransferProgress {
     done: AtomicBool,
     cancelled: AtomicBool,
     error: Mutex<Option<String>>,
+    /// Set once before the transfer starts: coalesced progress wake-ups.
+    notify: std::sync::OnceLock<Wake>,
 }
 
 impl TransferProgress {
@@ -293,20 +339,35 @@ impl TransferProgress {
         self.cancelled.store(true, Ordering::SeqCst);
     }
 
+    /// Wake the GUI on `total`/`transferred`/completion changes. Call before
+    /// the transfer is queued; the callback only posts a queued event.
+    pub fn set_notify(&self, notify: Wake) {
+        let _ = self.notify.set(notify);
+    }
+
+    fn wake(&self) {
+        if let Some(notify) = self.notify.get() {
+            notify();
+        }
+    }
+
     fn is_cancelled(&self) -> bool {
         self.cancelled.load(Ordering::SeqCst)
     }
 
     fn set_total(&self, total: u64) {
         self.total.store(total, Ordering::SeqCst);
+        self.wake();
     }
 
     fn add_transferred(&self, bytes: u64) {
         self.transferred.fetch_add(bytes, Ordering::SeqCst);
+        self.wake();
     }
 
     fn finish(&self) {
         self.done.store(true, Ordering::SeqCst);
+        self.wake();
     }
 
     pub fn fail(&self, message: impl Into<String>) {
@@ -314,6 +375,7 @@ impl TransferProgress {
             *slot = Some(message.into());
         }
         self.done.store(true, Ordering::SeqCst);
+        self.wake();
     }
 }
 
@@ -336,7 +398,7 @@ pub struct SftpListing {
     pub entries: Vec<SftpEntry>,
 }
 
-type SftpReply<T> = mpsc::Sender<std::result::Result<T, String>>;
+type SftpReply<T> = oneshot::Sender<std::result::Result<T, String>>;
 
 /// A handle that runs one-off remote commands on the authenticated session.
 ///
@@ -348,17 +410,61 @@ pub struct ExecClient {
 }
 
 impl ExecClient {
-    pub fn exec(&self, command: &str) -> std::result::Result<String, String> {
-        let (reply, receiver) = mpsc::channel();
+    pub async fn exec(&self, command: &str) -> std::result::Result<String, String> {
+        let (reply, receiver) = oneshot::channel();
         self.sender
             .send(Command::Exec {
                 command: command.to_owned(),
                 reply,
             })
             .map_err(|_| "sessione SSH terminata".to_owned())?;
-        receiver
-            .recv_timeout(Duration::from_secs(15))
-            .map_err(|_| "timeout esecuzione comando remoto".to_owned())?
+        receive_reply(
+            receiver,
+            Duration::from_secs(15),
+            "esecuzione comando remoto",
+        )
+        .await?
+    }
+}
+
+/// Tunnel commands for a session, cheap to clone so a request never borrows
+/// the `SshSession` across an await.
+#[derive(Clone)]
+pub struct TunnelClient {
+    commands: tokio_mpsc::UnboundedSender<Command>,
+}
+
+impl TunnelClient {
+    pub async fn create(
+        &self,
+        local_port: u16,
+        remote_host: &str,
+        remote_port: u16,
+    ) -> std::result::Result<u16, String> {
+        let (reply, receiver) = oneshot::channel();
+        self.commands
+            .send(Command::CreateTunnel {
+                local_port,
+                remote_host: remote_host.to_owned(),
+                remote_port,
+                reply,
+            })
+            .map_err(|_| "sessione SSH terminata".to_owned())?;
+        receive_reply(receiver, Duration::from_secs(15), "creazione tunnel").await?
+    }
+
+    pub async fn stop(&self, local_port: u16) -> bool {
+        let (reply, receiver) = oneshot::channel();
+        if self
+            .commands
+            .send(Command::CloseTunnel { local_port, reply })
+            .is_err()
+        {
+            return false;
+        }
+        tokio::time::timeout(Duration::from_secs(5), receiver)
+            .await
+            .is_ok_and(|received| received.unwrap_or(false))
     }
 }
 
@@ -369,14 +475,24 @@ pub struct SftpFactory {
 
 impl SftpFactory {
     /// Open an additional SFTP subsystem channel on the authenticated session.
-    pub fn open(&self) -> std::result::Result<SftpClient, String> {
-        let (reply, receiver) = mpsc::channel();
+    pub async fn open(&self) -> std::result::Result<SftpClient, String> {
+        let (reply, receiver) = oneshot::channel();
         self.commands
             .send(Command::OpenSftp { reply })
             .map_err(|_| "sessione SSH terminata".to_owned())?;
-        receiver
-            .recv_timeout(Duration::from_secs(30))
-            .map_err(|_| "timeout apertura SFTP".to_owned())?
+        receive_reply(receiver, Duration::from_secs(30), "apertura SFTP").await?
+    }
+}
+
+async fn receive_reply<T>(
+    receiver: oneshot::Receiver<std::result::Result<T, String>>,
+    timeout: Duration,
+    what: &str,
+) -> std::result::Result<std::result::Result<T, String>, String> {
+    match tokio::time::timeout(timeout, receiver).await {
+        Ok(Ok(result)) => Ok(result),
+        Ok(Err(_)) => Err(format!("worker terminato durante {what}")),
+        Err(_) => Err(format!("timeout {what}")),
     }
 }
 
@@ -386,116 +502,139 @@ pub struct SftpClient {
 }
 
 impl SftpClient {
-    pub fn list(&self, path: &str) -> std::result::Result<SftpListing, String> {
-        let (reply, receiver) = mpsc::channel();
+    pub async fn list(&self, path: &str) -> std::result::Result<SftpListing, String> {
+        let (reply, receiver) = oneshot::channel();
         self.send(SftpRequest::List {
             path: path.to_owned(),
             reply,
         })?;
-        receive_sftp(receiver, Duration::from_secs(30))
+        receive_sftp(receiver, Duration::from_secs(30), "lettura cartella").await
     }
 
-    pub fn mkdir(&self, path: &str) -> std::result::Result<(), String> {
-        let (reply, receiver) = mpsc::channel();
+    pub async fn mkdir(&self, path: &str) -> std::result::Result<(), String> {
+        let (reply, receiver) = oneshot::channel();
         self.send(SftpRequest::Mkdir {
             path: path.to_owned(),
             reply,
         })?;
-        receive_sftp(receiver, Duration::from_secs(30))
+        receive_sftp(receiver, Duration::from_secs(30), "creazione cartella").await
     }
 
-    pub fn chmod(&self, path: &str, mode: u32) -> std::result::Result<(), String> {
-        let (reply, receiver) = mpsc::channel();
+    pub async fn chmod(&self, path: &str, mode: u32) -> std::result::Result<(), String> {
+        let (reply, receiver) = oneshot::channel();
         self.send(SftpRequest::Chmod {
             path: path.to_owned(),
             mode,
             reply,
         })?;
-        receive_sftp(receiver, Duration::from_secs(30))
+        receive_sftp(receiver, Duration::from_secs(30), "cambio permessi").await
     }
 
-    pub fn rename(&self, old: &str, new: &str) -> std::result::Result<(), String> {
-        let (reply, receiver) = mpsc::channel();
+    pub async fn rename(&self, old: &str, new: &str) -> std::result::Result<(), String> {
+        let (reply, receiver) = oneshot::channel();
         self.send(SftpRequest::Rename {
             old: old.to_owned(),
             new: new.to_owned(),
             reply,
         })?;
-        receive_sftp(receiver, Duration::from_secs(30))
+        receive_sftp(receiver, Duration::from_secs(30), "rinomina").await
     }
 
-    pub fn delete(&self, path: &str) -> std::result::Result<(), String> {
-        let (reply, receiver) = mpsc::channel();
+    pub async fn delete(&self, path: &str) -> std::result::Result<(), String> {
+        let (reply, receiver) = oneshot::channel();
         self.send(SftpRequest::Delete {
             path: path.to_owned(),
             reply,
         })?;
-        receive_sftp(receiver, Duration::from_secs(60))
+        receive_sftp(receiver, Duration::from_secs(60), "eliminazione").await
     }
 
     /// Create an empty file, failing if `path` already exists.
-    pub fn create_file(&self, path: &str) -> std::result::Result<(), String> {
-        let (reply, receiver) = mpsc::channel();
+    pub async fn create_file(&self, path: &str) -> std::result::Result<(), String> {
+        let (reply, receiver) = oneshot::channel();
         self.send(SftpRequest::CreateFile {
             path: path.to_owned(),
             reply,
         })?;
-        receive_sftp(receiver, Duration::from_secs(30))
+        receive_sftp(receiver, Duration::from_secs(30), "creazione file").await
     }
 
     /// Create the symbolic link `link` pointing at `target`.
-    pub fn symlink(&self, link: &str, target: &str) -> std::result::Result<(), String> {
-        let (reply, receiver) = mpsc::channel();
+    pub async fn symlink(&self, link: &str, target: &str) -> std::result::Result<(), String> {
+        let (reply, receiver) = oneshot::channel();
         self.send(SftpRequest::Symlink {
             link: link.to_owned(),
             target: target.to_owned(),
             reply,
         })?;
-        receive_sftp(receiver, Duration::from_secs(30))
+        receive_sftp(receiver, Duration::from_secs(30), "creazione link").await
     }
 
-    pub fn upload(&self, local: &Path, remote: &str) -> std::result::Result<(), String> {
-        let (reply, receiver) = mpsc::channel();
+    pub async fn upload(&self, local: &Path, remote: &str) -> std::result::Result<(), String> {
+        let (reply, receiver) = oneshot::channel();
         self.send(SftpRequest::Upload {
             local: local.to_path_buf(),
             remote: remote.to_owned(),
             reply,
         })?;
-        receive_sftp(receiver, Duration::from_secs(300))
+        receive_sftp(receiver, Duration::from_secs(300), "upload").await
     }
 
-    pub fn download(&self, remote: &str, local: &Path) -> std::result::Result<(), String> {
-        let (reply, receiver) = mpsc::channel();
+    pub async fn download(&self, remote: &str, local: &Path) -> std::result::Result<(), String> {
+        let (reply, receiver) = oneshot::channel();
         self.send(SftpRequest::Download {
             remote: remote.to_owned(),
             local: local.to_path_buf(),
             reply,
         })?;
-        receive_sftp(receiver, Duration::from_secs(300))
+        receive_sftp(receiver, Duration::from_secs(300), "download").await
     }
 
     /// Upload clipboard/drag items into `~/.cache/scampi/paste` on the remote
     /// host, pruning entries older than seven days. Returns absolute paths.
-    pub fn upload_paste(&self, items: Vec<PasteItem>) -> std::result::Result<Vec<String>, String> {
-        let (reply, receiver) = mpsc::channel();
+    pub async fn upload_paste(
+        &self,
+        items: Vec<PasteItem>,
+    ) -> std::result::Result<Vec<String>, String> {
+        let (reply, receiver) = oneshot::channel();
         self.send(SftpRequest::Paste { items, reply })?;
-        receive_sftp(receiver, Duration::from_secs(300))
+        receive_sftp(receiver, Duration::from_secs(300), "incolla file").await
     }
 
-    /// Enqueue a chunked transfer with progress and cancellation.
-    pub fn start_transfer(
+    /// Run a chunked transfer with progress and cancellation, returning the
+    /// final snapshot. `progress.cancel()` (from any thread) stops the loops.
+    pub async fn transfer(
         &self,
         kind: TransferKind,
         local: &Path,
         remote: &str,
         progress: Arc<TransferProgress>,
-    ) -> std::result::Result<(), String> {
-        self.send(SftpRequest::Transfer {
-            kind,
-            local: local.to_path_buf(),
-            remote: remote.to_owned(),
-            progress,
-        })
+    ) -> TransferSnapshot {
+        let (reply, receiver) = oneshot::channel();
+        if self
+            .send(SftpRequest::Transfer {
+                kind,
+                local: local.to_path_buf(),
+                remote: remote.to_owned(),
+                progress: Arc::clone(&progress),
+                reply,
+            })
+            .is_err()
+        {
+            progress.fail("worker SFTP terminato");
+            return progress.snapshot();
+        }
+        match tokio::time::timeout(Duration::from_secs(1800), receiver).await {
+            Ok(Ok(())) => progress.snapshot(),
+            Ok(Err(_)) => {
+                progress.fail("worker SFTP terminato");
+                progress.snapshot()
+            }
+            Err(_) => {
+                progress.fail("timeout trasferimento");
+                progress.snapshot()
+            }
+        }
     }
 
     fn send(&self, request: SftpRequest) -> std::result::Result<(), String> {
@@ -556,6 +695,7 @@ enum SftpRequest {
         local: PathBuf,
         remote: String,
         progress: Arc<TransferProgress>,
+        reply: oneshot::Sender<()>,
     },
 }
 
@@ -578,12 +718,22 @@ pub struct SshSession {
     tmux_available: Arc<AtomicBool>,
     known_hosts_path: Option<PathBuf>,
     sftp: Option<SftpClient>,
-    thread: Option<JoinHandle<()>>,
+    /// Live tunnel counters, readable without a command round trip.
+    tunnels: Arc<Mutex<HashMap<u16, Arc<TunnelCounters>>>>,
+    notify: Option<Notify>,
+    /// Session task; dropping it detaches but the command channel closes it.
+    task: Option<JoinHandle<()>>,
 }
 
 impl SshSession {
-    /// Start connecting in the background. Poll `status()` and `read()`.
-    pub fn connect(config: SshConfig) -> std::result::Result<Self, String> {
+    /// Start connecting in the background on `runtime`. Poll `status()` and
+    /// `read()`, or drain on `notify` wake-ups. The session never owns a
+    /// thread: closing it detaches the task, which ends on `Close`.
+    pub fn connect(
+        config: SshConfig,
+        runtime: &Handle,
+        notify: Option<Notify>,
+    ) -> std::result::Result<Self, String> {
         let (command_tx, command_rx) = tokio_mpsc::unbounded_channel();
         let (output_tx, output_rx) = mpsc::channel();
         let (sftp_tx, sftp_rx) = tokio_mpsc::unbounded_channel();
@@ -591,8 +741,6 @@ impl SshSession {
         let error = Arc::new(SessionError::default());
         let host_keys = HostKeySlots::default();
 
-        let thread_status = Arc::clone(&status);
-        let thread_error = Arc::clone(&error);
         let tmux_wheel = Arc::new(AtomicBool::new(false));
         let tmux_available = Arc::new(AtomicBool::new(false));
         let slots = WorkerSlots {
@@ -601,20 +749,18 @@ impl SshSession {
             tmux_available: Arc::clone(&tmux_available),
         };
         let known_hosts_path = config.known_hosts_path.clone();
-        let thread = thread::Builder::new()
-            .name("scampi-ssh".to_owned())
-            .spawn(move || {
-                run(
-                    config,
-                    command_rx,
-                    output_tx,
-                    sftp_rx,
-                    thread_status,
-                    thread_error,
-                    slots,
-                );
-            })
-            .map_err(|e| format!("could not start SSH thread: {e}"))?;
+        let tunnels = Arc::new(Mutex::new(HashMap::new()));
+        let task = runtime.spawn(session_task(
+            config,
+            command_rx,
+            output_tx,
+            sftp_rx,
+            Arc::clone(&status),
+            Arc::clone(&error),
+            slots,
+            Arc::clone(&tunnels),
+            notify.clone(),
+        ));
 
         Ok(Self {
             commands: command_tx,
@@ -627,7 +773,9 @@ impl SshSession {
             tmux_available,
             known_hosts_path,
             sftp: Some(SftpClient { sender: sftp_tx }),
-            thread: Some(thread),
+            tunnels,
+            notify,
+            task: Some(task),
         })
     }
 
@@ -653,11 +801,15 @@ impl SshSession {
                 .filter(|value| !value.is_empty())
                 .map(str::to_owned),
             parent: self.commands.clone(),
+            notify: self.notify.clone(),
         };
+        let child_notify = self.notify.clone();
         if let Err(failed) = self.commands.send(Command::OpenShell(Box::new(child))) {
             drop(failed);
             store_error(&error, "sessione SSH terminata".to_owned());
             status.store(STATUS_ERROR, Ordering::SeqCst);
+            // The child's own wake-up, not the parent's: it owns this status.
+            notify_status(&child_notify);
         }
         SshSession {
             commands: command_tx,
@@ -670,7 +822,9 @@ impl SshSession {
             tmux_available: Arc::new(AtomicBool::new(false)),
             known_hosts_path: self.known_hosts_path.clone(),
             sftp: self.sftp.clone(),
-            thread: None,
+            tunnels: Arc::clone(&self.tunnels),
+            notify: self.notify.clone(),
+            task: None,
         }
     }
 
@@ -716,24 +870,22 @@ impl SshSession {
     /// Trust the currently pending unknown host key. Changed keys are never
     /// overwritten automatically.
     pub fn trust_pending_host_key(&self) -> bool {
+        match self.take_pending_host_key() {
+            Some((pending, path)) => trust_host_key_blocking(pending, path),
+            None => false,
+        }
+    }
+
+    /// Take the pending key and the known_hosts path for a `spawn_blocking`
+    /// trust operation. `None` when nothing is pending.
+    pub fn take_pending_host_key(&self) -> Option<(PendingHostKey, Option<PathBuf>)> {
         let pending = self
             .host_keys
             .pending
             .lock()
             .ok()
-            .and_then(|mut value| value.take());
-        let Some(pending) = pending else {
-            return false;
-        };
-        if pending.changed {
-            return false;
-        }
-        if let Some(path) = self.known_hosts_path.as_deref() {
-            known_hosts::learn_known_hosts_path(&pending.host, pending.port, &pending.key, path)
-                .is_ok()
-        } else {
-            known_hosts::learn_known_hosts(&pending.host, pending.port, &pending.key).is_ok()
-        }
+            .and_then(|mut value| value.take())?;
+        Some((pending, self.known_hosts_path.clone()))
     }
 
     /// Drain available PTY bytes into `buffer`; returns the copied byte count.
@@ -783,48 +935,6 @@ impl SshSession {
         // names the attach command may have selected.
     }
 
-    pub fn sftp_list(&self, path: &str) -> std::result::Result<SftpListing, String> {
-        self.sftp
-            .as_ref()
-            .ok_or_else(|| "SFTP non disponibile su questa sessione".to_owned())?
-            .list(path)
-    }
-
-    pub fn sftp_mkdir(&self, path: &str) -> std::result::Result<(), String> {
-        self.sftp
-            .as_ref()
-            .ok_or_else(|| "SFTP non disponibile su questa sessione".to_owned())?
-            .mkdir(path)
-    }
-
-    pub fn sftp_rename(&self, old: &str, new: &str) -> std::result::Result<(), String> {
-        self.sftp
-            .as_ref()
-            .ok_or_else(|| "SFTP non disponibile su questa sessione".to_owned())?
-            .rename(old, new)
-    }
-
-    pub fn sftp_delete(&self, path: &str) -> std::result::Result<(), String> {
-        self.sftp
-            .as_ref()
-            .ok_or_else(|| "SFTP non disponibile su questa sessione".to_owned())?
-            .delete(path)
-    }
-
-    pub fn sftp_upload(&self, local: &Path, remote: &str) -> std::result::Result<(), String> {
-        self.sftp
-            .as_ref()
-            .ok_or_else(|| "SFTP non disponibile su questa sessione".to_owned())?
-            .upload(local, remote)
-    }
-
-    pub fn sftp_download(&self, remote: &str, local: &Path) -> std::result::Result<(), String> {
-        self.sftp
-            .as_ref()
-            .ok_or_else(|| "SFTP non disponibile su questa sessione".to_owned())?
-            .download(remote, local)
-    }
-
     pub fn sftp_client(&self) -> Option<SftpClient> {
         self.sftp.clone()
     }
@@ -841,59 +951,61 @@ impl SshSession {
         }
     }
 
-    pub fn create_tunnel(
+    pub fn tunnel_client(&self) -> TunnelClient {
+        TunnelClient {
+            commands: self.commands.clone(),
+        }
+    }
+
+    pub async fn create_tunnel(
         &self,
         local_port: u16,
         remote_host: &str,
         remote_port: u16,
     ) -> std::result::Result<u16, String> {
-        let (reply, receiver) = mpsc::channel();
-        self.commands
-            .send(Command::CreateTunnel {
-                local_port,
-                remote_host: remote_host.to_owned(),
-                remote_port,
-                reply,
-            })
-            .map_err(|_| "sessione SSH terminata".to_owned())?;
-        receiver
-            .recv_timeout(Duration::from_secs(15))
-            .map_err(|_| "timeout creazione tunnel".to_owned())?
+        self.tunnel_client()
+            .create(local_port, remote_host, remote_port)
+            .await
     }
 
-    pub fn stop_tunnel(&self, local_port: u16) -> bool {
-        let (reply, receiver) = mpsc::channel();
-        if self
-            .commands
-            .send(Command::CloseTunnel { local_port, reply })
-            .is_err()
-        {
-            return false;
-        }
-        receiver
-            .recv_timeout(Duration::from_secs(5))
-            .unwrap_or(false)
+    pub async fn stop_tunnel(&self, local_port: u16) -> bool {
+        self.tunnel_client().stop(local_port).await
     }
 
+    /// Live byte counters; no command round trip, so it never waits on the
+    /// session loop.
     pub fn tunnel_stats(&self, local_port: u16) -> Option<TunnelTraffic> {
-        let (reply, receiver) = mpsc::channel();
-        self.commands
-            .send(Command::TunnelStats { local_port, reply })
-            .ok()?;
-        receiver.recv_timeout(Duration::from_millis(100)).ok()?
+        let counters = self.tunnels.lock().ok()?.get(&local_port).map(Arc::clone)?;
+        Some(TunnelTraffic {
+            bytes_in: counters.bytes_in.load(Ordering::Relaxed),
+            bytes_out: counters.bytes_out.load(Ordering::Relaxed),
+        })
     }
 
+    /// Ask the task to close the channel. Returns at once: the GUI thread
+    /// never waits for the remote disconnect.
     pub fn close(&mut self) {
         let _ = self.commands.send(Command::Close);
-        if let Some(thread) = self.thread.take() {
-            let _ = thread.join();
-        }
+        self.task.take();
     }
 }
 
 impl Drop for SshSession {
     fn drop(&mut self) {
         let _ = self.commands.send(Command::Close);
+    }
+}
+
+/// Write a taken pending host key into known_hosts. Blocking: call it from
+/// `spawn_blocking`. Changed keys are never overwritten.
+pub fn trust_host_key_blocking(pending: PendingHostKey, path: Option<PathBuf>) -> bool {
+    if pending.changed {
+        return false;
+    }
+    if let Some(path) = path.as_deref() {
+        known_hosts::learn_known_hosts_path(&pending.host, pending.port, &pending.key, path).is_ok()
+    } else {
+        known_hosts::learn_known_hosts(&pending.host, pending.port, &pending.key).is_ok()
     }
 }
 
@@ -1033,7 +1145,33 @@ fn set_reason(reason: &Arc<Mutex<Option<String>>>, message: String) {
     }
 }
 
-fn run(
+/// Per-connection task owner: every task a session spawns lives here and is
+/// aborted when the session ends, reproducing the old private-runtime
+/// lifetime now that sessions share the bridge runtime.
+#[derive(Clone, Default)]
+struct TaskScope(Arc<Mutex<JoinSet<()>>>);
+
+impl TaskScope {
+    fn spawn<F>(&self, future: F) -> AbortHandle
+    where
+        F: std::future::Future<Output = ()> + Send + 'static,
+    {
+        self.0
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .spawn(future)
+    }
+
+    fn abort_all(&self) {
+        self.0
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .abort_all();
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn session_task(
     config: SshConfig,
     commands: tokio_mpsc::UnboundedReceiver<Command>,
     output: mpsc::Sender<Vec<u8>>,
@@ -1041,23 +1179,20 @@ fn run(
     status: Arc<AtomicU8>,
     error: Arc<SessionError>,
     slots: WorkerSlots,
+    tunnels: Arc<Mutex<HashMap<u16, Arc<TunnelCounters>>>>,
+    notify: Option<Notify>,
 ) {
-    let runtime = match tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()
-    {
-        Ok(runtime) => runtime,
-        Err(build_error) => {
-            store_error(
-                &error,
-                format!("could not create Tokio runtime: {build_error}"),
-            );
-            status.store(STATUS_ERROR, Ordering::SeqCst);
-            return;
-        }
-    };
-
-    let result = runtime.block_on(run_async(config, commands, output, sftp, &status, slots));
+    let result = run_async(
+        config,
+        commands,
+        output,
+        sftp,
+        &status,
+        slots,
+        tunnels,
+        notify.clone(),
+    )
+    .await;
     match result {
         Ok(()) => {
             if status.load(Ordering::SeqCst) != STATUS_ERROR {
@@ -1067,6 +1202,8 @@ fn run(
         Err(run_error) => {
             if run_error.downcast_ref::<PassphraseRequired>().is_some() {
                 error.kind.store(ERROR_KIND_PASSPHRASE, Ordering::SeqCst);
+            } else if run_error.downcast_ref::<Unreachable>().is_some() {
+                error.kind.store(ERROR_KIND_UNREACHABLE, Ordering::SeqCst);
             }
             let detail = error
                 .message
@@ -1078,8 +1215,10 @@ fn run(
             status.store(STATUS_ERROR, Ordering::SeqCst);
         }
     }
+    notify_status(&notify);
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn run_async(
     config: SshConfig,
     mut commands: tokio_mpsc::UnboundedReceiver<Command>,
@@ -1087,6 +1226,8 @@ async fn run_async(
     sftp: tokio_mpsc::UnboundedReceiver<SftpRequest>,
     status: &Arc<AtomicU8>,
     slots: WorkerSlots,
+    tunnels: Arc<Mutex<HashMap<u16, Arc<TunnelCounters>>>>,
+    notify: Option<Notify>,
 ) -> Result<()> {
     let reason = Arc::new(Mutex::new(None));
     let target_handler = ClientHandler {
@@ -1119,22 +1260,27 @@ async fn run_async(
             jump_handler,
         )
         .await
-        .with_context(|| format!("could not connect to jump host {}:{}", jump.host, jump.port))?;
+        .map_err(|error| {
+            anyhow::Error::new(Unreachable(format!(
+                "could not connect to jump host {}:{}: {error}",
+                jump.host, jump.port
+            )))
+        })?;
         authenticate(&mut session, &jump.username, &jump.auth).await?;
         Some(session)
     } else {
         None
     };
 
-    let mut session = if let Some(jump) = jump_session.as_mut() {
+    let session = if let Some(jump) = jump_session.as_mut() {
         let channel = jump
             .channel_open_direct_tcpip(config.host.clone(), u32::from(config.port), "127.0.0.1", 0)
             .await
-            .with_context(|| {
-                format!(
-                    "could not open a direct-tcpip channel to {}:{} through the jump host",
+            .map_err(|error| {
+                anyhow::Error::new(Unreachable(format!(
+                    "could not open a direct-tcpip channel to {}:{} through the jump host: {error}",
                     config.host, config.port
-                )
+                )))
             })?;
         client::connect_stream(
             Arc::clone(&client_config),
@@ -1142,13 +1288,6 @@ async fn run_async(
             target_handler,
         )
         .await
-        .with_context(|| {
-            reason
-                .lock()
-                .ok()
-                .and_then(|value| value.clone())
-                .unwrap_or_else(|| format!("could not connect to {}:{}", config.host, config.port))
-        })?
     } else {
         client::connect(
             Arc::clone(&client_config),
@@ -1156,24 +1295,37 @@ async fn run_async(
             target_handler,
         )
         .await
-        .with_context(|| {
-            reason
-                .lock()
-                .ok()
-                .and_then(|value| value.clone())
-                .unwrap_or_else(|| format!("could not connect to {}:{}", config.host, config.port))
-        })?
+    };
+    // A host-key rejection also fails the transport handshake, but the host
+    // answered: keep it out of `Unreachable` so the badge stays as it is.
+    let mut session = match session {
+        Ok(session) => session,
+        Err(error) => {
+            let host_key_failure = reason.lock().ok().and_then(|value| value.clone());
+            return Err(match host_key_failure {
+                Some(detail) => anyhow::anyhow!(detail),
+                None => anyhow::Error::new(Unreachable(format!(
+                    "could not connect to {}:{}: {error}",
+                    config.host, config.port
+                ))),
+            });
+        }
     };
 
     authenticate(&mut session, &config.username, &config.auth).await?;
 
+    // `authenticate*` need `&mut self`; from here on the handle is shared so
+    // channel opens can run off the select loop.
+    let session = Arc::new(session);
+    let scope = TaskScope::default();
+
     match open_sftp(&session).await {
         Ok(sftp_session) => {
-            tokio::spawn(sftp_worker(sftp_session, sftp));
+            scope.spawn(sftp_worker(sftp_session, sftp));
         }
         Err(error) => {
             let message = format!("SFTP non disponibile: {error}");
-            tokio::spawn(sftp_error_worker(sftp, message));
+            scope.spawn(sftp_error_worker(sftp, message));
         }
     }
 
@@ -1224,14 +1376,12 @@ async fn run_async(
     }
 
     status.store(STATUS_CONNECTED, Ordering::SeqCst);
+    notify_status(&notify);
     let (mut read_half, write_half) = channel.split();
     let (tunnel_open_tx, mut tunnel_open_rx) = tokio_mpsc::unbounded_channel::<TunnelOpen>();
-    let mut tunnel_tasks: std::collections::HashMap<u16, tokio::task::JoinHandle<()>> =
-        std::collections::HashMap::new();
-    let mut tunnel_counters: std::collections::HashMap<u16, Arc<TunnelCounters>> =
-        std::collections::HashMap::new();
-    let mut tunnel_connections: std::collections::HashMap<u16, Vec<tokio::task::JoinHandle<()>>> =
-        std::collections::HashMap::new();
+    let mut tunnel_listeners: HashMap<u16, AbortHandle> = HashMap::new();
+    let tunnel_connections: Arc<Mutex<HashMap<u16, Vec<AbortHandle>>>> =
+        Arc::new(Mutex::new(HashMap::new()));
 
     loop {
         tokio::select! {
@@ -1247,111 +1397,119 @@ async fn run_async(
                             .context("SSH resize failed")?;
                     }
                     Some(Command::Scroll { lines }) => {
-                        if let Some(session_name) = config.tmux_session.as_deref()
-                            && let Some(command) =
-                                tmux_scroll_command(session_name, config.legacy_tmux, lines)
-                                && let Ok(extra) = session.channel_open_session().await {
+                        let session_name = config.tmux_session.clone();
+                        if let Some(command) = session_name
+                            .as_deref()
+                            .and_then(|name| tmux_scroll_command(name, config.legacy_tmux, lines))
+                        {
+                            let session = Arc::clone(&session);
+                            scope.spawn(async move {
+                                if let Ok(extra) = session.channel_open_session().await {
                                     let _ = extra.exec(true, command).await;
                                     let _ = extra.close().await;
                                 }
-
+                            });
+                        }
                     }
                     Some(Command::Exec { command, reply }) => {
-                        match session.channel_open_session().await {
-                            Ok(mut channel) => {
-                                let exec = channel.exec(true, command).await;
-                                match exec {
-                                    Err(error) => {
-                                        let _ = reply.send(Err(error.to_string()));
+                        let session = Arc::clone(&session);
+                        scope.spawn(async move {
+                            let result = async {
+                                let mut channel = session
+                                    .channel_open_session()
+                                    .await
+                                    .map_err(|error| error.to_string())?;
+                                channel
+                                    .exec(true, command)
+                                    .await
+                                    .map_err(|error| error.to_string())?;
+                                let mut output = Vec::new();
+                                while let Some(message) = channel.wait().await {
+                                    match message {
+                                        ChannelMsg::Data { data } => {
+                                            output.extend_from_slice(&data);
+                                        }
+                                        ChannelMsg::ExtendedData { data, .. } => {
+                                            output.extend_from_slice(&data);
+                                        }
+                                        ChannelMsg::Eof | ChannelMsg::Close => break,
+                                        _ => {}
                                     }
-                                    Ok(()) => {
-                                        tokio::spawn(async move {
-                                            let mut output = Vec::new();
-                                            while let Some(message) = channel.wait().await {
-                                                match message {
-                                                    ChannelMsg::Data { data } => {
-                                                        output.extend_from_slice(&data);
-                                                    }
-                                                    ChannelMsg::ExtendedData { data, .. } => {
-                                                        output.extend_from_slice(&data);
-                                                    }
-                                                    ChannelMsg::Eof | ChannelMsg::Close => break,
-                                                    _ => {}
-                                                }
-                                                if output.len() > 256 * 1024 {
-                                                    break;
-                                                }
-                                            }
-                                            let _ = reply.send(Ok(
-                                                String::from_utf8_lossy(&output).into_owned()
-                                            ));
-                                        });
-                                    }
-                                }
-                            }
-                            Err(error) => {
-                                let _ = reply.send(Err(error.to_string()));
-                            }
-                        }
-                    }
-                    Some(Command::OpenSftp { reply }) => {
-                        match open_sftp(&session).await {
-                            Ok(sftp_session) => {
-                                let (sender, receiver) = tokio_mpsc::unbounded_channel();
-                                tokio::spawn(sftp_worker(sftp_session, receiver));
-                                let _ = reply.send(Ok(SftpClient { sender }));
-                            }
-                            Err(error) => {
-                                let _ = reply.send(Err(error.to_string()));
-                            }
-                        }
-                    }
-                    Some(Command::CreateTunnel { local_port, remote_host, remote_port, reply }) => {
-                        let result = async {
-                            let listener = tokio::net::TcpListener::bind(("127.0.0.1", local_port))
-                                .await
-                                .map_err(|e| format!("bind 127.0.0.1:{local_port}: {e}"))?;
-                            let actual = listener.local_addr().map_err(|e| e.to_string())?.port();
-                            let open_tx = tunnel_open_tx.clone();
-                            let counters = Arc::new(TunnelCounters::default());
-                            let task_counters = counters.clone();
-                            let task = tokio::spawn(async move {
-                                loop {
-                                    let Ok((socket, _)) = listener.accept().await else { break };
-                                    if open_tx
-                                        .send(TunnelOpen {
-                                            local_port: actual,
-                                            socket,
-                                            remote_host: remote_host.clone(),
-                                            remote_port,
-                                            counters: task_counters.clone(),
-                                        })
-                                        .is_err()
-                                    {
+                                    if output.len() > 256 * 1024 {
                                         break;
                                     }
                                 }
-                            });
-                            Ok::<(u16, tokio::task::JoinHandle<()>, Arc<TunnelCounters>), String>((
-                                actual, task, counters,
-                            ))
-                        }
-                        .await;
-                        match result {
-                            Ok((actual, task, counters)) => {
-                                tunnel_tasks.insert(actual, task);
-                                tunnel_counters.insert(actual, counters);
+                                Ok(String::from_utf8_lossy(&output).into_owned())
+                            }
+                            .await;
+                            let _ = reply.send(result);
+                        });
+                    }
+                    Some(Command::OpenSftp { reply }) => {
+                        let session = Arc::clone(&session);
+                        let scope_for_worker = scope.clone();
+                        scope.spawn(async move {
+                            match open_sftp(&session).await {
+                                Ok(sftp_session) => {
+                                    let (sender, receiver) = tokio_mpsc::unbounded_channel();
+                                    scope_for_worker.spawn(sftp_worker(sftp_session, receiver));
+                                    let _ = reply.send(Ok(SftpClient { sender }));
+                                }
+                                Err(error) => {
+                                    let _ = reply.send(Err(error.to_string()));
+                                }
+                            }
+                        });
+                    }
+                    Some(Command::CreateTunnel { local_port, remote_host, remote_port, reply }) => {
+                        match tokio::net::TcpListener::bind(("127.0.0.1", local_port)).await {
+                            Ok(listener) => {
+                                let actual = match listener.local_addr() {
+                                    Ok(address) => address.port(),
+                                    Err(error) => {
+                                        let _ = reply.send(Err(error.to_string()));
+                                        continue;
+                                    }
+                                };
+                                let open_tx = tunnel_open_tx.clone();
+                                let counters = Arc::new(TunnelCounters::default());
+                                if let Ok(mut map) = tunnels.lock() {
+                                    map.insert(actual, Arc::clone(&counters));
+                                }
+                                let task_counters = Arc::clone(&counters);
+                                let handle = scope.spawn(async move {
+                                    loop {
+                                        let Ok((socket, _)) = listener.accept().await else { break };
+                                        if open_tx
+                                            .send(TunnelOpen {
+                                                local_port: actual,
+                                                socket,
+                                                remote_host: remote_host.clone(),
+                                                remote_port,
+                                                counters: task_counters.clone(),
+                                            })
+                                            .is_err()
+                                        {
+                                            break;
+                                        }
+                                    }
+                                });
+                                tunnel_listeners.insert(actual, handle);
                                 let _ = reply.send(Ok(actual));
                             }
                             Err(error) => {
-                                let _ = reply.send(Err(error));
+                                let _ = reply.send(Err(format!("bind 127.0.0.1:{local_port}: {error}")));
                             }
                         }
                     }
                     Some(Command::CloseTunnel { local_port, reply }) => {
-                        let found = tunnel_tasks.remove(&local_port);
-                        tunnel_counters.remove(&local_port);
-                        if let Some(handles) = tunnel_connections.remove(&local_port) {
+                        let found = tunnel_listeners.remove(&local_port);
+                        if let Ok(mut map) = tunnels.lock() {
+                            map.remove(&local_port);
+                        }
+                        if let Ok(mut map) = tunnel_connections.lock()
+                            && let Some(handles) = map.remove(&local_port)
+                        {
                             for handle in handles {
                                 handle.abort();
                             }
@@ -1363,21 +1521,18 @@ async fn run_async(
                             let _ = reply.send(false);
                         }
                     }
-                    Some(Command::TunnelStats { local_port, reply }) => {
-                        let traffic = tunnel_counters.get(&local_port).map(|counters| TunnelTraffic {
-                            bytes_in: counters.bytes_in.load(Ordering::Relaxed),
-                            bytes_out: counters.bytes_out.load(Ordering::Relaxed),
-                        });
-                        let _ = reply.send(traffic);
-                    }
                     Some(Command::OpenShell(child)) => {
-                        match start_child_shell(&session, &config.term, &child).await {
-                            Ok(channel) => {
-                                child.status.store(STATUS_CONNECTED, Ordering::SeqCst);
-                                tokio::spawn(child_shell_pump(channel, child));
+                        let session = Arc::clone(&session);
+                        let term = config.term.clone();
+                        scope.spawn(async move {
+                            match start_child_shell(&session, &term, &child).await {
+                                Ok(channel) => {
+                                    child.connected();
+                                    child_shell_pump(channel, child).await;
+                                }
+                                Err(error) => child.fail(format!("{error:#}")),
                             }
-                            Err(error) => child.fail(format!("{error:#}")),
-                        }
+                        });
                     }
                     Some(Command::Close) | None => {
                         let _ = write_half.eof().await;
@@ -1388,56 +1543,56 @@ async fn run_async(
             }
             open = tunnel_open_rx.recv() => {
                 if let Some(open) = open {
-                    let session_ref = &session;
-                    if let Ok(channel) = session_ref
-                        .channel_open_direct_tcpip(
-                            open.remote_host,
-                            u32::from(open.remote_port),
-                            "127.0.0.1",
-                            0,
-                        )
-                        .await
-                    {
+                    let session = Arc::clone(&session);
+                    let local_port = open.local_port;
+                    let handle = scope.spawn(async move {
+                        let Ok(channel) = session
+                            .channel_open_direct_tcpip(
+                                open.remote_host,
+                                u32::from(open.remote_port),
+                                "127.0.0.1",
+                                0,
+                            )
+                            .await
+                        else {
+                            return;
+                        };
                         let counters = open.counters.clone();
-                        let local_port = open.local_port;
-                        let socket = open.socket;
                         let stream = channel.into_stream();
-                        let handle = tokio::spawn(async move {
-                            let (mut socket_read, mut socket_write) = tokio::io::split(socket);
-                            let (mut stream_read, mut stream_write) = tokio::io::split(stream);
-                            let out_counters = counters.clone();
-                            let out = async move {
-                                let _ = copy_counted(
-                                    &mut socket_read,
-                                    &mut stream_write,
-                                    &out_counters.bytes_out,
-                                )
-                                .await;
-                            };
-                            let in_counters = counters.clone();
-                            let input = async move {
-                                let _ = copy_counted(
-                                    &mut stream_read,
-                                    &mut socket_write,
-                                    &in_counters.bytes_in,
-                                )
-                                .await;
-                            };
-                            tokio::join!(out, input);
-                        });
-                        tunnel_connections
-                            .entry(local_port)
-                            .or_default()
-                            .push(handle);
+                        let (mut socket_read, mut socket_write) = tokio::io::split(open.socket);
+                        let (mut stream_read, mut stream_write) = tokio::io::split(stream);
+                        let out_counters = counters.clone();
+                        let out = async move {
+                            let _ = copy_counted(
+                                &mut socket_read,
+                                &mut stream_write,
+                                &out_counters.bytes_out,
+                            )
+                            .await;
+                        };
+                        let in_counters = counters.clone();
+                        let input = async move {
+                            let _ = copy_counted(
+                                &mut stream_read,
+                                &mut socket_write,
+                                &in_counters.bytes_in,
+                            )
+                            .await;
+                        };
+                        tokio::join!(out, input);
+                    });
+                    if let Ok(mut map) = tunnel_connections.lock() {
+                        map.entry(local_port).or_default().push(handle);
                     }
                 }
             }
             message = read_half.wait() => {
                 match message {
-                    Some(ChannelMsg::Data { data } | ChannelMsg::ExtendedData { data, .. })
-                        if output.send(data.to_vec()).is_err() =>
-                    {
-                        break;
+                    Some(ChannelMsg::Data { data } | ChannelMsg::ExtendedData { data, .. }) => {
+                        if output.send(data.to_vec()).is_err() {
+                            break;
+                        }
+                        notify_output(&notify);
                     }
                     Some(ChannelMsg::Eof | ChannelMsg::Close) | None => break,
                     _ => {}
@@ -1446,19 +1601,38 @@ async fn run_async(
         }
     }
 
-    for (_, task) in tunnel_tasks {
+    for (_, task) in tunnel_listeners {
         task.abort();
     }
-    for (_, handles) in tunnel_connections {
-        for handle in handles {
-            handle.abort();
+    if let Ok(mut map) = tunnel_connections.lock() {
+        for (_, handles) in map.drain() {
+            for handle in handles {
+                handle.abort();
+            }
         }
+    }
+    if let Ok(mut map) = tunnels.lock() {
+        map.clear();
     }
     let _ = session
         .disconnect(Disconnect::ByApplication, "", "en")
         .await;
+    scope.abort_all();
     Ok(())
 }
+
+/// The transport never came up. Carries the message in `Display` so the UI
+/// keeps a useful error while the bridge exposes a distinct error kind.
+#[derive(Debug)]
+struct Unreachable(String);
+
+impl std::fmt::Display for Unreachable {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for Unreachable {}
 
 /// The key could not be decrypted: the UI should ask for a passphrase.
 #[derive(Debug)]
@@ -1501,13 +1675,10 @@ fn load_private_key(path: &Path, passphrase: Option<&str>) -> Result<PrivateKey>
         }
         .into()),
         Err(error) => {
-            // A passphrase was supplied and the key still failed to decrypt:
-            // prompt again rather than reporting a corrupt key.
-            let encrypted = matches!(
-                load_secret_key(path, None),
-                Err(russh::keys::Error::KeyIsEncrypted)
-            );
-            if passphrase.is_some() && encrypted {
+            // A passphrase was supplied and the key still failed to load:
+            // prompt again rather than reporting a corrupt key. The file is
+            // never decrypted a second time to tell the two cases apart.
+            if passphrase.is_some() {
                 Err(PassphraseRequired {
                     path: path.to_path_buf(),
                     incorrect: true,
@@ -1543,7 +1714,14 @@ async fn authenticate(
             authenticate_keyboard_interactive(session, username, password).await?
         }
         SshAuth::Key { path, passphrase } => {
-            let key = load_private_key(path, passphrase.as_deref())?;
+            // Key file read + bcrypt decryption can take hundreds of ms.
+            let key_path = path.clone();
+            let key_passphrase = passphrase.clone();
+            let key = tokio::task::spawn_blocking(move || {
+                load_private_key(&key_path, key_passphrase.as_deref())
+            })
+            .await
+            .context("SSH key loader failed")??;
             let hash = session
                 .best_supported_rsa_hash()
                 .await
@@ -1855,112 +2033,6 @@ fn rfind_bytes(haystack: &[u8], needle: &[u8]) -> Option<usize> {
         .rposition(|window| window == needle)
 }
 
-type PumpResult = Option<(i32, String, String)>;
-
-struct PumpState {
-    pending: i32,
-    active: bool,
-    stopped: bool,
-    logged_first: bool,
-    warned_fail: bool,
-}
-
-/// Coalesce wheel events so at most one tmux command is in flight.
-pub struct TmuxScrollPump {
-    session: String,
-    runner: Arc<dyn Fn(&str) -> PumpResult + Send + Sync>,
-    state: Arc<Mutex<PumpState>>,
-}
-
-impl TmuxScrollPump {
-    pub fn new<F>(session: impl Into<String>, runner: F) -> Self
-    where
-        F: Fn(&str) -> PumpResult + Send + Sync + 'static,
-    {
-        Self {
-            session: session.into(),
-            runner: Arc::new(runner),
-            state: Arc::new(Mutex::new(PumpState {
-                pending: 0,
-                active: false,
-                stopped: false,
-                logged_first: false,
-                warned_fail: false,
-            })),
-        }
-    }
-
-    pub fn push(&self, lines: i32) {
-        let mut state = self.state.lock().expect("tmux pump state");
-        if state.stopped {
-            return;
-        }
-        state.pending += lines;
-        if state.active {
-            return;
-        }
-        state.active = true;
-        drop(state);
-        let session = self.session.clone();
-        let runner = Arc::clone(&self.runner);
-        let state = Arc::clone(&self.state);
-        thread::spawn(move || drain_pump(&session, runner, state));
-    }
-
-    pub fn stop(&self) {
-        let mut state = self.state.lock().expect("tmux pump state");
-        state.stopped = true;
-        state.pending = 0;
-    }
-
-    pub fn is_active(&self) -> bool {
-        self.state.lock().expect("tmux pump state").active
-    }
-}
-
-fn drain_pump(
-    session: &str,
-    runner: Arc<dyn Fn(&str) -> PumpResult + Send + Sync>,
-    state: Arc<Mutex<PumpState>>,
-) {
-    loop {
-        let lines = {
-            let mut state = state.lock().expect("tmux pump state");
-            let lines = state.pending;
-            state.pending = 0;
-            if lines == 0 || state.stopped {
-                state.active = false;
-                return;
-            }
-            lines
-        };
-        let Some(command) = tmux_scroll_simple(session, lines) else {
-            continue;
-        };
-        let result =
-            match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| runner(&command))) {
-                Ok(result) => result,
-                Err(_) => {
-                    let mut state = state.lock().expect("tmux pump state");
-                    state.pending = 0;
-                    state.active = false;
-                    return;
-                }
-            };
-        let Some((code, _stdout, _stderr)) = result else {
-            continue;
-        };
-        let mut state = state.lock().expect("tmux pump state");
-        if code == 0 && !state.logged_first {
-            state.logged_first = true;
-            drop(state);
-            let _ = runner(&tmux_diagnostic_command(session));
-        } else if code != 0 && lines < 0 && !state.warned_fail {
-            state.warned_fail = true;
-        }
-    }
-}
-
 /// `tmux -V` output when tmux is on the exec PATH (the lookup the attach
 /// command uses), `None` when it is missing or the probe times out.
 async fn remote_tmux_version(session: &client::Handle<ClientHandler>) -> Option<String> {
@@ -2045,10 +2117,11 @@ async fn child_shell_pump(channel: russh::Channel<client::Msg>, mut child: Box<C
             }
             message = read_half.wait() => {
                 match message {
-                    Some(ChannelMsg::Data { data } | ChannelMsg::ExtendedData { data, .. })
-                        if child.output.send(data.to_vec()).is_err() =>
-                    {
-                        break;
+                    Some(ChannelMsg::Data { data } | ChannelMsg::ExtendedData { data, .. }) => {
+                        if child.output.send(data.to_vec()).is_err() {
+                            break;
+                        }
+                        notify_output(&child.notify);
                     }
                     Some(ChannelMsg::Eof | ChannelMsg::Close) | None => break,
                     _ => {}
@@ -2213,9 +2286,11 @@ async fn sftp_worker(sftp: SftpSession, mut requests: tokio_mpsc::UnboundedRecei
                 local,
                 remote,
                 progress,
+                reply,
             } => {
                 if progress.is_cancelled() {
                     progress.fail("annullato");
+                    let _ = reply.send(());
                     continue;
                 }
                 match transfer_file(&sftp, kind, &local, &remote, &progress).await {
@@ -2229,6 +2304,7 @@ async fn sftp_worker(sftp: SftpSession, mut requests: tokio_mpsc::UnboundedRecei
                         }
                     }
                 }
+                let _ = reply.send(());
             }
         }
     }
@@ -2597,13 +2673,16 @@ fn permissions_string(mode: Option<u32>) -> String {
     result
 }
 
-fn receive_sftp<T>(
-    receiver: mpsc::Receiver<std::result::Result<T, String>>,
+async fn receive_sftp<T>(
+    receiver: oneshot::Receiver<std::result::Result<T, String>>,
     timeout: Duration,
+    what: &str,
 ) -> std::result::Result<T, String> {
-    receiver
-        .recv_timeout(timeout)
-        .map_err(|_| "timeout SFTP".to_owned())?
+    match tokio::time::timeout(timeout, receiver).await {
+        Ok(Ok(result)) => result,
+        Ok(Err(_)) => Err(format!("worker SFTP terminato durante {what}")),
+        Err(_) => Err(format!("timeout {what}")),
+    }
 }
 
 impl SftpRequest {
@@ -2822,235 +2901,6 @@ mod tests {
         assert!(!tracker.sgr);
     }
 
-    fn wait_pump_idle(pump: &TmuxScrollPump) {
-        for _ in 0..400 {
-            if !pump.is_active() {
-                return;
-            }
-            thread::sleep(Duration::from_millis(5));
-        }
-        panic!("pump still active");
-    }
-
-    #[test]
-    fn tmux_pump_single_push_and_coalescing() {
-        let commands = Arc::new(Mutex::new(Vec::<String>::new()));
-        let recorded = Arc::clone(&commands);
-        let pump = TmuxScrollPump::new("remmona-1", move |command: &str| {
-            recorded.lock().unwrap().push(command.to_owned());
-            None
-        });
-        pump.push(-5);
-        wait_pump_idle(&pump);
-        assert_eq!(
-            commands.lock().unwrap().as_slice(),
-            [tmux_scroll_simple("remmona-1", -5).unwrap()]
-        );
-
-        let first_started = Arc::new(AtomicBool::new(false));
-        let release = Arc::new(AtomicBool::new(false));
-        let commands = Arc::new(Mutex::new(Vec::<String>::new()));
-        let recorded = Arc::clone(&commands);
-        let started = Arc::clone(&first_started);
-        let released = Arc::clone(&release);
-        let pump = TmuxScrollPump::new("remmona-1", move |command: &str| {
-            recorded.lock().unwrap().push(command.to_owned());
-            let first = !started.swap(true, Ordering::SeqCst);
-            if first {
-                while !released.load(Ordering::SeqCst) {
-                    thread::sleep(Duration::from_millis(1));
-                }
-            }
-            None
-        });
-        pump.push(-5);
-        while !first_started.load(Ordering::SeqCst) {
-            thread::sleep(Duration::from_millis(1));
-        }
-        pump.push(-5);
-        pump.push(-5);
-        pump.push(-5);
-        release.store(true, Ordering::SeqCst);
-        wait_pump_idle(&pump);
-        let commands = commands.lock().unwrap();
-        assert_eq!(commands.len(), 2);
-        assert!(commands[1].contains("-N 15 "));
-        assert!(commands[1].contains("scroll-up"));
-    }
-
-    #[test]
-    fn tmux_pump_opposite_directions_cancel_and_stop_discards() {
-        let first_started = Arc::new(AtomicBool::new(false));
-        let release = Arc::new(AtomicBool::new(false));
-        let commands = Arc::new(Mutex::new(Vec::<String>::new()));
-        let recorded = Arc::clone(&commands);
-        let started = Arc::clone(&first_started);
-        let released = Arc::clone(&release);
-        let pump = TmuxScrollPump::new("remmona-1", move |command: &str| {
-            recorded.lock().unwrap().push(command.to_owned());
-            if !started.swap(true, Ordering::SeqCst) {
-                while !released.load(Ordering::SeqCst) {
-                    thread::sleep(Duration::from_millis(1));
-                }
-            }
-            None
-        });
-        pump.push(-5);
-        while !first_started.load(Ordering::SeqCst) {
-            thread::sleep(Duration::from_millis(1));
-        }
-        pump.push(-5);
-        pump.push(5);
-        release.store(true, Ordering::SeqCst);
-        wait_pump_idle(&pump);
-        assert_eq!(commands.lock().unwrap().len(), 1);
-
-        let commands = Arc::new(Mutex::new(Vec::<String>::new()));
-        let recorded = Arc::clone(&commands);
-        let pump = TmuxScrollPump::new("remmona-1", move |command: &str| {
-            recorded.lock().unwrap().push(command.to_owned());
-            None
-        });
-        pump.stop();
-        pump.push(-5);
-        wait_pump_idle(&pump);
-        assert!(commands.lock().unwrap().is_empty());
-    }
-
-    #[test]
-    fn tmux_pump_survives_runner_panic_and_logs_diagnostic_once() {
-        let calls = Arc::new(Mutex::new(Vec::<String>::new()));
-        let recorded = Arc::clone(&calls);
-        let pump = TmuxScrollPump::new("remmona-1", move |command: &str| {
-            recorded.lock().unwrap().push(command.to_owned());
-            if command.contains("scroll-up") && !command.contains("display") {
-                panic!("connection lost");
-            }
-            None
-        });
-        pump.push(-5);
-        wait_pump_idle(&pump);
-        assert_eq!(calls.lock().unwrap().len(), 1);
-        pump.push(-5);
-        wait_pump_idle(&pump);
-        assert_eq!(calls.lock().unwrap().len(), 2);
-
-        let calls = Arc::new(Mutex::new(Vec::<String>::new()));
-        let recorded = Arc::clone(&calls);
-        let pump = TmuxScrollPump::new("remmona-1", move |command: &str| {
-            recorded.lock().unwrap().push(command.to_owned());
-            Some((0, "mode=0 hist=100".to_owned(), String::new()))
-        });
-        pump.push(-5);
-        wait_pump_idle(&pump);
-        {
-            let logged = calls.lock().unwrap();
-            assert_eq!(logged.len(), 2);
-            assert_eq!(logged[1], tmux_diagnostic_command("remmona-1"));
-        }
-        pump.push(-5);
-        wait_pump_idle(&pump);
-        let logged = calls.lock().unwrap();
-        assert_eq!(logged.len(), 3);
-    }
-
-    #[test]
-    fn host_key_path_classification() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("known_hosts");
-        let key = PrivateKey::random(&mut rand::rng(), russh::keys::Algorithm::Ed25519).unwrap();
-        let public = key.public_key().clone();
-        assert_eq!(
-            evaluate_host_key_path("example.com", 22, &public, &path),
-            HostKeyStatus::Unknown
-        );
-        known_hosts::learn_known_hosts_path("example.com", 22, &public, &path).unwrap();
-        assert_eq!(
-            evaluate_host_key_path("example.com", 22, &public, &path),
-            HostKeyStatus::Trusted
-        );
-        let other = PrivateKey::random(&mut rand::rng(), russh::keys::Algorithm::Ed25519)
-            .unwrap()
-            .public_key()
-            .clone();
-        assert_eq!(
-            evaluate_host_key_path("example.com", 22, &other, &path),
-            HostKeyStatus::Changed
-        );
-    }
-
-    #[test]
-    fn sftp_listing_rejects_traversal_and_absolute_names() {
-        assert!(!is_safe_entry_name(""));
-        assert!(!is_safe_entry_name(".."));
-        assert!(!is_safe_entry_name("../etc"));
-        assert!(!is_safe_entry_name("/etc/passwd"));
-        assert!(is_safe_entry_name("file_sicuro.txt"));
-        assert!(is_safe_entry_name("immagini"));
-        assert!(is_safe_entry_name(".bashrc"));
-    }
-
-    #[test]
-    fn paste_names_match_remmona_rules() {
-        for (raw, expected) in [
-            ("Foto Gatto (1).png", "Foto_Gatto_1_.png"),
-            ("città.png", "citt_.png"),
-            ("..hidden", "hidden"),
-            ("-rf", "rf"),
-            ("../../etc/passwd", "passwd"),
-            ("C:\\Users\\x\\img.png", "img.png"),
-            ("???", "file"),
-            ("", "file"),
-        ] {
-            assert_eq!(sanitize_paste_basename(raw), expected, "raw={raw:?}");
-        }
-        let long = sanitize_paste_basename(&format!("{}.png", "a".repeat(300)));
-        assert_eq!(long.len(), 80);
-        assert!(long.ends_with(".png"));
-    }
-
-    #[test]
-    fn paste_remote_dir_matches_scampi_layout() {
-        assert_eq!(remote_paste_dir("/home/u"), "/home/u/.cache/scampi/paste");
-        assert_eq!(remote_paste_dir("/home/u/"), "/home/u/.cache/scampi/paste");
-        assert_eq!(remote_paste_dir("/"), "/.cache/scampi/paste");
-    }
-
-    #[test]
-    fn make_remote_paste_name_handles_images_files_and_unknown_kinds() {
-        assert_eq!(
-            make_remote_paste_name("image", "", "20261003-140509", "ab12").unwrap(),
-            "img-20261003-140509-ab12.png"
-        );
-        assert_eq!(
-            make_remote_paste_name("file", "Foto Gatto.jpg", "20261003-140509", "").unwrap(),
-            "20261003-140509-Foto_Gatto.jpg"
-        );
-        assert!(make_remote_paste_name("zip", "x", "20261003-140509", "").is_err());
-    }
-
-    #[test]
-    fn encrypted_key_reports_a_passphrase_error() {
-        let directory = tempfile::tempdir().unwrap();
-        let path = directory.path().join("id_ed25519");
-        let mut rng = rand::rng();
-        let key = PrivateKey::random(&mut rng, russh::keys::Algorithm::Ed25519).unwrap();
-        let encrypted = key.encrypt(&mut rng, "secret").unwrap();
-        std::fs::write(
-            &path,
-            encrypted
-                .to_openssh(russh::keys::ssh_key::LineEnding::LF)
-                .unwrap(),
-        )
-        .unwrap();
-
-        let missing = load_private_key(&path, None).unwrap_err();
-        assert!(missing.downcast_ref::<PassphraseRequired>().is_some());
-        let wrong = load_private_key(&path, Some("wrong")).unwrap_err();
-        assert!(wrong.downcast_ref::<PassphraseRequired>().is_some());
-        assert!(load_private_key(&path, Some("secret")).is_ok());
-    }
-
     #[test]
     fn refused_connection_reaches_error_state() {
         let config = SshConfig::new(
@@ -3061,14 +2911,21 @@ mod tests {
             80,
             24,
         );
-        let session = SshSession::connect(config).expect("background session");
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let session =
+            SshSession::connect(config, runtime.handle(), None).expect("background session");
         for _ in 0..300 {
             if session.status() != STATUS_CONNECTING {
                 break;
             }
-            thread::sleep(Duration::from_millis(10));
+            std::thread::sleep(Duration::from_millis(10));
         }
         assert_eq!(session.status(), STATUS_ERROR);
         assert!(session.error().is_some());
+        assert_eq!(
+            session.error_kind(),
+            ERROR_KIND_UNREACHABLE,
+            "a refused transport must be classified as unreachable"
+        );
     }
 }

@@ -1,16 +1,14 @@
 //! Local network state for the dashboard strip.
 
 use std::env;
-use std::io::Read;
 use std::net::UdpSocket;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output, Stdio};
-use std::thread;
+use std::process::{Output, Stdio};
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use wait_timeout::ChildExt;
+use tokio::process::Command;
 
 const VPN_PREFIXES: &[&str] = &[
     "tun", "tap", "wg", "ppp", "ovpn", "proton", "nordlynx", "ipsec", "vti",
@@ -331,18 +329,12 @@ fn tailscale_socket_path() -> Option<PathBuf> {
 }
 
 #[cfg(unix)]
-fn localapi_tailscale_status(path: &Path) -> Option<TailscaleStatus> {
-    let runtime = tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()
-        .ok()?;
+async fn localapi_tailscale_status(path: &Path) -> Option<TailscaleStatus> {
     let api = tailscale_localapi::LocalApi::new_with_socket_path(path);
-    let status = runtime.block_on(async move {
-        tokio::time::timeout(Duration::from_secs(5), api.status())
-            .await
-            .ok()
-            .and_then(Result::ok)
-    })?;
+    let status = tokio::time::timeout(Duration::from_secs(5), api.status())
+        .await
+        .ok()
+        .and_then(Result::ok)?;
     let state = match &status.backend_state {
         tailscale_localapi::BackendState::Running => "running",
         tailscale_localapi::BackendState::Stopped => "stopped",
@@ -376,46 +368,23 @@ fn command_in_path(name: &str) -> bool {
     env::split_paths(&paths).any(|directory| directory.join(name).is_file())
 }
 
-fn run_command_with_timeout(command: &mut Command, timeout: Duration) -> Option<Output> {
-    command.stdout(Stdio::piped()).stderr(Stdio::piped());
-    let mut child = command.spawn().ok()?;
-    let mut stdout = child.stdout.take()?;
-    let mut stderr = child.stderr.take()?;
-    let stdout_thread = thread::spawn(move || {
-        let mut buffer = Vec::new();
-        let _ = stdout.read_to_end(&mut buffer);
-        buffer
-    });
-    let stderr_thread = thread::spawn(move || {
-        let mut buffer = Vec::new();
-        let _ = stderr.read_to_end(&mut buffer);
-        buffer
-    });
-
-    match child.wait_timeout(timeout) {
-        Ok(Some(status)) => {
-            let stdout = stdout_thread.join().ok()?;
-            let stderr = stderr_thread.join().ok()?;
-            Some(Output {
-                status,
-                stdout,
-                stderr,
-            })
-        }
-        _ => {
-            let _ = child.kill();
-            let _ = child.wait();
-            let _ = stdout_thread.join();
-            let _ = stderr_thread.join();
-            None
-        }
+async fn run_command_with_timeout(command: &mut Command, timeout: Duration) -> Option<Output> {
+    command
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .kill_on_drop(true);
+    let child = command.spawn().ok()?;
+    // Dropping the future drops the child, which `kill_on_drop` reaps.
+    match tokio::time::timeout(timeout, child.wait_with_output()).await {
+        Ok(Ok(output)) => Some(output),
+        _ => None,
     }
 }
 
-fn cli_tailscale_status() -> Option<TailscaleStatus> {
+async fn cli_tailscale_status() -> Option<TailscaleStatus> {
     let mut command = Command::new("tailscale");
     command.args(["status", "--json"]);
-    let output = run_command_with_timeout(&mut command, Duration::from_secs(5))?;
+    let output = run_command_with_timeout(&mut command, Duration::from_secs(5)).await?;
     // The CLI can exit non-zero while the backend is stopped and still print JSON.
     let (state, ip) = parse_cli_tailscale_status(&String::from_utf8_lossy(&output.stdout));
     Some(TailscaleStatus {
@@ -425,17 +394,17 @@ fn cli_tailscale_status() -> Option<TailscaleStatus> {
     })
 }
 
-pub fn tailscale_status() -> TailscaleStatus {
+pub async fn tailscale_status() -> TailscaleStatus {
     #[cfg(unix)]
     let socket = tailscale_socket_path();
     #[cfg(unix)]
     if let Some(path) = socket.as_deref()
-        && let Some(status) = localapi_tailscale_status(path)
+        && let Some(status) = localapi_tailscale_status(path).await
     {
         return status;
     }
 
-    if let Some(status) = cli_tailscale_status() {
+    if let Some(status) = cli_tailscale_status().await {
         return status;
     }
 
@@ -448,17 +417,17 @@ pub fn tailscale_status() -> TailscaleStatus {
     status
 }
 
-fn run_tailscale_cli(command: &[&str]) -> (bool, String) {
-    run_tailscale_cli_timeout(command, Duration::from_secs(120))
+async fn run_tailscale_cli(command: &[&str]) -> (bool, String) {
+    run_tailscale_cli_timeout(command, Duration::from_secs(120)).await
 }
 
-fn run_tailscale_cli_timeout(command: &[&str], timeout: Duration) -> (bool, String) {
+async fn run_tailscale_cli_timeout(command: &[&str], timeout: Duration) -> (bool, String) {
     let Some(program) = command.first() else {
         return (false, "comando Tailscale mancante".to_owned());
     };
     let mut process = Command::new(program);
     process.args(&command[1..]);
-    match run_command_with_timeout(&mut process, timeout) {
+    match run_command_with_timeout(&mut process, timeout).await {
         Some(output) if output.status.success() => (true, String::new()),
         Some(output) => {
             let stderr = String::from_utf8_lossy(&output.stderr);
@@ -487,8 +456,10 @@ fn run_tailscale_cli_timeout(command: &[&str], timeout: Duration) -> (bool, Stri
 /// Runs as the current user. This requires the one-time
 /// `sudo tailscale set --operator=$USER` setup, or a Tailscale installation that
 /// already grants the invoking user operator access.
-pub fn tailscale_set(up: bool) -> (bool, String) {
-    tailscale_set_with(up, run_tailscale_cli)
+pub async fn tailscale_set(up: bool) -> (bool, String) {
+    let action = if up { "up" } else { "down" };
+    let (ok, detail) = run_tailscale_cli(&["tailscale", action]).await;
+    classify_tailscale_result(ok, detail)
 }
 
 /// Testable Tailscale action runner.
@@ -498,6 +469,10 @@ where
 {
     let action = if up { "up" } else { "down" };
     let (ok, detail) = run(&["tailscale", action]);
+    classify_tailscale_result(ok, detail)
+}
+
+fn classify_tailscale_result(ok: bool, detail: String) -> (bool, String) {
     if ok {
         return (true, String::new());
     }
@@ -519,8 +494,20 @@ where
 ///
 /// Uses a shorter timeout than interactive up/down so closing the app cannot
 /// block for two minutes on a stuck daemon.
+pub async fn tailscale_down() -> bool {
+    run_tailscale_cli_timeout(&["tailscale", "down"], Duration::from_secs(8))
+        .await
+        .0
+}
+
 pub fn tailscale_down_sync() -> bool {
-    tailscale_down_sync_with(|args| run_tailscale_cli_timeout(args, Duration::from_secs(8)))
+    let Ok(runtime) = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+    else {
+        return false;
+    };
+    runtime.block_on(tailscale_down())
 }
 
 pub fn tailscale_down_sync_with<F>(run: F) -> bool
@@ -531,11 +518,13 @@ where
 }
 
 #[cfg(target_os = "windows")]
-fn collect_windows_netinfo() -> Option<NetInfo> {
+async fn collect_windows_netinfo() -> Option<NetInfo> {
     let script = "Get-NetIPConfiguration | Select-Object InterfaceAlias,@{n='IPv4';e={$_.IPv4Address.IPAddress}},@{n='Gateway';e={$_.IPv4DefaultGateway.NextHop}} | ConvertTo-Json -Compress";
     let output = Command::new("powershell")
         .args(["-NoProfile", "-NonInteractive", "-Command", script])
+        .kill_on_drop(true)
         .output()
+        .await
         .ok()?;
     if !output.status.success() {
         return None;
@@ -599,12 +588,18 @@ fn parse_windows_netinfo(json_text: &str) -> Option<NetInfo> {
 }
 
 #[cfg(target_os = "macos")]
-fn collect_macos_netinfo() -> Option<NetInfo> {
+async fn collect_macos_netinfo() -> Option<NetInfo> {
     let route = Command::new("route")
         .args(["-n", "get", "default"])
+        .kill_on_drop(true)
         .output()
+        .await
         .ok()?;
-    let ifconfig = Command::new("ifconfig").output().ok()?;
+    let ifconfig = Command::new("ifconfig")
+        .kill_on_drop(true)
+        .output()
+        .await
+        .ok()?;
     if !route.status.success() || !ifconfig.status.success() {
         return None;
     }
@@ -676,15 +671,17 @@ fn parse_ifconfig(text: &str) -> Vec<Iface> {
     result
 }
 
-pub fn collect_netinfo() -> NetInfo {
+pub async fn collect_netinfo() -> NetInfo {
     #[cfg(target_os = "linux")]
     {
         let addr =
-            run_command_with_timeout(Command::new("ip").args(["-j", "addr"]), IP_COMMAND_TIMEOUT);
+            run_command_with_timeout(Command::new("ip").args(["-j", "addr"]), IP_COMMAND_TIMEOUT)
+                .await;
         let route = run_command_with_timeout(
             Command::new("ip").args(["-j", "route", "show", "default"]),
             IP_COMMAND_TIMEOUT,
-        );
+        )
+        .await;
         let addr_json = addr
             .filter(|output| output.status.success())
             .map(|output| String::from_utf8_lossy(&output.stdout).into_owned());
@@ -698,14 +695,14 @@ pub fn collect_netinfo() -> NetInfo {
     }
     #[cfg(target_os = "windows")]
     {
-        if let Some(info) = collect_windows_netinfo() {
+        if let Some(info) = collect_windows_netinfo().await {
             return info;
         }
         NetInfo::fallback()
     }
     #[cfg(target_os = "macos")]
     {
-        if let Some(info) = collect_macos_netinfo() {
+        if let Some(info) = collect_macos_netinfo().await {
             return info;
         }
         NetInfo::fallback()
@@ -807,24 +804,26 @@ mod tests {
     }
 
     #[cfg(unix)]
-    #[test]
-    fn hung_command_is_killed_at_the_timeout() {
+    #[tokio::test]
+    async fn hung_command_is_killed_at_the_timeout() {
         let started = std::time::Instant::now();
         let output = run_command_with_timeout(
             Command::new("sh").args(["-c", "exec sleep 5"]),
             Duration::from_millis(200),
-        );
+        )
+        .await;
         assert!(output.is_none());
         assert!(started.elapsed() < Duration::from_secs(2));
     }
 
     #[cfg(unix)]
-    #[test]
-    fn fast_command_returns_its_output() {
+    #[tokio::test]
+    async fn fast_command_returns_its_output() {
         let output = run_command_with_timeout(
             Command::new("sh").args(["-c", "printf ok"]),
             Duration::from_secs(2),
         )
+        .await
         .unwrap();
         assert!(output.status.success());
         assert_eq!(output.stdout, b"ok");

@@ -1,15 +1,19 @@
 #pragma once
 
-#include <functional>
+#include <QCoro/QCoroTask>
 
 #include "rust_bridge.h"
 #include "terminal_widget.h"
 #include "theme.h"
 
-class QFutureWatcherBase;
 class QTimer;
 class TerminalInfoBar;
 class TerminalStatsBar;
+
+struct RemoteResult {
+    QString output;
+    QString error;
+};
 
 class TerminalTab : public QWidget {
     Q_OBJECT
@@ -47,25 +51,24 @@ signals:
     void sessionEnded(const QString &reason);
     void connectionStateChanged(bool connected);
     void connectionFailed(qint64 id, const QString &message);
+    void connectionUnreachable(qint64 id);
     void notification(const QString &message, bool error);
     void passphraseRequired(qint64 id, const QString &keyPath, bool jumpHost);
 
 private:
     void startPolling();
     void stopPolling() const;
-    void fetchStats();
-    void fetchUsers();
-    void fetchOs();
-    // Runs `command` through sshExec off the UI thread; `done` gets the
-    // output and whether the call succeeded. False when there is no session.
-    bool runRemote(const QString &command, std::function<void(const QString &, bool)> done);
+    QCoro::Task<> fetchStats();
+    QCoro::Task<> fetchUsers();
+    QCoro::Task<> fetchOs();
+    // Runs `command` through the async bridge; error is empty on success.
+    QCoro::Task<RemoteResult> runRemote(QString command);
 
     TerminalWidget *m_terminal = nullptr;
     TerminalInfoBar *m_infoBar = nullptr;
     TerminalStatsBar *m_statsBar = nullptr;
     QTimer *m_statsTimer = nullptr;
     QTimer *m_usersTimer = nullptr;
-    QVector<QFutureWatcherBase *> m_watchers;
     Palette m_palette;
     bool m_statsFetching = false;
     ScampiSsh *m_parentSession = nullptr;

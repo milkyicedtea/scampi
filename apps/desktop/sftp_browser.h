@@ -1,5 +1,7 @@
 #pragma once
 
+#include <QCoro/QCoroTask>
+#include <QPointer>
 #include <QWidget>
 
 #include "rust_bridge.h"
@@ -7,7 +9,6 @@
 
 class QAction;
 class QComboBox;
-class QFutureWatcherBase;
 class QGraphicsOpacityEffect;
 class QLabel;
 class QLineEdit;
@@ -20,11 +21,6 @@ class QTimer;
 class QToolButton;
 class QTreeWidget;
 class QTreeWidgetItem;
-
-struct SftpListResult {
-    SftpListing listing;
-    QString error;
-};
 
 struct SftpDropEntry {
     QString path;
@@ -92,10 +88,8 @@ private:
     void setActivePane(SftpPane pane);
     void applyIcons();
     [[nodiscard]] QIcon icon(const QString &name) const;
-    void trackWatcher(QFutureWatcherBase *watcher);
-    void untrackWatcher(QFutureWatcherBase *watcher);
     void loadLocal(const QString &path);
-    void loadRemote(const QString &path);
+    QCoro::Task<> loadRemote(QString path);
     void reload(SftpPane pane);
     void goUp(SftpPane pane);
     void populateRemote(const QVector<SftpEntryRecord> &entries) const;
@@ -108,19 +102,21 @@ private:
     [[nodiscard]] bool remoteReady() const;
     void transferSelection(SftpPane pane);
     void openSelection(SftpPane pane);
-    void renameSelection(SftpPane pane);
-    void deleteSelection(SftpPane pane);
-    void chmodSelection(SftpPane pane);
-    void createEntry(SftpPane pane, SftpNewKind kind, const QString &directory);
+    QCoro::Task<> renameSelection(SftpPane pane);
+    QCoro::Task<> deleteSelection(SftpPane pane);
+    QCoro::Task<> chmodSelection(SftpPane pane);
+    QCoro::Task<> createEntry(SftpPane pane, SftpNewKind kind, QString directory);
     void openTerminal(SftpPane pane, const QString &directory);
-    void uploadEntries(const QVector<SftpDropEntry> &entries, const QString &remoteDirectory);
-    void downloadEntries(const QVector<SftpDropEntry> &entries, const QString &localDirectory);
-    void uploadDirectoryRecursive(const QString &localDir, const QString &remoteDir, QSet<QString> &visited);
-    void downloadDirectoryRecursive(const QString &remoteDir, const QString &localDir, QSet<QString> &visited);
-    bool ensureRemoteDirectory(const QString &path);
+    QCoro::Task<> uploadEntries(QVector<SftpDropEntry> entries, QString remoteDirectory);
+    QCoro::Task<> downloadEntries(QVector<SftpDropEntry> entries, QString localDirectory);
+    QCoro::Task<> uploadDirectoryRecursive(QString localDir, QString remoteDir, QSet<QString> visited);
+    QCoro::Task<> downloadDirectoryRecursive(QString remoteDir, QString localDir, QSet<QString> visited);
+    QCoro::Task<bool> ensureRemoteDirectory(QString path);
     [[nodiscard]] bool followSymlinks() const;
     void enqueueTransfer(bool upload, const QString &local, const QString &remote, bool openWhenDone = false);
     void startNextTransfers();
+    QCoro::Task<> runTransfer(SftpTransferJob *job);
+    static void notifyTransferProgress(void *ctx);
     void pollTransfers();
     void finishTransfer(SftpTransferJob *job, const TransferStatus &status);
     void cancelSelectedTransfer();
@@ -149,11 +145,9 @@ private:
     QComboBox *m_symlinks = nullptr;
     QPushButton *m_cancelSelected = nullptr;
     QPushButton *m_cancelAll = nullptr;
-    QTimer *m_transferTimer = nullptr;
     QVector<SftpTransferJob *> m_pending;
     QVector<SftpTransferJob *> m_active;
     QVector<SftpTransferJob *> m_jobs;
-    QVector<QFutureWatcherBase *> m_watchers;
     int m_concurrency = 1;
     quint64 m_nextJob = 1;
     bool m_busy = false;

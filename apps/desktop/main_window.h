@@ -23,7 +23,6 @@ class QTimer;
 class ConnectionListWidget;
 class DashboardWidget;
 class TerminalTab;
-template <typename T> class QFutureWatcher;
 
 class MainWindow : public QMainWindow {
     Q_OBJECT
@@ -122,7 +121,7 @@ private:
     // Stores (or clears, when empty) the connection's last error and shows
     // the snapshot that comes back; true when the row was updated.
     QCoro::Task<bool> recordLastError(qint64 id, QString message);
-    void toggleTailscale();
+    QCoro::Task<> toggleTailscale();
     // The session's owner is going away: close its SFTP browsers and detach
     // its child terminals (their shells end with the connection).
     void endSessionDependents(const ScampiSsh *session) const;
@@ -143,9 +142,12 @@ private:
     void pollReachability();
     void refreshReachability();
     void syncDashboardReachability() const;
-    // Starts a networkInfo() fetch on a worker thread; while one runs, at most one
-    // more is queued. `ip`/`tailscale` can stall for seconds: never on the UI thread.
-    void refreshNetwork();
+    // Feeds the sidebar's reachability map directly: a failed attempt is
+    // fresher information than the last background round.
+    void markConnectionReachability(qint64 id, Reachability status);
+    // Runs networkInfo() on the shared runtime; while one runs, at most one
+    // more is queued. `ip`/`tailscale` can stall for seconds.
+    QCoro::Task<> refreshNetwork();
     void applyNetworkInfo(const NetworkInfoRecord &info);
     void refreshDashboardSessions() const;
 
@@ -196,7 +198,6 @@ private:
     bool m_settingsSaving = false;
     Palette m_palette;
     ScampiReachability *m_reachability = nullptr;
-    QTimer *m_reachabilityTimer = nullptr;
     QTimer *m_networkTimer = nullptr;
     QTimer *m_networkDebounce = nullptr;
     QProcess *m_networkMonitor = nullptr;
@@ -206,7 +207,6 @@ private:
     bool m_bitwardenSyncRunning = false;
     bool m_bitwardenSyncPending = false;
     NetworkInfoRecord m_network;
-    QFutureWatcher<NetworkInfoRecord> *m_networkWatcher = nullptr;
     bool m_networkFetching = false;
     bool m_networkRefreshQueued = false;
     bool m_networkInitialized = false;

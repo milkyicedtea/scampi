@@ -5,7 +5,6 @@
 #include <QColor>
 #include <QFont>
 #include <QFontMetrics>
-#include <QFutureWatcher>
 #include <QHash>
 #include <QPainter>
 #include <QPen>
@@ -14,7 +13,6 @@
 #include <QStringList>
 #include <QTimer>
 #include <QVBoxLayout>
-#include <QtConcurrent/QtConcurrentRun>
 
 #include <algorithm>
 #include <cmath>
@@ -34,11 +32,6 @@ constexpr auto OsCommand =
 
 constexpr int StatsIntervalMs = 1000;
 constexpr int UsersIntervalMs = 30000;
-
-struct RemoteResult {
-    QString output;
-    QString error;
-};
 
 // Python's round(): ties go to the even neighbor.
 int pyRound(const double value) { return static_cast<int>(std::nearbyint(value)); }
@@ -504,10 +497,11 @@ TerminalTab::TerminalTab(const ConnectionRecord &connection, const QString &pass
     });
     m_usersTimer = new QTimer(this);
     m_usersTimer->setInterval(UsersIntervalMs);
-    connect(m_usersTimer, &QTimer::timeout, this, &TerminalTab::fetchUsers);
+    connect(m_usersTimer, &QTimer::timeout, this, [this] { fetchUsers(); });
 
     connect(m_terminal, &TerminalWidget::sessionEnded, this, &TerminalTab::sessionEnded);
     connect(m_terminal, &TerminalWidget::connectionFailed, this, &TerminalTab::connectionFailed);
+    connect(m_terminal, &TerminalWidget::connectionUnreachable, this, &TerminalTab::connectionUnreachable);
     connect(m_terminal, &TerminalWidget::notification, this, &TerminalTab::notification);
     connect(m_terminal, &TerminalWidget::passphraseRequired, this, &TerminalTab::passphraseRequired);
     connect(m_terminal, &TerminalWidget::connectionStateChanged, this, [this](const bool connected) {
@@ -523,12 +517,6 @@ TerminalTab::TerminalTab(const ConnectionRecord &connection, const QString &pass
 TerminalTab::~TerminalTab() {
     m_statsTimer->stop();
     m_usersTimer->stop();
-    const QVector<QFutureWatcherBase *> watchers = m_watchers;
-    m_watchers.clear();
-    for (QFutureWatcherBase *watcher : watchers) {
-        // watcher->disconnect(this);
-        watcher->waitForFinished();
-    }
 }
 
 void TerminalTab::start() const { m_terminal->start(); }
@@ -598,70 +586,63 @@ void TerminalTab::stopPolling() const {
     m_statsBar->setVisible(false);
 }
 
-void TerminalTab::fetchStats() {
+QCoro::Task<> TerminalTab::fetchStats() {
     m_statsFetching = true;
-    const bool started = runRemote(QString::fromUtf8(StatsCommand), [this](const QString &output, const bool ok) {
-        m_statsFetching = false;
-        if (!ok) {
-            return;
-        }
-        if (const QVector<TerminalStatsSection> sections = parseStats(output, m_palette, m_netPrevRx, m_netPrevTx);
-            !sections.isEmpty()) {
-            m_statsBar->updateStats(sections);
-        }
-    });
-    if (!started) {
-        m_statsFetching = false;
+    const QPointer<TerminalTab> self(this);
+    const RemoteResult result = co_await runRemote(QString::fromUtf8(StatsCommand));
+    if (self.isNull()) {
+        co_return;
+    }
+    m_statsFetching = false;
+    if (!result.error.isEmpty() || result.output.isEmpty()) {
+        co_return;
+    }
+    if (const QVector<TerminalStatsSection> sections = parseStats(result.output, m_palette, m_netPrevRx, m_netPrevTx);
+        !sections.isEmpty()) {
+        m_statsBar->updateStats(sections);
     }
 }
 
-void TerminalTab::fetchUsers() {
-    runRemote(QString::fromUtf8(UsersCommand), [this](const QString &output, const bool ok) {
-        if (!ok) {
-            return;
+QCoro::Task<> TerminalTab::fetchUsers() {
+    const QPointer<TerminalTab> self(this);
+    const RemoteResult result = co_await runRemote(QString::fromUtf8(UsersCommand));
+    if (self.isNull() || !result.error.isEmpty()) {
+        co_return;
+    }
+    QStringList names;
+    for (const QStringList lines = result.output.split(QLatin1Char('\n')); const QString &line : lines) {
+        if (const QString name = line.trimmed(); !name.isEmpty()) {
+            names.append(name);
         }
-        QStringList names;
-        for (const QStringList lines = output.split(QLatin1Char('\n')); const QString &line : lines) {
-            if (const QString name = line.trimmed(); !name.isEmpty()) {
-                names.append(name);
-            }
-        }
-        m_infoBar->setUsers(names.join(QStringLiteral(", ")));
-    });
+    }
+    m_infoBar->setUsers(names.join(QStringLiteral(", ")));
 }
 
-void TerminalTab::fetchOs() {
-    runRemote(QString::fromUtf8(OsCommand), [this](const QString &output, const bool ok) {
-        if (!ok) {
-            return;
-        }
-        const QString trimmed = output.trimmed();
-        if (trimmed.isEmpty()) {
-            return;
-        }
+QCoro::Task<> TerminalTab::fetchOs() {
+    const QPointer<TerminalTab> self(this);
+    const RemoteResult result = co_await runRemote(QString::fromUtf8(OsCommand));
+    if (self.isNull() || !result.error.isEmpty()) {
+        co_return;
+    }
+    if (const QString trimmed = result.output.trimmed(); !trimmed.isEmpty()) {
         if (const QString os = trimmed.split(QLatin1Char('\n')).first().trimmed(); !os.isEmpty()) {
             m_infoBar->setOs(os);
         }
-    });
+    }
 }
 
-bool TerminalTab::runRemote(const QString &command, std::function<void(const QString &, bool)> done) {
+QCoro::Task<RemoteResult> TerminalTab::runRemote(const QString command) {
+    RemoteResult result;
     ScampiSsh *session = m_terminal->sshHandle();
     if (session == nullptr || !m_terminal->isConnected()) {
-        return false;
+        result.error = QStringLiteral("sessione non attiva");
+        co_return result;
     }
-    auto *watcher = new QFutureWatcher<RemoteResult>(this);
-    m_watchers.append(watcher);
-    connect(watcher, &QFutureWatcher<RemoteResult>::finished, this, [this, watcher, done = std::move(done)] {
-        const auto [output, error] = watcher->result();
-        m_watchers.removeOne(watcher);
-        watcher->deleteLater();
-        done(output, error.isEmpty());
-    });
-    watcher->setFuture(QtConcurrent::run([session, command] {
-        RemoteResult result;
-        result.output = sshExec(session, command, &result.error);
-        return result;
-    }));
-    return true;
+    const Result<QString> response = co_await sshExec(session, command);
+    if (response.ok) {
+        result.output = response.value;
+    } else {
+        result.error = response.error;
+    }
+    co_return result;
 }

@@ -47,6 +47,10 @@ typedef struct ScampiRequest ScampiRequest;
 // `response` is NULL.
 #define SCAMPI_REQUEST_CANCELLED 1
 typedef void (*ScampiCallback)(void *ctx, int32_t status, char *response);
+// Coalesced stream wake-up: fires at most once per pending batch, from a
+// runtime thread. Drain with the matching read/poll call, which clears the
+// pending flag first. Never touch GUI objects here: post a queued event.
+typedef void (*ScampiNotify)(void *ctx);
 // Best effort: the callback still fires once (CANCELLED, or DONE when the
 // request had already finished).
 void scampi_request_cancel(ScampiRequest *request);
@@ -142,10 +146,13 @@ typedef enum ScampiSshStatus {
     ScampiSshError = 3,
 } ScampiSshStatus;
 
-ScampiSsh *scampi_ssh_connect_json(const char *config_json);
+// Coalesced stream wake-up: drain with scampi_ssh_read (clears the flag),
+// then re-read status/error. Never NULL when a GUI needs the session.
+ScampiSsh *scampi_ssh_connect_json(const char *config_json, ScampiNotify callback, void *ctx);
 // Extra shell on parent's authenticated connection; start_dir may be NULL/empty.
 // Closing/freeing the returned handle never affects the parent.
-ScampiSsh *scampi_ssh_open_shell(ScampiSsh *parent, uint32_t cols, uint32_t rows, const char *start_dir);
+ScampiSsh *scampi_ssh_open_shell(ScampiSsh *parent, uint32_t cols, uint32_t rows, const char *start_dir,
+                                 ScampiNotify callback, void *ctx);
 uint8_t scampi_ssh_status(const ScampiSsh *handle);
 // 1 when the remote target had tmux and the terminal runs inside it.
 int32_t scampi_ssh_uses_tmux(const ScampiSsh *handle);
@@ -154,40 +161,55 @@ int32_t scampi_ssh_error_kind(const ScampiSsh *handle);
 // Values returned by scampi_ssh_error_kind.
 #define SCAMPI_SSH_ERROR_NONE 0
 #define SCAMPI_SSH_ERROR_PASSPHRASE 1
+// Transport never came up (DNS/refused/timeout/jump host): the connection is
+// unreachable right now. Auth and host-key failures are NOT this kind.
+#define SCAMPI_SSH_ERROR_UNREACHABLE 2
 char *scampi_ssh_host_key_info(const ScampiSsh *handle);
-int32_t scampi_ssh_trust_host(ScampiSsh *handle);
+// data: whether the pending key was written.
+ScampiRequest *scampi_ssh_trust_host(ScampiSsh *handle, ScampiCallback callback, void *ctx);
 // Mutation: result = whether the stored fingerprint changed. The verified key
 // is read from the handle before the call returns.
 ScampiRequest *scampi_ssh_record_host_fingerprint(const ScampiSsh *handle, int64_t connection_id,
                                                   ScampiCallback callback, void *ctx);
 int32_t scampi_ssh_scroll(ScampiSsh *handle, int32_t lines);
-char *scampi_ssh_exec(ScampiSsh *handle, const char *command);
-char *scampi_paste_upload(ScampiSsh *handle, const char *items_json);
+ScampiRequest *scampi_ssh_exec(ScampiSsh *handle, const char *command, ScampiCallback callback, void *ctx);
+ScampiRequest *scampi_paste_upload(ScampiSsh *handle, const char *items_json, ScampiCallback callback, void *ctx);
 ScampiTransfer *scampi_sftp_transfer_new(void);
 void scampi_sftp_transfer_free(ScampiTransfer *transfer);
 void scampi_sftp_transfer_cancel(ScampiTransfer *transfer);
 char *scampi_sftp_transfer_status(ScampiTransfer *transfer);
-char *scampi_sftp_transfer_wait(ScampiTransfer *transfer);
-char *scampi_sftp_transfer_start(ScampiSsh *handle, uint32_t slot, const char *operation, const char *local_path,
-                                 const char *remote_path, ScampiTransfer *transfer);
-char *scampi_sftp_list(ScampiSsh *handle, const char *path);
-char *scampi_sftp_mkdir(ScampiSsh *handle, const char *path);
-char *scampi_sftp_create_file(ScampiSsh *handle, const char *path);
-char *scampi_sftp_symlink(ScampiSsh *handle, const char *link_path, const char *target);
-char *scampi_sftp_chmod(ScampiSsh *handle, const char *path, uint32_t mode);
-char *scampi_sftp_rename(ScampiSsh *handle, const char *old_path, const char *new_path);
-char *scampi_sftp_delete(ScampiSsh *handle, const char *path);
-char *scampi_sftp_upload(ScampiSsh *handle, const char *local_path, const char *remote_path);
-char *scampi_sftp_download(ScampiSsh *handle, const char *remote_path, const char *local_path);
-char *scampi_ssh_create_tunnel(ScampiSsh *handle, uint16_t local_port, const char *remote_host, uint16_t remote_port);
-int32_t scampi_ssh_stop_tunnel(ScampiSsh *handle, uint16_t local_port);
+// Completes once with the final snapshot; progress/ctx fire coalesced wake-ups.
+ScampiRequest *scampi_sftp_transfer_start(ScampiSsh *handle, uint32_t slot, const char *operation,
+                                          const char *local_path, const char *remote_path, ScampiTransfer *transfer,
+                                          ScampiNotify progress, void *progress_ctx, ScampiCallback callback,
+                                          void *ctx);
+ScampiRequest *scampi_sftp_list(ScampiSsh *handle, const char *path, ScampiCallback callback, void *ctx);
+ScampiRequest *scampi_sftp_mkdir(ScampiSsh *handle, const char *path, ScampiCallback callback, void *ctx);
+ScampiRequest *scampi_sftp_create_file(ScampiSsh *handle, const char *path, ScampiCallback callback, void *ctx);
+ScampiRequest *scampi_sftp_symlink(ScampiSsh *handle, const char *link_path, const char *target,
+                                   ScampiCallback callback, void *ctx);
+ScampiRequest *scampi_sftp_chmod(ScampiSsh *handle, const char *path, uint32_t mode, ScampiCallback callback,
+                                 void *ctx);
+ScampiRequest *scampi_sftp_rename(ScampiSsh *handle, const char *old_path, const char *new_path,
+                                  ScampiCallback callback, void *ctx);
+ScampiRequest *scampi_sftp_delete(ScampiSsh *handle, const char *path, ScampiCallback callback, void *ctx);
+ScampiRequest *scampi_sftp_upload(ScampiSsh *handle, const char *local_path, const char *remote_path,
+                                  ScampiCallback callback, void *ctx);
+ScampiRequest *scampi_sftp_download(ScampiSsh *handle, const char *remote_path, const char *local_path,
+                                    ScampiCallback callback, void *ctx);
+// data: {"local_port": <actual>}.
+ScampiRequest *scampi_ssh_create_tunnel(ScampiSsh *handle, uint16_t local_port, const char *remote_host,
+                                        uint16_t remote_port, ScampiCallback callback, void *ctx);
+ScampiRequest *scampi_ssh_stop_tunnel(ScampiSsh *handle, uint16_t local_port, ScampiCallback callback, void *ctx);
 int32_t scampi_ssh_tunnel_stats(ScampiSsh *handle, uint16_t local_port, uint64_t *bytes_in, uint64_t *bytes_out);
-char *scampi_network_info(void);
-char *scampi_tailscale_status(void);
-char *scampi_tailscale_set(int up);
+ScampiRequest *scampi_network_info(ScampiCallback callback, void *ctx);
+ScampiRequest *scampi_tailscale_status(ScampiCallback callback, void *ctx);
+// data: {"ok": bool, "message": string}.
+ScampiRequest *scampi_tailscale_set(int up, ScampiCallback callback, void *ctx);
 int32_t scampi_tailscale_down_sync(void);
 typedef struct ScampiReachability ScampiReachability;
-ScampiReachability *scampi_reachability_new(void);
+// `callback` (may be NULL) fires once per batch of queued events.
+ScampiReachability *scampi_reachability_new(ScampiNotify callback, void *ctx);
 int32_t scampi_reachability_update(ScampiReachability *handle, const char *targets_json);
 char *scampi_reachability_poll(ScampiReachability *handle);
 void scampi_reachability_free(ScampiReachability *handle);

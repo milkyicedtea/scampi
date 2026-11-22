@@ -1,4 +1,4 @@
-cmake_minimum_required(VERSION 3.24)
+cmake_minimum_required(VERSION 3.28)
 
 project(Scampi VERSION 0.1.0 LANGUAGES CXX)
 
@@ -11,7 +11,7 @@ set(CMAKE_AUTOMOC ON)
 set(CMAKE_AUTORCC ON)
 set(CMAKE_AUTOUIC ON)
 
-find_package(Qt6 6.4 REQUIRED COMPONENTS Core Gui Widgets Concurrent Svg)
+find_package(Qt6 6.4 REQUIRED COMPONENTS Core Gui Widgets Svg)
 if(BUILD_TESTING)
     find_package(Qt6 6.4 REQUIRED COMPONENTS Test)
 endif()
@@ -34,6 +34,9 @@ FetchContent_Declare(QCoro6
     GIT_REPOSITORY https://github.com/qcoro/qcoro.git
     GIT_TAG v0.13.0
     GIT_SHALLOW TRUE
+    # 3.28+: with a source build, keep QCoro's headers/libraries out of our
+    # install tree; the static link is enough. The system package is used as is.
+    EXCLUDE_FROM_ALL
     FIND_PACKAGE_ARGS 0.13 COMPONENTS Core Test)
 FetchContent_MakeAvailable(QCoro6)
 qcoro_enable_coroutines()

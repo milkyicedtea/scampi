@@ -24,7 +24,6 @@
 #include <QFileDialog>
 #include <QFontDatabase>
 #include <QFontDialog>
-#include <QFutureWatcher>
 #include <QInputDialog>
 #include <QJsonArray>
 #include <QJsonObject>
@@ -47,7 +46,6 @@
 #include <QTabWidget>
 #include <QTimer>
 #include <QVBoxLayout>
-#include <QtConcurrent/QtConcurrentRun>
 
 #include <algorithm>
 #include <array>
@@ -342,29 +340,24 @@ MainWindow::MainWindow(QWidget *parent)
     setupMenus();
     setupStatusBar();
     applyTheme();
-    m_reachability = newReachability();
-    m_reachabilityTimer = new QTimer(this);
-    m_reachabilityTimer->setInterval(1000);
-    connect(m_reachabilityTimer, &QTimer::timeout, this, &MainWindow::pollReachability);
-    m_reachabilityTimer->start();
-    m_networkWatcher = new QFutureWatcher<NetworkInfoRecord>(this);
-    connect(m_networkWatcher, &QFutureWatcher<NetworkInfoRecord>::finished, this, [this] {
-        m_networkFetching = false;
-        applyNetworkInfo(m_networkWatcher->result());
-        if (m_networkRefreshQueued) {
-            m_networkRefreshQueued = false;
-            refreshNetwork();
-        }
-    });
+    // Rust posts a wake-up from a runtime thread; hand it to the GUI thread
+    // and drain there. Freeing the handle in ~MainWindow is a barrier: no
+    // wake-up can touch `this` after it returns.
+    m_reachability = newReachability(
+        [](void *ctx) {
+            auto *window = static_cast<MainWindow *>(ctx);
+            QTimer::singleShot(0, window, [window] { window->pollReachability(); });
+        },
+        this);
     m_networkTimer = new QTimer(this);
     m_networkTimer->setInterval(10000);
-    connect(m_networkTimer, &QTimer::timeout, this, &MainWindow::refreshNetwork);
+    connect(m_networkTimer, &QTimer::timeout, this, [this] { refreshNetwork(); });
     m_networkTimer->start();
 #ifdef Q_OS_LINUX
     m_networkDebounce = new QTimer(this);
     m_networkDebounce->setSingleShot(true);
     m_networkDebounce->setInterval(250);
-    connect(m_networkDebounce, &QTimer::timeout, this, &MainWindow::refreshNetwork);
+    connect(m_networkDebounce, &QTimer::timeout, this, [this] { refreshNetwork(); });
     m_networkMonitor = new QProcess(this);
     connect(m_networkMonitor, &QProcess::readyReadStandardOutput, this, [this] { m_networkDebounce->start(); });
     m_networkMonitor->start(
@@ -849,6 +842,8 @@ void MainWindow::attachTerminalHandlers(TerminalTab *terminal, qint64 id) {
             [this](const QString &reason) { m_statusLabel->setText(reason); });
     connect(terminal, &TerminalTab::connectionFailed, this,
             [this](const qint64 failedId, const QString &message) { recordLastError(failedId, message); });
+    connect(terminal, &TerminalTab::connectionUnreachable, this,
+            [this](const qint64 failedId) { markConnectionReachability(failedId, Reachability::Unreachable); });
     connect(terminal, &TerminalTab::notification, this, [this](const QString &message, const bool error) {
         showToast(message, error ? ToastKind::Error : ToastKind::Info);
     });
@@ -866,6 +861,7 @@ void MainWindow::attachTerminalHandlers(TerminalTab *terminal, qint64 id) {
             // fingerprint reachability compares against (green badge).
             storeHostFingerprint(terminal->sshHandle(), id);
             recordLastError(id, QString());
+            markConnectionReachability(id, Reachability::Reachable);
         }
         m_sidebar->setConnectionStatus(id, connected);
         syncDashboardReachability();
@@ -1128,8 +1124,12 @@ QCoro::Task<> MainWindow::openRdpConnection(const qint64 id) {
     m_tabs->setCurrentIndex(index);
     m_sidebar->setConnectionStatus(id, true);
     refreshDashboardSessions();
-    connect(widget, &RDPWidget::sessionFailed, this,
-            [this](const qint64 failedId, const QString &message) { recordLastError(failedId, message); });
+    connect(widget, &RDPWidget::sessionFailed, this, [this](const qint64 failedId, const QString &message) {
+        recordLastError(failedId, message);
+        // RDP already marked the row active; the failed attempt is fresher
+        // than the last background round.
+        markConnectionReachability(failedId, Reachability::Unreachable);
+    });
     connect(widget, &RDPWidget::sessionEnded, this, [this, widget, id] {
         if (const int tabIndex = m_tabs->indexOf(widget); tabIndex >= 0) {
             m_tabs->removeTab(tabIndex);
@@ -1683,6 +1683,7 @@ void MainWindow::attachSftpSessionHandlers(TerminalTab *terminal, qint64 id, con
                 m_sftpOnlySessions.insert(terminal->sshHandle(), terminal);
                 storeHostFingerprint(terminal->sshHandle(), id);
                 recordLastError(id, QString());
+                markConnectionReachability(id, Reachability::Reachable);
                 m_sidebar->setConnectionStatus(id, true);
                 if (openBrowserOnConnect) {
                     showSftpTab(terminal->sshHandle(), name);
@@ -1696,6 +1697,8 @@ void MainWindow::attachSftpSessionHandlers(TerminalTab *terminal, qint64 id, con
                 showToast(message, ToastKind::Error);
                 closeSftpOnlySession(terminal);
             });
+    connect(terminal, &TerminalTab::connectionUnreachable, this,
+            [this](const qint64 failedId) { markConnectionReachability(failedId, Reachability::Unreachable); });
     connect(terminal, &TerminalTab::sessionEnded, this, [this, terminal](const QString &reason) {
         m_statusLabel->setText(reason);
         closeSftpOnlySession(terminal);
@@ -1960,40 +1963,41 @@ QCoro::Task<bool> MainWindow::recordLastError(const qint64 id, const QString mes
 }
 
 // Remmona `_on_tailscale_clicked` / `_on_tailscale_finished`.
-void MainWindow::toggleTailscale() {
+QCoro::Task<> MainWindow::toggleTailscale() {
     if (m_tailscaleBusy || !m_network.tailscaleAvailable) {
-        return;
+        co_return;
     }
     if (m_network.tailscaleState == TailscaleState::NeedsLogin) {
         m_statusLabel->setText(QStringLiteral("Tailscale non è autenticato: esegui 'sudo tailscale up' da terminale."));
-        return;
+        co_return;
     }
     const bool up = m_network.tailscaleState != TailscaleState::Running;
     m_tailscaleBusy = true;
     m_statusLabel->setText(up ? QStringLiteral("Attivazione Tailscale...")
                               : QStringLiteral("Disattivazione Tailscale..."));
     updateTailscaleButton();
-    auto *watcher = new QFutureWatcher<TailscaleCommandResult>(this);
-    connect(watcher, &QFutureWatcher<TailscaleCommandResult>::finished, this, [this, watcher, up] {
-        const auto [ok, result] = watcher->result();
-        watcher->deleteLater();
-        m_tailscaleBusy = false;
-        QString message;
-        auto kind = ToastKind::Inactive;
-        if (!ok) {
-            message = QStringLiteral("Comando Tailscale fallito: %1").arg(result);
-            kind = ToastKind::Error;
-        } else if (up) {
-            message = QStringLiteral("Tailscale attivato.");
-            kind = ToastKind::Success;
-        } else {
-            message = QStringLiteral("Tailscale disattivato.");
-        }
-        m_statusLabel->setText(message);
-        showToast(message, kind);
-        refreshNetwork();
-    });
-    watcher->setFuture(QtConcurrent::run([up] { return setTailscale(up); }));
+    const QPointer<MainWindow> self(this);
+    const Result<TailscaleCommandResult> response = co_await setTailscale(up);
+    if (self.isNull()) {
+        co_return;
+    }
+    m_tailscaleBusy = false;
+    const TailscaleCommandResult result =
+        response.ok ? response.value : TailscaleCommandResult{.ok = false, .message = response.error};
+    QString message;
+    auto kind = ToastKind::Inactive;
+    if (!result.ok) {
+        message = QStringLiteral("Comando Tailscale fallito: %1").arg(result.message);
+        kind = ToastKind::Error;
+    } else if (up) {
+        message = QStringLiteral("Tailscale attivato.");
+        kind = ToastKind::Success;
+    } else {
+        message = QStringLiteral("Tailscale disattivato.");
+    }
+    m_statusLabel->setText(message);
+    showToast(message, kind);
+    refreshNetwork();
 }
 
 void MainWindow::openTunnelDialog() {
@@ -2280,6 +2284,11 @@ void MainWindow::syncDashboardReachability() const {
                                  m_sidebar->mismatchConnectionIds());
 }
 
+void MainWindow::markConnectionReachability(const qint64 id, const Reachability status) {
+    m_sidebar->setReachability({ReachabilityEvent{.id = id, .status = status}});
+    syncDashboardReachability();
+}
+
 void MainWindow::refreshReachability() {
     m_pendingReachability.clear();
     for (const ConnectionRecord &connection : std::as_const(m_snapshot.connections)) {
@@ -2289,13 +2298,22 @@ void MainWindow::refreshReachability() {
     updateReachability(m_reachability, m_snapshot.connections);
 }
 
-void MainWindow::refreshNetwork() {
+QCoro::Task<> MainWindow::refreshNetwork() {
     if (m_networkFetching) {
         m_networkRefreshQueued = true;
-        return;
+        co_return;
     }
     m_networkFetching = true;
-    m_networkWatcher->setFuture(QtConcurrent::run(networkInfo));
+    const QPointer<MainWindow> self(this);
+    do {
+        m_networkRefreshQueued = false;
+        NetworkInfoRecord info = co_await networkInfo();
+        if (self.isNull()) {
+            co_return;
+        }
+        applyNetworkInfo(info);
+    } while (m_networkRefreshQueued);
+    m_networkFetching = false;
 }
 
 void MainWindow::applyNetworkInfo(const NetworkInfoRecord &info) {

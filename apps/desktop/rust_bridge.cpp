@@ -295,6 +295,14 @@ qint64 idData(const QJsonValue &data) { return data.toObject().value(QStringLite
 QString stringData(const QJsonValue &data) { return data.toString(); }
 QJsonObject objectData(const QJsonValue &data) { return data.toObject(); }
 
+TailscaleCommandResult tailscaleResultData(const QJsonValue &data) {
+    const QJsonObject object = data.toObject();
+    return {
+        .ok = object.value(QStringLiteral("ok")).toBool(),
+        .message = object.value(QStringLiteral("message")).toString(),
+    };
+}
+
 QVector<qint64> idsData(const QJsonValue &data) {
     QVector<qint64> ids;
     for (const QJsonArray values = data.toArray(); const auto &value : values) {
@@ -708,39 +716,92 @@ BridgeRequest<Mutation<bool>> recordHostFingerprint(const ScampiSsh *session, co
 
 } // namespace bridge
 
-ScampiSsh *sshConnect(const QJsonObject &config) {
+ScampiSsh *sshConnect(const QJsonObject &config, ScampiNotify notify, void *ctx) {
     const QByteArray json = QJsonDocument(config).toJson(QJsonDocument::Compact);
-    return scampi_ssh_connect_json(json.constData());
+    return scampi_ssh_connect_json(json.constData(), notify, ctx);
 }
 
-ScampiSsh *sshOpenShell(ScampiSsh *parent, const int cols, const int rows, const QString &directory) {
+ScampiSsh *sshOpenShell(ScampiSsh *parent, const int cols, const int rows, const QString &directory,
+                        ScampiNotify notify, void *ctx) {
     const QByteArray value = directory.toUtf8();
     return scampi_ssh_open_shell(parent, cols > 0 ? static_cast<uint32_t>(cols) : 0U,
                                  rows > 0 ? static_cast<uint32_t>(rows) : 0U,
-                                 value.isEmpty() ? nullptr : value.constData());
+                                 value.isEmpty() ? nullptr : value.constData(), notify, ctx);
 }
 
 int sshErrorKind(const ScampiSsh *session) {
     return session == nullptr ? SCAMPI_SSH_ERROR_NONE : scampi_ssh_error_kind(session);
 }
 
-QString sshExec(ScampiSsh *session, const QString &command, QString *error) {
-    const QByteArray value = command.toUtf8();
-    try {
-        const QJsonObject response = parseResponse(takeString(scampi_ssh_exec(session, value.constData())));
-        if (error != nullptr) {
-            error->clear();
-        }
-        return response.value(QStringLiteral("data")).toString();
-    } catch (const std::exception &exception) {
-        if (error != nullptr) {
-            *error = QString::fromUtf8(exception.what());
-        }
-        return {};
+namespace {
+
+QVector<QString> stringListData(const QJsonValue &data) {
+    QVector<QString> values;
+    for (const QJsonArray array = data.toArray(); const auto &value : array) {
+        values.append(value.toString());
     }
+    return values;
 }
 
-QVector<QString> pasteUpload(ScampiSsh *session, const QVector<PasteUploadItem> &items, QString *error) {
+// Rust answers `Ok(())` for SFTP mutations: a successful envelope is the value.
+bool okData(const QJsonValue &data) {
+    Q_UNUSED(data)
+    return true;
+}
+
+SftpListing sftpListingData(const QJsonValue &data) {
+    const QJsonObject object = data.toObject();
+    SftpListing listing;
+    listing.path = text(object, "path");
+    for (const QJsonArray items = object.value(QStringLiteral("entries")).toArray(); const auto &item : items) {
+        const QJsonObject entry = item.toObject();
+        SftpEntryRecord record;
+        record.name = text(entry, "name");
+        record.path = text(entry, "path");
+        record.size = integer(entry, "size");
+        record.isDir = boolean(entry, "is_dir");
+        record.isSymlink = boolean(entry, "is_symlink");
+        record.permissions = text(entry, "permissions");
+        record.modified = integer(entry, "modified");
+        listing.entries.append(record);
+    }
+    return listing;
+}
+
+TransferStatus parseTransferStatus(const QJsonObject &data) {
+    TransferStatus status;
+    status.transferred = static_cast<quint64>(data.value(QStringLiteral("transferred")).toDouble());
+    status.total = static_cast<quint64>(data.value(QStringLiteral("total")).toDouble());
+    status.done = data.value(QStringLiteral("done")).toBool();
+    status.cancelled = data.value(QStringLiteral("cancelled")).toBool();
+    if (const QJsonValue error = data.value(QStringLiteral("error")); error.isString()) {
+        status.error = error.toString();
+    }
+    return status;
+}
+
+TransferStatus transferStatusData(const QJsonValue &data) { return parseTransferStatus(data.toObject()); }
+
+int tunnelPortData(const QJsonValue &data) {
+    return static_cast<int>(data.toObject().value(QStringLiteral("local_port")).toInteger());
+}
+
+} // namespace
+
+BridgeRequest<bool> trustHostKey(ScampiSsh *session) {
+    return startRequest(&boolData, [session](const ScampiCallback callback, void *ctx) {
+        return scampi_ssh_trust_host(session, callback, ctx);
+    });
+}
+
+BridgeRequest<QString> sshExec(ScampiSsh *session, const QString &command) {
+    const QByteArray value = command.toUtf8();
+    return startRequest(&stringData, [&value, session](const ScampiCallback callback, void *ctx) {
+        return scampi_ssh_exec(session, value.constData(), callback, ctx);
+    });
+}
+
+BridgeRequest<QVector<QString>> pasteUpload(ScampiSsh *session, const QVector<PasteUploadItem> &items) {
     QJsonArray payload;
     for (const auto &[name, data, localPath] : items) {
         QJsonObject object{
@@ -755,39 +816,10 @@ QVector<QString> pasteUpload(ScampiSsh *session, const QVector<PasteUploadItem> 
         payload.append(object);
     }
     const QByteArray json = QJsonDocument(payload).toJson(QJsonDocument::Compact);
-    try {
-        const QJsonObject response = parseResponse(takeString(scampi_paste_upload(session, json.constData())));
-        QVector<QString> paths;
-        for (const QJsonArray array = response.value(QStringLiteral("data")).toArray(); const auto &value : array) {
-            paths.append(value.toString());
-        }
-        if (error != nullptr) {
-            error->clear();
-        }
-        return paths;
-    } catch (const std::exception &exception) {
-        if (error != nullptr) {
-            *error = QString::fromUtf8(exception.what());
-        }
-        return {};
-    }
+    return startRequest(&stringListData, [&json, session](const ScampiCallback callback, void *ctx) {
+        return scampi_paste_upload(session, json.constData(), callback, ctx);
+    });
 }
-
-namespace {
-
-TransferStatus parseTransferStatus(const QJsonObject &data) {
-    TransferStatus status;
-    status.transferred = static_cast<quint64>(data.value(QStringLiteral("transferred")).toDouble());
-    status.total = static_cast<quint64>(data.value(QStringLiteral("total")).toDouble());
-    status.done = data.value(QStringLiteral("done")).toBool();
-    status.cancelled = data.value(QStringLiteral("cancelled")).toBool();
-    if (const QJsonValue error = data.value(QStringLiteral("error")); error.isString()) {
-        status.error = error.toString();
-    }
-    return status;
-}
-
-} // namespace
 
 ScampiTransfer *newSftpTransfer() { return scampi_sftp_transfer_new(); }
 
@@ -797,34 +829,23 @@ void freeSftpTransfer(ScampiTransfer *transfer) {
     }
 }
 
-bool startSftpTransfer(ScampiSsh *session, const int slot, const bool upload, const QString &local,
-                       const QString &remote, ScampiTransfer *transfer, QString *error) {
+BridgeRequest<TransferStatus> startSftpTransfer(ScampiSsh *session, const int slot, const bool upload,
+                                                const QString &local, const QString &remote, ScampiTransfer *transfer,
+                                                ScampiNotify progress, void *progressCtx) {
     const QByteArray operation = upload ? QByteArray("upload") : QByteArray("download");
     const QByteArray localValue = local.toUtf8();
     const QByteArray remoteValue = remote.toUtf8();
-    try {
-        parseResponse(
-            takeString(scampi_sftp_transfer_start(session, static_cast<uint32_t>(slot), operation.constData(),
-                                                  localValue.constData(), remoteValue.constData(), transfer)));
-        if (error != nullptr) {
-            error->clear();
-        }
-        return true;
-    } catch (const std::exception &exception) {
-        if (error != nullptr) {
-            *error = QString::fromUtf8(exception.what());
-        }
-        return false;
-    }
+    return startRequest(&transferStatusData,
+                        [&operation, &localValue, &remoteValue, session, slot, transfer, progress,
+                         progressCtx](const ScampiCallback callback, void *ctx) {
+                            return scampi_sftp_transfer_start(
+                                session, static_cast<uint32_t>(slot), operation.constData(), localValue.constData(),
+                                remoteValue.constData(), transfer, progress, progressCtx, callback, ctx);
+                        });
 }
 
 TransferStatus sftpTransferStatus(ScampiTransfer *transfer) {
     const QJsonObject response = parseResponse(takeString(scampi_sftp_transfer_status(transfer)));
-    return parseTransferStatus(response.value(QStringLiteral("data")).toObject());
-}
-
-TransferStatus waitSftpTransfer(ScampiTransfer *transfer) {
-    const QJsonObject response = parseResponse(takeString(scampi_sftp_transfer_wait(transfer)));
     return parseTransferStatus(response.value(QStringLiteral("data")).toObject());
 }
 
@@ -834,132 +855,87 @@ void cancelSftpTransfer(ScampiTransfer *transfer) {
     }
 }
 
-SftpListing sftpList(ScampiSsh *session, const QString &path, QString *error) {
+BridgeRequest<SftpListing> sftpList(ScampiSsh *session, const QString &path) {
     const QByteArray value = path.toUtf8();
-    SftpListing listing;
-    try {
-        const QJsonObject data = responseData(parseResponse(takeString(scampi_sftp_list(session, value.constData()))));
-        listing.path = text(data, "path");
-        for (const QJsonArray items = data.value(QStringLiteral("entries")).toArray(); const auto &item : items) {
-            const QJsonObject object = item.toObject();
-            SftpEntryRecord entry;
-            entry.name = text(object, "name");
-            entry.path = text(object, "path");
-            entry.size = integer(object, "size");
-            entry.isDir = boolean(object, "is_dir");
-            entry.isSymlink = boolean(object, "is_symlink");
-            entry.permissions = text(object, "permissions");
-            entry.modified = integer(object, "modified");
-            listing.entries.append(entry);
-        }
-    } catch (const std::exception &exception) {
-        if (error == nullptr) {
-            throw;
-        }
-        *error = QString::fromUtf8(exception.what());
-        return {};
-    }
-    if (error != nullptr) {
-        error->clear();
-    }
-    return listing;
+    return startRequest(&sftpListingData, [&value, session](const ScampiCallback callback, void *ctx) {
+        return scampi_sftp_list(session, value.constData(), callback, ctx);
+    });
 }
 
-namespace {
-
-bool sftpResult(const QString &json, QString *error) {
-    QJsonParseError parseError{};
-    const QJsonDocument document = QJsonDocument::fromJson(json.toUtf8(), &parseError);
-    if (const QJsonObject response = document.object();
-        parseError.error != QJsonParseError::NoError || !response.value(QStringLiteral("ok")).toBool()) {
-        if (error != nullptr) {
-            *error = response.value(QStringLiteral("error")).toString(QStringLiteral("Operazione SFTP fallita"));
-        }
-        return false;
-    }
-    if (error != nullptr) {
-        error->clear();
-    }
-    return true;
-}
-
-QString takeJson(char *raw) {
-    if (raw == nullptr) {
-        return {};
-    }
-    const QString value = QString::fromUtf8(raw);
-    scampi_string_free(raw);
-    return value;
-}
-
-} // namespace
-
-bool sftpMkdir(ScampiSsh *session, const QString &path, QString *error) {
+BridgeRequest<bool> sftpMkdir(ScampiSsh *session, const QString &path) {
     const QByteArray value = path.toUtf8();
-    return sftpResult(takeJson(scampi_sftp_mkdir(session, value.constData())), error);
+    return startRequest(&okData, [&value, session](const ScampiCallback callback, void *ctx) {
+        return scampi_sftp_mkdir(session, value.constData(), callback, ctx);
+    });
 }
 
-bool sftpCreateFile(ScampiSsh *session, const QString &path, QString *error) {
+BridgeRequest<bool> sftpCreateFile(ScampiSsh *session, const QString &path) {
     const QByteArray value = path.toUtf8();
-    return sftpResult(takeJson(scampi_sftp_create_file(session, value.constData())), error);
+    return startRequest(&okData, [&value, session](const ScampiCallback callback, void *ctx) {
+        return scampi_sftp_create_file(session, value.constData(), callback, ctx);
+    });
 }
 
-bool sftpSymlink(ScampiSsh *session, const QString &linkPath, const QString &target, QString *error) {
+BridgeRequest<bool> sftpSymlink(ScampiSsh *session, const QString &linkPath, const QString &target) {
     const QByteArray linkValue = linkPath.toUtf8();
     const QByteArray targetValue = target.toUtf8();
-    return sftpResult(takeJson(scampi_sftp_symlink(session, linkValue.constData(), targetValue.constData())), error);
+    return startRequest(&okData, [&linkValue, &targetValue, session](const ScampiCallback callback, void *ctx) {
+        return scampi_sftp_symlink(session, linkValue.constData(), targetValue.constData(), callback, ctx);
+    });
 }
 
-bool sftpChmod(ScampiSsh *session, const QString &path, const uint32_t mode, QString *error) {
+BridgeRequest<bool> sftpChmod(ScampiSsh *session, const QString &path, const uint32_t mode) {
     const QByteArray value = path.toUtf8();
-    return sftpResult(takeJson(scampi_sftp_chmod(session, value.constData(), mode)), error);
+    return startRequest(&okData, [&value, session, mode](const ScampiCallback callback, void *ctx) {
+        return scampi_sftp_chmod(session, value.constData(), mode, callback, ctx);
+    });
 }
 
-bool sftpRename(ScampiSsh *session, const QString &oldPath, const QString &newPath, QString *error) {
+BridgeRequest<bool> sftpRename(ScampiSsh *session, const QString &oldPath, const QString &newPath) {
     const QByteArray oldValue = oldPath.toUtf8();
     const QByteArray newValue = newPath.toUtf8();
-    return sftpResult(takeJson(scampi_sftp_rename(session, oldValue.constData(), newValue.constData())), error);
+    return startRequest(&okData, [&oldValue, &newValue, session](const ScampiCallback callback, void *ctx) {
+        return scampi_sftp_rename(session, oldValue.constData(), newValue.constData(), callback, ctx);
+    });
 }
 
-bool sftpDelete(ScampiSsh *session, const QString &path, QString *error) {
+BridgeRequest<bool> sftpDelete(ScampiSsh *session, const QString &path) {
     const QByteArray value = path.toUtf8();
-    return sftpResult(takeJson(scampi_sftp_delete(session, value.constData())), error);
+    return startRequest(&okData, [&value, session](const ScampiCallback callback, void *ctx) {
+        return scampi_sftp_delete(session, value.constData(), callback, ctx);
+    });
 }
 
-bool sftpUpload(ScampiSsh *session, const QString &localPath, const QString &remotePath, QString *error) {
+BridgeRequest<bool> sftpUpload(ScampiSsh *session, const QString &localPath, const QString &remotePath) {
     const QByteArray local = localPath.toUtf8();
     const QByteArray remote = remotePath.toUtf8();
-    return sftpResult(takeJson(scampi_sftp_upload(session, local.constData(), remote.constData())), error);
+    return startRequest(&okData, [&local, &remote, session](const ScampiCallback callback, void *ctx) {
+        return scampi_sftp_upload(session, local.constData(), remote.constData(), callback, ctx);
+    });
 }
 
-bool sftpDownload(ScampiSsh *session, const QString &remotePath, const QString &localPath, QString *error) {
+BridgeRequest<bool> sftpDownload(ScampiSsh *session, const QString &remotePath, const QString &localPath) {
     const QByteArray remote = remotePath.toUtf8();
     const QByteArray local = localPath.toUtf8();
-    return sftpResult(takeJson(scampi_sftp_download(session, remote.constData(), local.constData())), error);
+    return startRequest(&okData, [&remote, &local, session](const ScampiCallback callback, void *ctx) {
+        return scampi_sftp_download(session, remote.constData(), local.constData(), callback, ctx);
+    });
 }
 
-int createTunnel(ScampiSsh *session, const int localPort, const QString &remoteHost, const int remotePort,
-                 QString *error) {
+BridgeRequest<int> createTunnel(ScampiSsh *session, const int localPort, const QString &remoteHost,
+                                const int remotePort) {
     const QByteArray host = remoteHost.toUtf8();
-    char *raw = scampi_ssh_create_tunnel(session, static_cast<uint16_t>(localPort), host.constData(),
-                                         static_cast<uint16_t>(remotePort));
-    const QString json = takeJson(raw);
-    QJsonParseError parseError{};
-    const QJsonObject response = QJsonDocument::fromJson(json.toUtf8(), &parseError).object();
-    if (parseError.error != QJsonParseError::NoError || !response.value(QStringLiteral("ok")).toBool()) {
-        if (error != nullptr) {
-            *error = response.value(QStringLiteral("error")).toString(QStringLiteral("Creazione tunnel fallita"));
-        }
-        return -1;
-    }
-    if (error != nullptr) {
-        error->clear();
-    }
-    return response.value(QStringLiteral("data")).toObject().value(QStringLiteral("local_port")).toInt(-1);
+    return startRequest(&tunnelPortData,
+                        [&host, session, localPort, remotePort](const ScampiCallback callback, void *ctx) {
+                            return scampi_ssh_create_tunnel(session, static_cast<uint16_t>(localPort), host.constData(),
+                                                            static_cast<uint16_t>(remotePort), callback, ctx);
+                        });
 }
 
-bool stopTunnel(ScampiSsh *session, const int localPort) {
-    return scampi_ssh_stop_tunnel(session, static_cast<uint16_t>(localPort)) == 0;
+BridgeRequest<bool> stopTunnel(ScampiSsh *session, const int localPort) {
+    return startRequest(&boolData, [session, localPort](const ScampiCallback callback, void *ctx) {
+        return scampi_ssh_stop_tunnel(session, static_cast<uint16_t>(localPort), callback, ctx);
+    });
 }
 
 TunnelTraffic tunnelStats(ScampiSsh *session, const int localPort) {
@@ -976,9 +952,10 @@ TunnelTraffic tunnelStats(ScampiSsh *session, const int localPort) {
     return traffic;
 }
 
-NetworkInfoRecord networkInfo() {
-    const QJsonObject response = parseResponse(takeString(scampi_network_info()));
-    const QJsonObject data = response.value(QStringLiteral("data")).toObject();
+QCoro::Task<NetworkInfoRecord> networkInfo() {
+    Result<QJsonObject> net = co_await startRequest(
+        &objectData, [](const ScampiCallback callback, void *ctx) { return scampi_network_info(callback, ctx); });
+    const QJsonObject data = net.ok ? net.value : QJsonObject{};
     NetworkInfoRecord record;
     record.detailed = data.value(QStringLiteral("detailed")).toBool();
     record.viaVpn = data.value(QStringLiteral("via_vpn")).toBool();
@@ -996,33 +973,26 @@ NetworkInfoRecord networkInfo() {
         record.vpnIp = vpn.value(QStringLiteral("ip")).toString();
     }
 
-    const QJsonObject tailscaleResponse = parseResponse(takeString(scampi_tailscale_status()));
-    const QJsonObject tailscale = tailscaleResponse.value(QStringLiteral("data")).toObject();
+    Result<QJsonObject> tailscaleResult = co_await startRequest(
+        &objectData, [](const ScampiCallback callback, void *ctx) { return scampi_tailscale_status(callback, ctx); });
+    const QJsonObject tailscale = tailscaleResult.ok ? tailscaleResult.value : QJsonObject{};
     record.tailscaleAvailable = tailscale.value(QStringLiteral("available")).toBool();
     record.tailscaleState = parseTailscaleState(tailscale.value(QStringLiteral("state")).toString());
     if (const QJsonValue tailscaleIp = tailscale.value(QStringLiteral("ip")); tailscaleIp.isString()) {
         record.tailscaleIp = tailscaleIp.toString();
     }
-    return record;
+    co_return record;
 }
 
-TailscaleCommandResult setTailscale(const bool up) {
-    TailscaleCommandResult result;
-    try {
-        const QJsonObject response = parseResponse(takeString(scampi_tailscale_set(up ? 1 : 0)));
-        const QJsonObject data = response.value(QStringLiteral("data")).toObject();
-        result.ok = data.value(QStringLiteral("ok")).toBool();
-        result.message = data.value(QStringLiteral("message")).toString();
-    } catch (const std::exception &exception) {
-        result.ok = false;
-        result.message = QString::fromUtf8(exception.what());
-    }
-    return result;
+BridgeRequest<TailscaleCommandResult> setTailscale(const bool up) {
+    return startRequest(&tailscaleResultData, [up](const ScampiCallback callback, void *ctx) {
+        return scampi_tailscale_set(up ? 1 : 0, callback, ctx);
+    });
 }
 
 bool tailscaleDownSync() { return scampi_tailscale_down_sync() != 0; }
 
-ScampiReachability *newReachability() { return scampi_reachability_new(); }
+ScampiReachability *newReachability(ScampiNotify callback, void *ctx) { return scampi_reachability_new(callback, ctx); }
 
 void updateReachability(ScampiReachability *handle, const QVector<ConnectionRecord> &connections) {
     if (handle == nullptr) {

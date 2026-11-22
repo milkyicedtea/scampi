@@ -426,3 +426,24 @@ Bridge (`:1155-1176`): `scampi_network_info`, `scampi_tailscale_status`,
 `main_window.cpp:1852` (QtConcurrent network refresh) and `:1569`
 (tailscale) become coroutines; existing debounce/coalescing timers
 (`m_networkDebounce`, `main_window.cpp:255-263`) stay.
+
+---
+
+## Outcome (2026-11-21)
+
+- §1 Send probe: no fixes were needed; `run_async` and the per-session tasks
+  spawn on the bridge `Handle`. The lifetime hazard was handled with a
+  per-connection `JoinSet` (`TaskScope`), and the head-of-line hazard with
+  `Arc<client::Handle<_>>` + spawned channel opens. A fake-server test
+  (700 ms channel-open delay) pins it.
+- §2 keyring: stayed on `keyring` 3.6 with `spawn_blocking` and one permit;
+  no 4.x migration.
+- §3 map: all listed `std::mpsc + recv_timeout` calls became `oneshot` +
+  `tokio::time::timeout` with the same durations; `receive_sftp`,
+  `scampi_sftp_transfer_wait`, `TmuxScrollPump`/`drain_pump` and the unused
+  `SshSession::sftp_*` wrappers are deleted. `tunnel_stats` reads shared
+  counters (no command round trip); upload/download/paste use a reserved pool
+  slot.
+- §4 reachability/network: `Handle`-based, push wake-ups, no per-call runtime;
+  `run_command_with_timeout` uses `tokio::process` + `kill_on_drop`, dropping
+  `wait-timeout`.

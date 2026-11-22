@@ -113,7 +113,6 @@ target_link_libraries(scampi PRIVATE
     Qt6::Core
     Qt6::Gui
     Qt6::Widgets
-    Qt6::Concurrent
     Qt6::Svg
     QCoro6::Core
     scampi_bridge
@@ -219,8 +218,7 @@ if(BUILD_TESTING)
         Qt6::Core
         Qt6::Gui
         Qt6::Widgets
-        Qt6::Concurrent
-        Qt6::Svg
+            Qt6::Svg
         Qt6::Test
         QCoro6::Core
         QCoro6::Test

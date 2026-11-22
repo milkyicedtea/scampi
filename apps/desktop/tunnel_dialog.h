@@ -36,12 +36,12 @@ public:
 
 private:
     void setupUi();
-    void addTunnel();
-    void removeTunnel();
+    QCoro::Task<> addTunnel();
+    QCoro::Task<> removeTunnel();
     void refreshTable() const;
     void refreshTraffic();
     void copyPort() const;
-    void restoreTunnels();
+    QCoro::Task<> restoreTunnels();
     // Fire-and-forget: a failure shows in the status line.
     QCoro::Task<> persistTunnels();
 
@@ -55,4 +55,5 @@ private:
     QTableWidget *m_table = nullptr;
     QLabel *m_status = nullptr;
     QTimer *m_statsTimer = nullptr;
+    bool m_busy = false;
 };

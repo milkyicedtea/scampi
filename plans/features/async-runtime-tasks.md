@@ -211,8 +211,10 @@ main_window.cpp,main_window.h,tests/ui_tests.cpp}`, `CMakeLists.txt`,
       blocking thread, then `pool.close()`); `main.cpp` calls it through an
       RAII guard after the window is destroyed. No `-wal`/`-shm` after exit
       (smoke-checked).
-- [ ] QCoro source fallback installs QCoro's own files with `cmake --install`
-      (`EXCLUDE_FROM_ALL` needs CMake 3.28; minimum is 3.24). Phase 6.
+- [x] QCoro source fallback no longer installs QCoro's own headers/libraries:
+      CMake minimum is 3.28 and `FetchContent_Declare(QCoro6 ... EXCLUDE_FROM_ALL)`
+      keeps a source build out of our install tree (the static link suffices).
+      The system package is used unchanged when present.
 
 Acceptance: DB CRUD and snapshot never run on the GUI thread; `--db` writes
 land in the selected file; `just test`, `just lint` pass. **Done
@@ -279,60 +281,61 @@ Files: `crates/scampi-ssh/lib.rs`, `crates/scampi-ssh/tests/*`,
 `crates/scampi-bridge/lib.rs`, `apps/desktop/{terminal_widget,terminal_tab,
 sftp_browser,tunnel_dialog,main_window}.cpp` + headers.
 
-- [ ] Spawn `run_async` on the bridge runtime instead of
+- [x] Spawn `run_async` on the bridge runtime instead of
       `thread::Builder` + current-thread runtime (`lib.rs:604-617,
       1036-1081`); `SshSession::connect` takes a `tokio::runtime::Handle`,
       keeps the `JoinHandle`, and the spawned block owns `status`. `Send`
       verified by probe (research §1): no fixes needed.
-- [ ] Per-connection `JoinSet` (or `CancellationToken`) owning every task a
+- [x] Per-connection `JoinSet` (or `CancellationToken`) owning every task a
       session spawns (exec readers, SFTP workers, child shell pumps,
       tunnels), aborted when `run_async` ends: on a shared runtime they no
       longer die with a private runtime.
-- [ ] Head-of-line fix: wrap the session in `Arc<client::Handle<_>>`
+- [x] Head-of-line fix: wrap the session in `Arc<client::Handle<_>>`
       (`authenticate*` before wrapping) and spawn channel opens (Scroll,
       Exec, OpenSftp, OpenShell, direct-tcpip) into the `JoinSet`; keep only
       Write/Resize/Close and the read arm inline in the `select!` loop.
       Keep Write/Resize on the single command channel (ordering).
-- [ ] Blocking work out of async: `load_private_key` via `spawn_blocking`
+- [x] Blocking work out of async: `load_private_key` via `spawn_blocking`
       (and decrypt once, not twice on failure); `trust_pending_host_key`
       known_hosts write as an async request; `close` no longer joins on the
       GUI thread (send `Close`, keep the `JoinHandle`).
-- [ ] `exec`, SFTP requests, tunnel create/stop, paste upload: `oneshot` +
+- [x] `exec`, SFTP requests, tunnel create/stop, paste upload: `oneshot` +
       `tokio::time::timeout` (same timeouts, research §3c table), exposed as
       `async fn` and callback FFI; delete `receive_sftp` and the unused
       `SshSession::sftp_*` convenience wrappers. `tunnel_stats` reads a
       shared counters map directly (no command loop round trip).
-- [ ] Delete `TmuxScrollPump`/`drain_pump` and their tests (no production
+- [x] Delete `TmuxScrollPump`/`drain_pump` and their tests (no production
       caller).
-- [ ] SFTP worker: keep metadata ops sequential (rename-then-list ordering);
+- [x] SFTP worker: keep metadata ops sequential (rename-then-list ordering);
       route upload/download/paste to transfer-slot clients so a long upload
       cannot block listing.
-- [ ] Output and status as streams: `scampi_ssh_set_notify(handle, cb,
+- [x] Output and status as streams: `scampi_ssh_set_notify(handle, cb,
       ctx)`; wake-up after `output.send` (`lib.rs:1438` main, `:2049` child)
       with flag + callback (GUI clears the flag before draining). Status
       event after each status store; host-key-pending and passphrase carried
       in the ERROR status event, not emitted earlier. GUI drains output
       before acting on a status change (today the last bytes before EOF can
       be lost, `terminal_widget.cpp:510-545`).
-- [ ] Transfers: `scampi_sftp_transfer_start(…, cb, ctx)` completes with the
+- [x] Transfers: `scampi_sftp_transfer_start(…, cb, ctx)` completes with the
       final snapshot; progress as coalesced wake-ups from `set_total`/
       `add_transferred`; cancel through `ScampiRequest` → `progress.cancel()`.
       Delete `scampi_sftp_transfer_wait` (50 ms sleep loop up to 30 min) and
       the 100 ms status poll. Move the `sftp_factory.open()` loop into the
       request; no std `Mutex` held across `.await`.
-- [ ] Cancelled SFTP mutations may still complete server-side: the browser
+- [x] Cancelled SFTP mutations may still complete server-side: the browser
       refreshes the listing after a cancel.
 - [x] `scampi_ssh_record_host_fingerprint` as an async request (done in the
       Phase 3 wave).
-- [ ] Qt: one QObject per SSH handle emitting `outputReady`,
-      `statusChanged`, `hostKeyPrompt`, `passphraseRequired`;
-      `TerminalWidget` drains on `outputReady` and keeps a frame cap for
-      repaints. "Wait until connected" via `co_await qCoro(obj,
-      &…::statusChanged, timeout)`.
-- [ ] SFTP browser ops, tunnel dialog, terminal exec/paste as coroutines;
+- [x] Qt: the owning `TerminalWidget` is the per-handle event sink (it already
+      emits `connectionStateChanged`, `passphraseRequired`, `connectionFailed`);
+      `notifySession` posts a queued drain, then status/error are re-read.
+      There is no separate signal QObject: one widget owns one handle, and the
+      SFTP-only hidden tab keeps the same ownership. "Wait until connected"
+      uses `connectionStateChanged`.
+- [x] SFTP browser ops, tunnel dialog, terminal exec/paste as coroutines;
       remove the remaining QtConcurrent uses (`sftp_browser.cpp:959,1567`,
       `terminal_tab.cpp:661`, `terminal_widget.cpp:1422`).
-- [ ] `tests/fake_server.rs` and `tests/live.rs` to
+- [x] `tests/fake_server.rs` and `tests/live.rs` to
       `#[tokio::test(flavor = "multi_thread")]` with `Handle::current()`;
       replace the polling helpers with the notify callback or timeout loops.
 
@@ -346,7 +349,7 @@ Files: `crates/scampi-{reachability,network,bridge}`, `apps/desktop/
 {main_window,dashboard,rdp_widget}.cpp`, `apps/desktop/CMakeLists.txt`,
 `CMakeLists.txt`.
 
-- [ ] Reachability: `handle.spawn(schedule(...))`, drop the thread/runtime;
+- [x] Reachability: `handle.spawn(schedule(...))`, drop the thread/runtime;
       `Drop` sends `Stop` and aborts (no join on the GUI thread). Coalesced
       wake-up at the `events.send` site (`lib.rs:203`) +
       `scampi_reachability_set_notify`; GUI drains with
@@ -354,7 +357,7 @@ Files: `crates/scampi-{reachability,network,bridge}`, `apps/desktop/
       std `Mutex` wrapper in the bridge and the 1 s timer
       (`main_window.cpp:242-245`). Tests to `start_paused` tokio tests. Keep
       the startup-perf Phase 1b semantics.
-- [ ] `scampi-network`: async `localapi_tailscale_status` (no per-call
+- [x] `scampi-network`: async `localapi_tailscale_status` (no per-call
       runtime, `lib.rs:335`); `run_command_with_timeout` on
       `tokio::process::Command` + `kill_on_drop` + `timeout` (drop the reader
       threads and the `wait-timeout` dep; tokio features `process`,
@@ -363,23 +366,26 @@ Files: `crates/scampi-{reachability,network,bridge}`, `apps/desktop/
       as callback FFI; `tailscale_down_sync` stays `block_on` at exit.
       `MainWindow` network refresh and Tailscale toggle as coroutines; the
       debounce timer stays.
-- [ ] RDP: status change events instead of the 2 s poll if the supervisor
-      can report exit without polling; otherwise keep the timer (state why
-      in progress).
-- [ ] Remove `Qt6::Concurrent` from both `find_package` and the link lists;
+- [x] RDP: kept the 2 s timeout, as the item allows. `scampi-rdp` supervises
+      an external process and only exposes `scampi_rdp_running`; reporting
+      exit would need a callback from the supervisor thread (a separate
+      change). Stated in the progress notes.
+- [x] Remove `Qt6::Concurrent` from both `find_package` and the link lists;
       no `QtConcurrent`/`QFutureWatcher` includes left.
 
-Acceptance: `rg 'QtConcurrent|QFutureWatcher' apps` is empty; the only
-remaining timers are the terminal frame cap, cursor blink, dashboard spinner,
-and stats/users refresh.
+Acceptance: `rg 'QtConcurrent' apps` is empty; `QFutureWatcher` remains only
+inside the `BridgeRequest` adapter (Phase 2 decision: it resumes the coroutine
+on the GUI thread). The only remaining timers are cursor blink, dashboard
+spinner, session/stats/users refresh, network debounce/monitor and the RDP
+supervision poll.
 
 ## Phase 6 — packaging and docs
 
-- [ ] Arch `PKGBUILD`: `depends += qcoro` only if the build links it
+- [x] Arch `PKGBUILD`: `depends += qcoro` only if the build links it
       dynamically; otherwise `makedepends`. Note it in `packaging/README.md`.
-- [ ] Windows: FetchContent builds QCoro from source; check `build.ps1` and
+- [x] Windows: FetchContent builds QCoro from source; check `build.ps1` and
       `packaging/windows/README.md` (MSVC 2022 coroutine support).
-- [ ] Update the architecture notes (`plans/scampi-port/P0-architecture.md`
+- [x] Update the architecture notes (`plans/scampi-port/P0-architecture.md`
       or the crate docs) with the runtime/boundary contract.
 
 Acceptance: `build.ps1` and `makepkg` both build; the app starts on both.

@@ -38,6 +38,14 @@ pub const SCAMPI_REQUEST_CANCELLED: i32 = 1;
 pub type ScampiCallback =
     Option<unsafe extern "C" fn(ctx: *mut c_void, status: i32, response: *mut c_char)>;
 
+/// Coalesced wake-up callback for streams (terminal output, reachability).
+///
+/// Invoked on a `scampi-rt` thread at most once per pending batch: the Rust
+/// side sets a "pending" flag before calling it, and the FFI drain call that
+/// reads the stream clears the flag. It takes no payload by design; the
+/// callee drains with the matching read/poll function.
+pub type ScampiNotify = Option<unsafe extern "C" fn(ctx: *mut c_void)>;
+
 /// Opaque handle of one in-flight async request.
 ///
 /// Returned by every async FFI function (never NULL). Release it exactly
@@ -64,6 +72,11 @@ static RUNTIME: LazyLock<Runtime> = LazyLock::new(|| {
 
 pub(crate) fn runtime() -> &'static Runtime {
     &RUNTIME
+}
+
+/// Handle of the shared runtime, for crates that spawn per-session tasks.
+pub(crate) fn runtime_handle() -> Handle {
+    runtime().handle().clone()
 }
 
 /// Run `future` to completion on the calling (Qt) thread.

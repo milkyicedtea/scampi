@@ -98,7 +98,7 @@ int main(int argc, char *argv[]) {
 
     if (parser.isSet(tailscaleSmokeOption)) {
         QTextStream out(stdout);
-        const NetworkInfoRecord info = networkInfo();
+        const NetworkInfoRecord info = QCoro::waitFor(networkInfo());
         out << "available: " << (info.tailscaleAvailable ? "yes" : "no") << "\n";
         out << "state: " << tailscaleStateName(info.tailscaleState) << "\n";
         out << "ip: " << info.tailscaleIp << "\n";

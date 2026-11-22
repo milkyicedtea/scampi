@@ -48,3 +48,33 @@ Answer under `## Answers` using the same numbers. Leave an answer blank to accep
 12. Migrate QSettings INI/registry into TOML/JSON, and Rust should read the same file as Python. Dual-write is not required, but a backup should be made before migration.
 13. Linux tarball + `.desktop` is preferred, but DEB/AUR/AppImage/Flatpak support is appreciated. Windows MSI/NSIS/portable plus shortcuts and ARP entry is preferred, but portable exe is acceptable. The packaging should be able to import/export settings from/to the Python version.
 14. The following smoke scenarios must pass on both OSes: SSH TUI, tmux scroll, paste upload, SFTP queue, RDP, Bitwarden sync, keyring unavailable, Windows shortcuts.
+## Runtime and FFI boundary (async runtime)
+
+- **One runtime.** `scampi-bridge::request` owns a process-wide multi-thread
+  tokio runtime (2–4 `scampi-rt` workers). Every I/O crate takes `&Handle` or
+  `spawn`s on it: storage (`deadpool-sqlite`), keyring (`spawn_blocking`,
+  serialized), Bitwarden, XPipe, SSH sessions, reachability, network. No crate
+  owns a runtime and no GUI thread performs I/O. Exceptions: terminal emulator
+  and pure helpers, startup settings read, `tailscaleDownSync` at exit (a
+  `block_on` from the Qt thread only), RDP process supervision (external
+  process, 2 s status timer).
+- **Requests.** Every async FFI call returns a `ScampiRequest*` and reports
+  exactly once through `ScampiCallback` (done / cancelled / panic), always from
+  a runtime thread, never inline. Results are `{ok, value, error}` envelopes;
+  no exceptions cross the boundary. `scampi_request_cancel` is best effort.
+- **Streams.** Terminal output, reachability events and transfer progress use
+  a coalesced `ScampiNotify`: Rust sets a pending flag, calls the C callback at
+  most once per batch, and the drain call (`scampi_ssh_read`,
+  `scampi_reachability_poll`, `scampi_sftp_transfer_status`) clears the flag
+  **before** reading. The GUI never polls on a timer and must drain before
+  acting on a status change. Freeing the handle clears the callback under a
+  lock, which is the barrier that lets C++ destroy `ctx` immediately after.
+- **Lifetime.** Per-session work is owned by a task scope (`JoinSet`) aborted
+  when the session ends. Request tasks copy the clients/handles (clones of
+  channels) they need before the FFI call returns, so freeing a handle never
+  invalidates an in-flight request.
+- **Qt.** One-shot results are awaited in `QCoro::Task` coroutines through
+  `BridgeRequest<T>` (which owns its `QFutureWatcher` and resumes on the GUI
+  thread). Long member coroutines hold a `QPointer` and check it after every
+  `co_await`; parameters are by value; user-triggered actions have a busy
+  state. Snapshots carry a generation and older ones are dropped.

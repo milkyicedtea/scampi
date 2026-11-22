@@ -25,7 +25,10 @@ The install target produces:
 /usr/share/licenses/scampi/OFL-*.txt
 ```
 
-Runtime dependencies: `qt6-base`, `qt6-svg`, `dbus`, `glibc`.
+Runtime dependencies: `qt6-base`, `qt6-svg`, `qcoro`, `dbus`, `glibc`.
+QCoro is linked dynamically when the distribution provides it (Arch:
+`extra/qcoro`); otherwise CMake builds it from source and links it statically,
+so it is then a `makedepends`, not a `depends`.
 Optional: `xfreerdp` (RDP), `tmux` (persistent sessions), `bw` (Bitwarden),
 `tailscale` (Tailscale network status).
 

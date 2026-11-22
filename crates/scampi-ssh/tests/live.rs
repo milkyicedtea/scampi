@@ -17,6 +17,7 @@ use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use scampi_ssh::{STATUS_CONNECTED, SshAuth, SshConfig, SshSession};
+use tokio::runtime::Handle;
 
 fn env(name: &str) -> String {
     std::env::var(name).unwrap_or_else(|_| panic!("{name} must be set"))
@@ -47,34 +48,35 @@ fn config(known_hosts: PathBuf) -> SshConfig {
     .with_known_hosts_path(known_hosts)
 }
 
-fn wait_for(session: &SshSession, status: u8, timeout: Duration) -> bool {
+async fn wait_for(session: &SshSession, status: u8, timeout: Duration) -> bool {
     let deadline = Instant::now() + timeout;
     while Instant::now() < deadline {
         if session.status() == status {
             return true;
         }
-        std::thread::sleep(Duration::from_millis(25));
+        tokio::time::sleep(Duration::from_millis(25)).await;
     }
     false
 }
 
-#[test]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "requires SCAMPI_TEST_SSH_HOST/USER and password or key"]
-fn live_ssh_exec_and_sftp_read() {
+async fn live_ssh_exec_and_sftp_read() {
     let dir = tempfile::tempdir().unwrap();
     let known_hosts = dir.path().join("known_hosts");
 
-    let mut session = SshSession::connect(config(known_hosts.clone())).unwrap();
-    if !wait_for(&session, STATUS_CONNECTED, Duration::from_secs(10)) {
+    let mut session =
+        SshSession::connect(config(known_hosts.clone()), &Handle::current(), None).unwrap();
+    if !wait_for(&session, STATUS_CONNECTED, Duration::from_secs(10)).await {
         let pending = session
             .pending_host_key()
             .expect("connection failed without a pending host key");
         assert!(!pending.changed, "live host key changed unexpectedly");
         assert!(session.trust_pending_host_key());
         drop(session);
-        session = SshSession::connect(config(known_hosts)).unwrap();
+        session = SshSession::connect(config(known_hosts), &Handle::current(), None).unwrap();
         assert!(
-            wait_for(&session, STATUS_CONNECTED, Duration::from_secs(10)),
+            wait_for(&session, STATUS_CONNECTED, Duration::from_secs(10)).await,
             "error={:?}",
             session.error()
         );
@@ -83,10 +85,16 @@ fn live_ssh_exec_and_sftp_read() {
     let output = session
         .exec_client()
         .exec("printf scampi-live")
+        .await
         .expect("remote exec failed");
     assert_eq!(output.trim(), "scampi-live");
 
-    let listing = session.sftp_list(".").expect("SFTP listing failed");
+    let listing = session
+        .sftp_client()
+        .expect("sftp client")
+        .list(".")
+        .await
+        .expect("SFTP listing failed");
     assert!(listing.path.starts_with('/'), "listing path not canonical");
     assert!(
         listing.entries.iter().any(|entry| !entry.name.is_empty()),

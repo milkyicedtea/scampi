@@ -11,7 +11,6 @@
 use std::pin::Pin;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
-use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
 use base64::Engine;
@@ -20,8 +19,9 @@ use russh::keys::{PublicKey, PublicKeyOrCertificate};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use tokio::net::TcpStream;
+use tokio::runtime::Handle;
 use tokio::sync::{Semaphore, mpsc as tokio_mpsc};
-use tokio::task::JoinSet;
+use tokio::task::{JoinHandle, JoinSet};
 use tokio::time::MissedTickBehavior;
 
 const CHECK_TIMEOUT: Duration = Duration::from_secs(4);
@@ -61,31 +61,39 @@ enum Command {
     Stop,
 }
 
+/// Called after every event is queued, so the GUI can drain without a timer.
+pub type Notify = Arc<dyn Fn() + Send + Sync>;
+
 pub struct Reachability {
     commands: tokio_mpsc::UnboundedSender<Command>,
     events: Mutex<mpsc::Receiver<(u64, Event)>>,
     /// Bumped by every `update`; `poll` drops events from older target sets.
     generation: AtomicU64,
-    thread: Option<JoinHandle<()>>,
+    task: JoinHandle<()>,
 }
 
 impl Reachability {
-    pub fn new() -> Self {
-        Self::with_checker(Arc::new(|target| Box::pin(check_target(target))))
+    pub fn new(handle: &Handle, notify: Option<Notify>) -> Self {
+        Self::build(
+            handle,
+            Arc::new(|target| Box::pin(check_target(target))),
+            notify,
+        )
     }
 
-    fn with_checker(checker: Checker) -> Self {
+    pub fn with_checker(handle: &Handle, checker: Checker) -> Self {
+        Self::build(handle, checker, None)
+    }
+
+    fn build(handle: &Handle, checker: Checker, notify: Option<Notify>) -> Self {
         let (command_tx, command_rx) = tokio_mpsc::unbounded_channel();
         let (event_tx, event_rx) = mpsc::channel();
-        let thread = thread::Builder::new()
-            .name("scampi-reachability".to_owned())
-            .spawn(move || run(command_rx, event_tx, checker))
-            .ok();
+        let task = handle.spawn(schedule(command_rx, event_tx, checker, notify));
         Self {
             commands: command_tx,
             events: Mutex::new(event_rx),
             generation: AtomicU64::new(0),
-            thread,
+            task,
         }
     }
 
@@ -111,33 +119,13 @@ impl Reachability {
     }
 }
 
-impl Default for Reachability {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
 impl Drop for Reachability {
     fn drop(&mut self) {
+        // No join: `tailscaleDownSync` and window teardown run on the GUI
+        // thread, and the task dies with its aborted handle.
         let _ = self.commands.send(Command::Stop);
-        if let Some(thread) = self.thread.take() {
-            let _ = thread.join();
-        }
+        self.task.abort();
     }
-}
-
-fn run(
-    commands: tokio_mpsc::UnboundedReceiver<Command>,
-    events: mpsc::Sender<(u64, Event)>,
-    checker: Checker,
-) {
-    let Ok(runtime) = tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()
-    else {
-        return;
-    };
-    runtime.block_on(schedule(commands, events, checker));
 }
 
 /// One round of checks in flight at most. `Update` aborts the running round,
@@ -148,6 +136,7 @@ async fn schedule(
     mut commands: tokio_mpsc::UnboundedReceiver<Command>,
     events: mpsc::Sender<(u64, Event)>,
     checker: Checker,
+    notify: Option<Notify>,
 ) {
     let semaphore = Arc::new(Semaphore::new(MAX_CONCURRENT));
     let mut targets: Vec<Target> = Vec::new();
@@ -164,7 +153,15 @@ async fn schedule(
                         round = JoinSet::new();
                         targets = next;
                         generation = next_generation;
-                        start_round(&mut round, &targets, generation, &events, &semaphore, &checker);
+                        start_round(
+                            &mut round,
+                            &targets,
+                            generation,
+                            &events,
+                            &semaphore,
+                            &checker,
+                            notify.as_ref(),
+                        );
                         // Also swallows the immediate first tick when this is the first update.
                         interval.reset();
                     }
@@ -174,7 +171,15 @@ async fn schedule(
             _ = interval.tick() => {
                 while round.try_join_next().is_some() {}
                 if round.is_empty() {
-                    start_round(&mut round, &targets, generation, &events, &semaphore, &checker);
+                    start_round(
+                        &mut round,
+                        &targets,
+                        generation,
+                        &events,
+                        &semaphore,
+                        &checker,
+                        notify.as_ref(),
+                    );
                 }
             }
         }
@@ -188,12 +193,14 @@ fn start_round(
     events: &mpsc::Sender<(u64, Event)>,
     semaphore: &Arc<Semaphore>,
     checker: &Checker,
+    notify: Option<&Notify>,
 ) {
     for target in targets {
         let target = target.clone();
         let events = events.clone();
         let semaphore = Arc::clone(semaphore);
         let checker = Arc::clone(checker);
+        let notify = notify.cloned();
         round.spawn(async move {
             let Ok(_permit) = semaphore.acquire().await else {
                 return;
@@ -201,6 +208,9 @@ fn start_round(
             let id = target.id;
             let status = checker(target).await;
             let _ = events.send((generation, Event { id, status }));
+            if let Some(notify) = notify {
+                notify();
+            }
         });
     }
 }
@@ -308,13 +318,9 @@ mod tests {
         assert_eq!(host_key_fingerprint(&key), Some(expected));
     }
 
-    #[test]
-    fn refused_tcp_target_is_unreachable() {
-        let runtime = tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .build()
-            .unwrap();
-        let status = runtime.block_on(check_tcp("127.0.0.1", 1));
+    #[tokio::test]
+    async fn refused_tcp_target_is_unreachable() {
+        let status = check_tcp("127.0.0.1", 1).await;
         assert_eq!(status, "unreachable");
     }
 
@@ -353,7 +359,12 @@ mod tests {
         let calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
         let (commands, receiver) = tokio_mpsc::unbounded_channel();
         let (events, _events) = mpsc::channel();
-        let scheduler = tokio::spawn(schedule(receiver, events, counting_checker(&calls, true)));
+        let scheduler = tokio::spawn(schedule(
+            receiver,
+            events,
+            counting_checker(&calls, true),
+            None,
+        ));
         commands
             .send(update(vec![target(1), target(2), target(3)], 1))
             .unwrap();
@@ -371,7 +382,12 @@ mod tests {
         let targets = vec![target(1), target(2), target(3)];
         // Queued before the scheduler first runs, like the app's first snapshot.
         commands.send(update(targets.clone(), 1)).unwrap();
-        let scheduler = tokio::spawn(schedule(receiver, events, counting_checker(&calls, false)));
+        let scheduler = tokio::spawn(schedule(
+            receiver,
+            events,
+            counting_checker(&calls, false),
+            None,
+        ));
         let second = Duration::from_secs(1);
 
         tokio::time::sleep(POLL_INTERVAL - second).await; // t = 19 s
@@ -402,18 +418,18 @@ mod tests {
         scheduler.await.unwrap();
     }
 
-    fn poll_ids(reachability: &Reachability, expected: usize) -> Vec<i64> {
-        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    async fn poll_ids(reachability: &Reachability, expected: usize) -> Vec<i64> {
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
         let mut ids = Vec::new();
-        while ids.len() < expected && std::time::Instant::now() < deadline {
+        while ids.len() < expected && tokio::time::Instant::now() < deadline {
             ids.extend(reachability.poll().into_iter().map(|event| event.id));
-            thread::sleep(Duration::from_millis(5));
+            tokio::time::sleep(Duration::from_millis(5)).await;
         }
         ids
     }
 
-    #[test]
-    fn update_aborts_the_hung_round_and_drops_stale_events() {
+    #[tokio::test]
+    async fn update_aborts_the_hung_round_and_drops_stale_events() {
         // Ids below 100 never answer and hold every permit; the others answer at once.
         let hung_started = Arc::new(std::sync::atomic::AtomicUsize::new(0));
         let started = Arc::clone(&hung_started);
@@ -428,22 +444,22 @@ mod tests {
                 "reachable".to_owned()
             })
         });
-        let reachability = Reachability::with_checker(checker);
+        let reachability = Reachability::with_checker(&Handle::current(), checker);
         reachability.update(
             (1..=i64::try_from(MAX_CONCURRENT).unwrap())
                 .map(target)
                 .collect(),
         );
-        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
         while hung_started.load(Ordering::SeqCst) < MAX_CONCURRENT
-            && std::time::Instant::now() < deadline
+            && tokio::time::Instant::now() < deadline
         {
-            thread::sleep(Duration::from_millis(5));
+            tokio::time::sleep(Duration::from_millis(5)).await;
         }
         assert_eq!(hung_started.load(Ordering::SeqCst), MAX_CONCURRENT);
         reachability.update(vec![target(100)]);
         assert_eq!(
-            poll_ids(&reachability, 1),
+            poll_ids(&reachability, 1).await,
             [100],
             "permits of the aborted round were not freed"
         );
@@ -451,8 +467,8 @@ mod tests {
         // Let target 101's event reach the channel, then replace the target set
         // before anyone polls: the queued event belongs to an old generation.
         reachability.update(vec![target(101)]);
-        thread::sleep(Duration::from_millis(200));
+        tokio::time::sleep(Duration::from_millis(200)).await;
         reachability.update(vec![target(102)]);
-        assert_eq!(poll_ids(&reachability, 1), [102]);
+        assert_eq!(poll_ids(&reachability, 1).await, [102]);
     }
 }

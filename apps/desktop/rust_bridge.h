@@ -6,6 +6,8 @@
 #include <QJsonObject>
 #include <QVector>
 
+#include <QCoro/QCoroTask>
+
 #include <coroutine>
 #include <memory>
 #include <utility>
@@ -327,35 +329,38 @@ BridgeRequest<Mutation<bool>> recordHostFingerprint(const ScampiSsh *session, qi
 
 QString bridgeVersion();
 SettingsRecord loadSettings();
-ScampiSsh *sshConnect(const QJsonObject &config);
-ScampiSsh *sshOpenShell(ScampiSsh *parent, int cols, int rows, const QString &directory);
+// `notify`/`ctx`: coalesced wake-ups; drain output with scampi_ssh_read, then
+// re-read status. `ctx` must stay alive until the handle is freed.
+ScampiSsh *sshConnect(const QJsonObject &config, ScampiNotify notify, void *ctx);
+ScampiSsh *sshOpenShell(ScampiSsh *parent, int cols, int rows, const QString &directory, ScampiNotify notify,
+                        void *ctx);
 int sshErrorKind(const ScampiSsh *session);
-QString sshExec(ScampiSsh *session, const QString &command, QString *error = nullptr);
-QVector<QString> pasteUpload(ScampiSsh *session, const QVector<PasteUploadItem> &items, QString *error = nullptr);
+BridgeRequest<bool> trustHostKey(ScampiSsh *session);
+BridgeRequest<QString> sshExec(ScampiSsh *session, const QString &command);
+BridgeRequest<QVector<QString>> pasteUpload(ScampiSsh *session, const QVector<PasteUploadItem> &items);
 ScampiTransfer *newSftpTransfer();
 void freeSftpTransfer(ScampiTransfer *transfer);
-bool startSftpTransfer(ScampiSsh *session, int slot, bool upload, const QString &local, const QString &remote,
-                       ScampiTransfer *transfer, QString *error = nullptr);
+BridgeRequest<TransferStatus> startSftpTransfer(ScampiSsh *session, int slot, bool upload, const QString &local,
+                                                const QString &remote, ScampiTransfer *transfer, ScampiNotify progress,
+                                                void *progressCtx);
 TransferStatus sftpTransferStatus(ScampiTransfer *transfer);
-TransferStatus waitSftpTransfer(ScampiTransfer *transfer);
 void cancelSftpTransfer(ScampiTransfer *transfer);
-SftpListing sftpList(ScampiSsh *session, const QString &path, QString *error = nullptr);
-bool sftpMkdir(ScampiSsh *session, const QString &path, QString *error = nullptr);
-bool sftpCreateFile(ScampiSsh *session, const QString &path, QString *error = nullptr);
-bool sftpSymlink(ScampiSsh *session, const QString &linkPath, const QString &target, QString *error = nullptr);
-bool sftpChmod(ScampiSsh *session, const QString &path, uint32_t mode, QString *error = nullptr);
-bool sftpRename(ScampiSsh *session, const QString &oldPath, const QString &newPath, QString *error = nullptr);
-bool sftpDelete(ScampiSsh *session, const QString &path, QString *error = nullptr);
-bool sftpUpload(ScampiSsh *session, const QString &localPath, const QString &remotePath, QString *error = nullptr);
-bool sftpDownload(ScampiSsh *session, const QString &remotePath, const QString &localPath, QString *error = nullptr);
-int createTunnel(ScampiSsh *session, int localPort, const QString &remoteHost, int remotePort,
-                 QString *error = nullptr);
-bool stopTunnel(ScampiSsh *session, int localPort);
+BridgeRequest<SftpListing> sftpList(ScampiSsh *session, const QString &path);
+BridgeRequest<bool> sftpMkdir(ScampiSsh *session, const QString &path);
+BridgeRequest<bool> sftpCreateFile(ScampiSsh *session, const QString &path);
+BridgeRequest<bool> sftpSymlink(ScampiSsh *session, const QString &linkPath, const QString &target);
+BridgeRequest<bool> sftpChmod(ScampiSsh *session, const QString &path, uint32_t mode);
+BridgeRequest<bool> sftpRename(ScampiSsh *session, const QString &oldPath, const QString &newPath);
+BridgeRequest<bool> sftpDelete(ScampiSsh *session, const QString &path);
+BridgeRequest<bool> sftpUpload(ScampiSsh *session, const QString &localPath, const QString &remotePath);
+BridgeRequest<bool> sftpDownload(ScampiSsh *session, const QString &remotePath, const QString &localPath);
+BridgeRequest<int> createTunnel(ScampiSsh *session, int localPort, const QString &remoteHost, int remotePort);
+BridgeRequest<bool> stopTunnel(ScampiSsh *session, int localPort);
 TunnelTraffic tunnelStats(ScampiSsh *session, int localPort);
-NetworkInfoRecord networkInfo();
-TailscaleCommandResult setTailscale(bool up);
+QCoro::Task<NetworkInfoRecord> networkInfo();
+BridgeRequest<TailscaleCommandResult> setTailscale(bool up);
 bool tailscaleDownSync();
-ScampiReachability *newReachability();
+ScampiReachability *newReachability(ScampiNotify callback, void *ctx);
 void updateReachability(ScampiReachability *handle, const QVector<ConnectionRecord> &connections);
 QVector<ReachabilityEvent> pollReachability(ScampiReachability *handle);
 void freeReachability(ScampiReachability *handle);

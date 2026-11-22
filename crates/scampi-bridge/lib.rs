@@ -22,7 +22,6 @@ use std::ptr;
 use std::slice;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, LazyLock, Mutex, PoisonError, RwLock};
-use std::time::{Duration as StdDuration, Instant};
 
 use base64::Engine as _;
 use serde::{Deserialize, Serialize};
@@ -49,7 +48,7 @@ use scampi_storage::{
 use scampi_terminal::{TerminalCell, TerminalFrame, TerminalSession};
 use scampi_xpipe::{RdpClient, detect_rdp_client, read_vault};
 
-use request::{PANIC_MESSAGE, block_on, spawn_request};
+use request::{PANIC_MESSAGE, ScampiNotify, block_on, runtime_handle, spawn_request};
 pub use request::{
     SCAMPI_REQUEST_CANCELLED, SCAMPI_REQUEST_DONE, ScampiCallback, ScampiRequest,
     scampi_request_cancel, scampi_request_free,
@@ -1711,20 +1710,40 @@ pub extern "C" fn scampi_key_delete(
     })
 }
 
+/// Local network state for the dashboard (`data`: the `NetInfo` JSON).
+///
+/// Async request: never-NULL handle, one callback on a runtime thread (see
+/// [`ScampiCallback`]).
 #[unsafe(no_mangle)]
-pub extern "C" fn scampi_network_info() -> *mut c_char {
-    ffi_guard(|| Ok(collect_netinfo()))
+pub extern "C" fn scampi_network_info(
+    callback: ScampiCallback,
+    ctx: *mut c_void,
+) -> *mut ScampiRequest {
+    spawn_request(callback, ctx, async { Ok(collect_netinfo().await) })
 }
 
+/// Tailscale daemon state (`data`: the `TailscaleStatus` JSON).
+///
+/// Async request: never-NULL handle, one callback on a runtime thread.
 #[unsafe(no_mangle)]
-pub extern "C" fn scampi_tailscale_status() -> *mut c_char {
-    ffi_guard(|| Ok(tailscale_status()))
+pub extern "C" fn scampi_tailscale_status(
+    callback: ScampiCallback,
+    ctx: *mut c_void,
+) -> *mut ScampiRequest {
+    spawn_request(callback, ctx, async { Ok(tailscale_status().await) })
 }
 
+/// Run `tailscale up|down` (`data`: `{"ok", "message"}`).
+///
+/// Async request: never-NULL handle, one callback on a runtime thread.
 #[unsafe(no_mangle)]
-pub extern "C" fn scampi_tailscale_set(up: bool) -> *mut c_char {
-    ffi_guard(|| {
-        let (ok, message) = tailscale_set(up);
+pub extern "C" fn scampi_tailscale_set(
+    up: bool,
+    callback: ScampiCallback,
+    ctx: *mut c_void,
+) -> *mut ScampiRequest {
+    spawn_request(callback, ctx, async move {
+        let (ok, message) = tailscale_set(up).await;
         Ok(serde_json::json!({ "ok": ok, "message": message }))
     })
 }
@@ -1734,15 +1753,98 @@ pub extern "C" fn scampi_tailscale_down_sync() -> i32 {
     i32::from(tailscale_down_sync())
 }
 
-pub struct ScampiReachability {
-    inner: std::sync::Mutex<Reachability>,
+/// Coalesced wake-up target: one pending flag plus a C callback.
+///
+/// `close` (also on drop) waits for any callback in flight and clears it, so
+/// the owner may destroy `ctx` right after the handle is freed.
+struct WakeSlot {
+    callback: std::sync::Mutex<ScampiNotify>,
+    ctx: usize,
+    pending: std::sync::atomic::AtomicBool,
 }
 
+impl WakeSlot {
+    fn new(callback: ScampiNotify, ctx: *mut c_void) -> Self {
+        Self {
+            callback: std::sync::Mutex::new(callback),
+            ctx: ctx as usize,
+            pending: std::sync::atomic::AtomicBool::new(false),
+        }
+    }
+
+    fn fire(&self) {
+        if self.pending.swap(true, std::sync::atomic::Ordering::SeqCst) {
+            return;
+        }
+        let callback = self
+            .callback
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if let Some(callback) = *callback {
+            // SAFETY: the C caller keeps `ctx` alive until the handle is
+            // freed; the callback only posts a queued event.
+            unsafe { callback(self.ctx as *mut c_void) };
+        }
+    }
+
+    fn ack(&self) {
+        self.pending
+            .store(false, std::sync::atomic::Ordering::SeqCst);
+    }
+
+    fn close(&self) {
+        let mut callback = self
+            .callback
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        *callback = None;
+    }
+
+    fn ssh_notify(self: &Arc<Self>) -> scampi_ssh::Notify {
+        let slot = Arc::clone(self);
+        Arc::new(move |_event| slot.fire())
+    }
+
+    fn transfer_notify(self: &Arc<Self>) -> scampi_ssh::Wake {
+        let slot = Arc::clone(self);
+        Arc::new(move || slot.fire())
+    }
+}
+
+impl Drop for WakeSlot {
+    fn drop(&mut self) {
+        self.close();
+    }
+}
+
+pub struct ScampiReachability {
+    inner: Reachability,
+    wake: Arc<WakeSlot>,
+}
+
+impl Drop for ScampiReachability {
+    fn drop(&mut self) {
+        // Explicitly, before the task's `Arc` clones vanish: no wake-up may
+        // call the C callback after `scampi_reachability_free` returns.
+        self.wake.close();
+    }
+}
+
+/// Create a reachability monitor on the shared runtime. `callback` (may be
+/// NULL) fires once per batch of queued events; drain with
+/// [`scampi_reachability_poll`].
 #[unsafe(no_mangle)]
-pub extern "C" fn scampi_reachability_new() -> *mut ScampiReachability {
-    Box::into_raw(Box::new(ScampiReachability {
-        inner: std::sync::Mutex::new(Reachability::new()),
-    }))
+pub extern "C" fn scampi_reachability_new(
+    callback: ScampiNotify,
+    ctx: *mut c_void,
+) -> *mut ScampiReachability {
+    let wake = Arc::new(WakeSlot::new(callback, ctx));
+    let notify: scampi_reachability::Notify = {
+        let wake = Arc::clone(&wake);
+        Arc::new(move || wake.fire())
+    };
+    let inner = Reachability::new(&runtime_handle(), Some(notify));
+    Box::into_raw(Box::new(ScampiReachability { inner, wake }))
 }
 
 #[unsafe(no_mangle)]
@@ -1759,24 +1861,22 @@ pub extern "C" fn scampi_reachability_update(
     let Ok(targets) = serde_json::from_str::<Vec<Target>>(&json) else {
         return -1;
     };
-    match unsafe { (*handle).inner.lock() } {
-        Ok(reachability) => {
-            reachability.update(targets);
-            0
-        }
-        Err(_) => -1,
-    }
+    unsafe { (*handle).inner.update(targets) };
+    0
 }
 
+/// Drain the queued events (`data`: `[{"id", "status"}]`). Clears the
+/// pending wake-up flag first, so an event queued during the drain posts a
+/// new wake-up instead of being lost.
 #[unsafe(no_mangle)]
 pub extern "C" fn scampi_reachability_poll(handle: *mut ScampiReachability) -> *mut c_char {
     ffi_guard(|| {
         if handle.is_null() {
             return Err("null reachability handle".to_owned());
         }
-        let reachability = unsafe { (*handle).inner.lock() }
-            .map_err(|_| "reachability lock poisoned".to_owned())?;
-        Ok(reachability.poll())
+        let handle = unsafe { &*handle };
+        handle.wake.ack();
+        Ok(handle.inner.poll())
     })
 }
 
@@ -2276,17 +2376,38 @@ pub unsafe extern "C" fn scampi_terminal_text_range(
     into_c_string(text)
 }
 
-/// An SSH session plus its Tokio runtime thread.
+/// An SSH session handle plus the clients copied out of it at creation, so
+/// requests keep working after a concurrent `scampi_ssh_free`.
 pub struct ScampiSsh {
     session: std::sync::Mutex<SshSession>,
     sftp: Option<SftpClient>,
     sftp_factory: SftpFactory,
-    transfer_clients: std::sync::Mutex<Vec<SftpClient>>,
+    transfer_clients: Arc<std::sync::Mutex<[Option<SftpClient>; 8]>>,
     exec: ExecClient,
+    wake: Arc<WakeSlot>,
+}
+
+impl Drop for ScampiSsh {
+    fn drop(&mut self) {
+        // Runs before the fields: no wake-up can reach the C callback after
+        // `scampi_ssh_free` returns, so the Qt sink may be destroyed then.
+        self.wake.close();
+    }
 }
 
 pub struct ScampiTransfer {
-    progress: std::sync::Arc<TransferProgress>,
+    progress: Arc<TransferProgress>,
+    wake: std::sync::Mutex<Option<Arc<WakeSlot>>>,
+}
+
+impl Drop for ScampiTransfer {
+    fn drop(&mut self) {
+        if let Ok(wake) = self.wake.lock()
+            && let Some(wake) = wake.as_ref()
+        {
+            wake.close();
+        }
+    }
 }
 
 #[derive(Debug, Serialize)]
@@ -2325,21 +2446,32 @@ pub extern "C" fn scampi_ssh_host_key_info(handle: *const ScampiSsh) -> *mut c_c
     })
 }
 
+/// Trust the pending host key (`data`: whether it was written). The pending
+/// key and the known_hosts path are read before returning; the file write
+/// runs on a blocking worker.
+///
+/// Async request: never-NULL handle, one callback on a runtime thread.
 #[unsafe(no_mangle)]
-pub extern "C" fn scampi_ssh_trust_host(handle: *mut ScampiSsh) -> i32 {
-    if handle.is_null() {
-        return 0;
-    }
-    match unsafe { (*handle).session.lock() } {
-        Ok(session) => {
-            if session.trust_pending_host_key() {
-                1
-            } else {
-                0
-            }
-        }
-        Err(_) => 0,
-    }
+pub extern "C" fn scampi_ssh_trust_host(
+    handle: *mut ScampiSsh,
+    callback: ScampiCallback,
+    ctx: *mut c_void,
+) -> *mut ScampiRequest {
+    let pending = if handle.is_null() {
+        Err("null SSH session".to_owned())
+    } else {
+        unsafe { (*handle).session.lock() }
+            .map_err(|_| "SSH session lock poisoned".to_owned())
+            .and_then(|session| {
+                session
+                    .take_pending_host_key()
+                    .ok_or_else(|| "nessuna host key in attesa".to_owned())
+            })
+    };
+    spawn_request(callback, ctx, async move {
+        let (pending, path) = pending?;
+        blocking(move || Ok(scampi_ssh::trust_host_key_blocking(pending, path))).await
+    })
 }
 
 /// Save the verified host key of a connected session as the connection's
@@ -2347,9 +2479,7 @@ pub extern "C" fn scampi_ssh_trust_host(handle: *mut ScampiSsh) -> i32 {
 /// "snapshot"}`; `false` when unchanged or not yet verified.
 ///
 /// The key is read from `handle` before returning, so the handle may be
-/// freed right after the call. NULL `handle` or `connection_id <= 0` fail
-/// asynchronously. Async request: never-NULL handle, one callback on a
-/// runtime thread (see [`ScampiCallback`]).
+/// freed right after the call.
 #[unsafe(no_mangle)]
 pub extern "C" fn scampi_ssh_record_host_fingerprint(
     handle: *const ScampiSsh,
@@ -2397,8 +2527,15 @@ fn verified_fingerprint(
     Ok(key.as_ref().and_then(host_key_fingerprint))
 }
 
+/// Start an SSH session on the shared runtime. `callback` (may be NULL) is
+/// the coalesced wake-up: drain with `scampi_ssh_read` (which clears the
+/// pending flag) and re-read status/error every time it fires.
 #[unsafe(no_mangle)]
-pub extern "C" fn scampi_ssh_connect_json(config_json: *const c_char) -> *mut ScampiSsh {
+pub extern "C" fn scampi_ssh_connect_json(
+    config_json: *const c_char,
+    callback: ScampiNotify,
+    ctx: *mut c_void,
+) -> *mut ScampiSsh {
     let Ok(Some(json)) = read_c_string(config_json, "config_json") else {
         return ptr::null_mut();
     };
@@ -2446,16 +2583,64 @@ pub extern "C" fn scampi_ssh_connect_json(config_json: *const c_char) -> *mut Sc
             auth,
         });
     }
-    match SshSession::connect(config) {
-        Ok(session) => ssh_handle(session),
+    let wake = Arc::new(WakeSlot::new(callback, ctx));
+    match SshSession::connect(config, &runtime_handle(), Some(wake.ssh_notify())) {
+        Ok(session) => ssh_handle(session, wake),
         Err(error) => {
             log::warn!("SSH session start: {error}");
+            wake.close();
             ptr::null_mut()
         }
     }
 }
 
-fn ssh_handle(session: SshSession) -> *mut ScampiSsh {
+/// Dedicated slot for paste and plain upload/download, so a long one never
+/// queues behind (or blocks) metadata operations on the main SFTP worker.
+const MISC_SFTP_SLOT: usize = 7;
+
+/// Reuse (or lazily open) one pooled SFTP client. Slot 7 is reserved for
+/// paste/upload/download; transfers use the others.
+async fn slot_client(
+    clients: &Arc<std::sync::Mutex<[Option<SftpClient>; 8]>>,
+    factory: &SftpFactory,
+    slot: usize,
+) -> Result<SftpClient, String> {
+    let cached = clients
+        .lock()
+        .map_err(|_| "transfer pool lock poisoned".to_owned())?[slot]
+        .clone();
+    if let Some(client) = cached {
+        return Ok(client);
+    }
+    let client = factory.open().await?;
+    clients
+        .lock()
+        .map_err(|_| "transfer pool lock poisoned".to_owned())?[slot] = Some(client.clone());
+    Ok(client)
+}
+
+/// Copy a client out of the handle under its lock. The returned value owns
+/// everything the request needs, so the handle may be freed meanwhile.
+fn client_from_handle<T>(
+    handle: *mut ScampiSsh,
+    read: impl FnOnce(&ScampiSsh) -> Result<T, String>,
+) -> Result<T, String> {
+    if handle.is_null() {
+        return Err("null SSH session".to_owned());
+    }
+    read(unsafe { &*handle })
+}
+
+fn sftp_from_handle(handle: *mut ScampiSsh) -> Result<SftpClient, String> {
+    client_from_handle(handle, |handle| {
+        handle
+            .sftp
+            .clone()
+            .ok_or_else(|| "SFTP non disponibile".to_owned())
+    })
+}
+
+fn ssh_handle(session: SshSession, wake: Arc<WakeSlot>) -> *mut ScampiSsh {
     let sftp = session.sftp_client();
     let sftp_factory = session.sftp_factory();
     let exec = session.exec_client();
@@ -2463,8 +2648,9 @@ fn ssh_handle(session: SshSession) -> *mut ScampiSsh {
         session: std::sync::Mutex::new(session),
         sftp,
         sftp_factory,
-        transfer_clients: std::sync::Mutex::new(Vec::new()),
+        transfer_clients: Arc::new(std::sync::Mutex::new(std::array::from_fn(|_| None))),
         exec,
+        wake,
     }))
 }
 
@@ -2478,6 +2664,8 @@ pub extern "C" fn scampi_ssh_open_shell(
     cols: u32,
     rows: u32,
     start_dir: *const c_char,
+    callback: ScampiNotify,
+    ctx: *mut c_void,
 ) -> *mut ScampiSsh {
     if parent.is_null() {
         return ptr::null_mut();
@@ -2489,7 +2677,8 @@ pub extern "C" fn scampi_ssh_open_shell(
         Ok(session) => session.open_shell(cols, rows, start_dir.as_deref()),
         Err(_) => return ptr::null_mut(),
     };
-    ssh_handle(child)
+    let wake = Arc::new(WakeSlot::new(callback, ctx));
+    ssh_handle(child, wake)
 }
 
 #[unsafe(no_mangle)]
@@ -2537,6 +2726,8 @@ pub extern "C" fn scampi_ssh_error_kind(handle: *const ScampiSsh) -> i32 {
     }
 }
 
+/// Drain PTY bytes; clears the pending wake-up flag first, so bytes queued
+/// during the drain post a new wake-up instead of being lost.
 #[unsafe(no_mangle)]
 pub extern "C" fn scampi_ssh_read(
     handle: *mut ScampiSsh,
@@ -2546,8 +2737,10 @@ pub extern "C" fn scampi_ssh_read(
     if handle.is_null() || buffer.is_null() {
         return -1;
     }
+    let handle = unsafe { &*handle };
+    handle.wake.ack();
     let destination = unsafe { slice::from_raw_parts_mut(buffer, capacity) };
-    match unsafe { (*handle).session.lock() } {
+    match handle.session.lock() {
         Ok(session) => session.read(destination) as isize,
         Err(_) => -1,
     }
@@ -2609,29 +2802,39 @@ pub extern "C" fn scampi_ssh_scroll(handle: *mut ScampiSsh, lines: i32) -> i32 {
     }
 }
 
+/// Run a remote command (`data`: its output). Arguments are copied before
+/// returning; the request never touches the handle afterwards.
 #[unsafe(no_mangle)]
-pub extern "C" fn scampi_ssh_exec(handle: *mut ScampiSsh, command: *const c_char) -> *mut c_char {
-    ffi_guard(|| {
-        if handle.is_null() {
-            return Err("null SSH session".to_owned());
-        }
-        let command = read_c_string(command, "command")?
-            .ok_or_else(|| "missing remote command".to_owned())?;
-        unsafe { (*handle).exec.exec(&command) }
+pub extern "C" fn scampi_ssh_exec(
+    handle: *mut ScampiSsh,
+    command: *const c_char,
+    callback: ScampiCallback,
+    ctx: *mut c_void,
+) -> *mut ScampiRequest {
+    let exec = client_from_handle(handle, |handle| Ok(handle.exec.clone()));
+    let command = read_c_string(command, "command");
+    spawn_request(callback, ctx, async move {
+        let exec = exec?;
+        let command = command?.ok_or_else(|| "missing remote command".to_owned())?;
+        exec.exec(&command).await
     })
 }
 
+/// Upload paste items (`data`: absolute remote paths).
 #[unsafe(no_mangle)]
 pub extern "C" fn scampi_paste_upload(
     handle: *mut ScampiSsh,
     items_json: *const c_char,
-) -> *mut c_char {
-    ffi_guard(|| {
-        if handle.is_null() {
-            return Err("null SSH session".to_owned());
-        }
-        let json = read_c_string(items_json, "items_json")?
-            .ok_or_else(|| "missing paste items".to_owned())?;
+    callback: ScampiCallback,
+    ctx: *mut c_void,
+) -> *mut ScampiRequest {
+    let clients = client_from_handle(handle, |handle| Ok(Arc::clone(&handle.transfer_clients)));
+    let factory = client_from_handle(handle, |handle| Ok(handle.sftp_factory.clone()));
+    let json = read_c_string(items_json, "items_json");
+    spawn_request(callback, ctx, async move {
+        let clients = clients?;
+        let sftp = slot_client(&clients, &factory?, MISC_SFTP_SLOT).await?;
+        let json = json?.ok_or_else(|| "missing paste items".to_owned())?;
         let mut items: Vec<PasteItemDto> = serde_json::from_str(&json)
             .map_err(|error| format!("paste items non validi: {error}"))?;
         items.truncate(10);
@@ -2653,16 +2856,15 @@ pub extern "C" fn scampi_paste_upload(
                 })
             })
             .collect::<Result<Vec<_>, String>>()?;
-        let sftp =
-            unsafe { (*handle).sftp.as_ref() }.ok_or_else(|| "SFTP non disponibile".to_owned())?;
-        sftp.upload_paste(items)
+        sftp.upload_paste(items).await
     })
 }
 
 #[unsafe(no_mangle)]
 pub extern "C" fn scampi_sftp_transfer_new() -> *mut ScampiTransfer {
     Box::into_raw(Box::new(ScampiTransfer {
-        progress: std::sync::Arc::new(TransferProgress::default()),
+        progress: Arc::new(TransferProgress::default()),
+        wake: std::sync::Mutex::new(None),
     }))
 }
 
@@ -2683,38 +2885,26 @@ pub extern "C" fn scampi_sftp_transfer_cancel(transfer: *mut ScampiTransfer) {
     unsafe { (*transfer).progress.cancel() };
 }
 
+/// Read the progress snapshot; clears the pending progress wake-up flag.
 #[unsafe(no_mangle)]
 pub extern "C" fn scampi_sftp_transfer_status(transfer: *mut ScampiTransfer) -> *mut c_char {
     ffi_guard(|| {
         if transfer.is_null() {
             return Err("null transfer".to_owned());
         }
-        Ok(unsafe { (*transfer).progress.snapshot() })
+        let transfer = unsafe { &*transfer };
+        if let Ok(wake) = transfer.wake.lock()
+            && let Some(wake) = wake.as_ref()
+        {
+            wake.ack();
+        }
+        Ok(transfer.progress.snapshot())
     })
 }
 
-#[unsafe(no_mangle)]
-pub extern "C" fn scampi_sftp_transfer_wait(transfer: *mut ScampiTransfer) -> *mut c_char {
-    ffi_guard(|| {
-        if transfer.is_null() {
-            return Err("null transfer".to_owned());
-        }
-        let progress = unsafe { (*transfer).progress.clone() };
-        let deadline = Instant::now() + StdDuration::from_secs(1800);
-        loop {
-            let snapshot = progress.snapshot();
-            if snapshot.done || snapshot.cancelled {
-                return Ok(snapshot);
-            }
-            if Instant::now() >= deadline {
-                progress.fail("timeout trasferimento");
-                return Ok(progress.snapshot());
-            }
-            std::thread::sleep(StdDuration::from_millis(50));
-        }
-    })
-}
-
+/// Queue a chunked transfer. `progress_callback` (may be NULL) fires
+/// coalesced progress wake-ups; `callback` completes once with the final
+/// snapshot.
 #[unsafe(no_mangle)]
 pub extern "C" fn scampi_sftp_transfer_start(
     handle: *mut ScampiSsh,
@@ -2723,52 +2913,61 @@ pub extern "C" fn scampi_sftp_transfer_start(
     local_path: *const c_char,
     remote_path: *const c_char,
     transfer: *mut ScampiTransfer,
-) -> *mut c_char {
-    ffi_guard(|| {
-        if handle.is_null() || transfer.is_null() {
-            return Err("null SSH session or transfer".to_owned());
+    progress_callback: ScampiNotify,
+    progress_ctx: *mut c_void,
+    callback: ScampiCallback,
+    ctx: *mut c_void,
+) -> *mut ScampiRequest {
+    let clients = client_from_handle(handle, |handle| Ok(Arc::clone(&handle.transfer_clients)));
+    let factory = client_from_handle(handle, |handle| Ok(handle.sftp_factory.clone()));
+    let transfer_state = if transfer.is_null() {
+        Err("null transfer".to_owned())
+    } else {
+        // Read the raw pointer only here: the request must not touch the
+        // handle after this call returns (it may be freed at any time).
+        let transfer = unsafe { &*transfer };
+        let wake = Arc::new(WakeSlot::new(progress_callback, progress_ctx));
+        transfer.progress.set_notify(wake.transfer_notify());
+        if let Ok(mut slot) = transfer.wake.lock() {
+            *slot = Some(Arc::clone(&wake));
         }
-        let operation = read_c_string(operation, "operation")?
-            .ok_or_else(|| "missing transfer operation".to_owned())?;
-        let local = read_c_string(local_path, "local_path")?
-            .ok_or_else(|| "missing local path".to_owned())?;
-        let remote = read_c_string(remote_path, "remote_path")?
-            .ok_or_else(|| "missing remote path".to_owned())?;
+        Ok((Arc::clone(&transfer.progress), wake))
+    };
+    let operation = read_c_string(operation, "operation");
+    let local = read_c_string(local_path, "local_path");
+    let remote = read_c_string(remote_path, "remote_path");
+    spawn_request(callback, ctx, async move {
+        let clients = clients?;
+        let factory = factory?;
+        let (progress, _wake) = transfer_state?;
+        let operation = operation?.ok_or_else(|| "missing transfer operation".to_owned())?;
+        let local = local?.ok_or_else(|| "missing local path".to_owned())?;
+        let remote = remote?.ok_or_else(|| "missing remote path".to_owned())?;
         let kind = match operation.as_str() {
             "upload" => TransferKind::Upload,
             "download" => TransferKind::Download,
             other => return Err(format!("operazione non valida: {other}")),
         };
-        let slot = slot.min(3) as usize;
-        let client = {
-            let session = unsafe { &*handle };
-            let mut clients = session
-                .transfer_clients
-                .lock()
-                .map_err(|_| "transfer pool lock poisoned".to_owned())?;
-            while clients.len() <= slot {
-                clients.push(session.sftp_factory.open()?);
-            }
-            clients[slot].clone()
-        };
-        let progress = unsafe { (*transfer).progress.clone() };
-        if let Err(error) =
-            client.start_transfer(kind, Path::new(&local), &remote, progress.clone())
-        {
-            progress.fail(error.clone());
-            return Err(error);
-        }
-        Ok(serde_json::json!({ "started": true }))
+        let client = slot_client(&clients, &factory, slot.min(6) as usize).await?;
+        Ok(client
+            .transfer(kind, Path::new(&local), &remote, progress)
+            .await)
     })
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn scampi_sftp_list(handle: *mut ScampiSsh, path: *const c_char) -> *mut c_char {
-    ffi_guard(|| {
-        let path = read_c_string(path, "path")?.ok_or_else(|| "missing SFTP path".to_owned())?;
-        let sftp =
-            unsafe { (*handle).sftp.as_ref() }.ok_or_else(|| "SFTP non disponibile".to_owned())?;
-        sftp.list(&path)
+pub extern "C" fn scampi_sftp_list(
+    handle: *mut ScampiSsh,
+    path: *const c_char,
+    callback: ScampiCallback,
+    ctx: *mut c_void,
+) -> *mut ScampiRequest {
+    let sftp = sftp_from_handle(handle);
+    let path = read_c_string(path, "path");
+    spawn_request(callback, ctx, async move {
+        let sftp = sftp?;
+        let path = path?.ok_or_else(|| "missing SFTP path".to_owned())?;
+        sftp.list(&path).await
     })
 }
 
@@ -2777,26 +2976,31 @@ pub extern "C" fn scampi_sftp_chmod(
     handle: *mut ScampiSsh,
     path: *const c_char,
     mode: u32,
-) -> *mut c_char {
-    ffi_guard(|| {
-        let path = read_c_string(path, "path")?.ok_or_else(|| "missing path".to_owned())?;
-        let session = unsafe { (*handle).session.lock() }
-            .map_err(|_| "SSH session lock poisoned".to_owned())?;
-        let client = session
-            .sftp_client()
-            .ok_or_else(|| "SFTP non disponibile su questa sessione".to_owned())?;
-        client.chmod(&path, mode)?;
-        Ok(())
+    callback: ScampiCallback,
+    ctx: *mut c_void,
+) -> *mut ScampiRequest {
+    let sftp = sftp_from_handle(handle);
+    let path = read_c_string(path, "path");
+    spawn_request(callback, ctx, async move {
+        let sftp = sftp?;
+        let path = path?.ok_or_else(|| "missing path".to_owned())?;
+        sftp.chmod(&path, mode).await
     })
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn scampi_sftp_mkdir(handle: *mut ScampiSsh, path: *const c_char) -> *mut c_char {
-    ffi_guard(|| {
-        let path = read_c_string(path, "path")?.ok_or_else(|| "missing SFTP path".to_owned())?;
-        let sftp =
-            unsafe { (*handle).sftp.as_ref() }.ok_or_else(|| "SFTP non disponibile".to_owned())?;
-        sftp.mkdir(&path)
+pub extern "C" fn scampi_sftp_mkdir(
+    handle: *mut ScampiSsh,
+    path: *const c_char,
+    callback: ScampiCallback,
+    ctx: *mut c_void,
+) -> *mut ScampiRequest {
+    let sftp = sftp_from_handle(handle);
+    let path = read_c_string(path, "path");
+    spawn_request(callback, ctx, async move {
+        let sftp = sftp?;
+        let path = path?.ok_or_else(|| "missing SFTP path".to_owned())?;
+        sftp.mkdir(&path).await
     })
 }
 
@@ -2804,15 +3008,15 @@ pub extern "C" fn scampi_sftp_mkdir(handle: *mut ScampiSsh, path: *const c_char)
 pub extern "C" fn scampi_sftp_create_file(
     handle: *mut ScampiSsh,
     path: *const c_char,
-) -> *mut c_char {
-    ffi_guard(|| {
-        if handle.is_null() {
-            return Err("null SSH session".to_owned());
-        }
-        let path = read_c_string(path, "path")?.ok_or_else(|| "missing SFTP path".to_owned())?;
-        let sftp =
-            unsafe { (*handle).sftp.as_ref() }.ok_or_else(|| "SFTP non disponibile".to_owned())?;
-        sftp.create_file(&path)
+    callback: ScampiCallback,
+    ctx: *mut c_void,
+) -> *mut ScampiRequest {
+    let sftp = sftp_from_handle(handle);
+    let path = read_c_string(path, "path");
+    spawn_request(callback, ctx, async move {
+        let sftp = sftp?;
+        let path = path?.ok_or_else(|| "missing SFTP path".to_owned())?;
+        sftp.create_file(&path).await
     })
 }
 
@@ -2821,18 +3025,17 @@ pub extern "C" fn scampi_sftp_symlink(
     handle: *mut ScampiSsh,
     link_path: *const c_char,
     target: *const c_char,
-) -> *mut c_char {
-    ffi_guard(|| {
-        if handle.is_null() {
-            return Err("null SSH session".to_owned());
-        }
-        let link =
-            read_c_string(link_path, "link_path")?.ok_or_else(|| "missing link path".to_owned())?;
-        let target =
-            read_c_string(target, "target")?.ok_or_else(|| "missing link target".to_owned())?;
-        let sftp =
-            unsafe { (*handle).sftp.as_ref() }.ok_or_else(|| "SFTP non disponibile".to_owned())?;
-        sftp.symlink(&link, &target)
+    callback: ScampiCallback,
+    ctx: *mut c_void,
+) -> *mut ScampiRequest {
+    let sftp = sftp_from_handle(handle);
+    let link = read_c_string(link_path, "link_path");
+    let target = read_c_string(target, "target");
+    spawn_request(callback, ctx, async move {
+        let sftp = sftp?;
+        let link = link?.ok_or_else(|| "missing link path".to_owned())?;
+        let target = target?.ok_or_else(|| "missing link target".to_owned())?;
+        sftp.symlink(&link, &target).await
     })
 }
 
@@ -2841,25 +3044,33 @@ pub extern "C" fn scampi_sftp_rename(
     handle: *mut ScampiSsh,
     old_path: *const c_char,
     new_path: *const c_char,
-) -> *mut c_char {
-    ffi_guard(|| {
-        let old =
-            read_c_string(old_path, "old_path")?.ok_or_else(|| "missing old path".to_owned())?;
-        let new =
-            read_c_string(new_path, "new_path")?.ok_or_else(|| "missing new path".to_owned())?;
-        let sftp =
-            unsafe { (*handle).sftp.as_ref() }.ok_or_else(|| "SFTP non disponibile".to_owned())?;
-        sftp.rename(&old, &new)
+    callback: ScampiCallback,
+    ctx: *mut c_void,
+) -> *mut ScampiRequest {
+    let sftp = sftp_from_handle(handle);
+    let old = read_c_string(old_path, "old_path");
+    let new = read_c_string(new_path, "new_path");
+    spawn_request(callback, ctx, async move {
+        let sftp = sftp?;
+        let old = old?.ok_or_else(|| "missing old path".to_owned())?;
+        let new = new?.ok_or_else(|| "missing new path".to_owned())?;
+        sftp.rename(&old, &new).await
     })
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn scampi_sftp_delete(handle: *mut ScampiSsh, path: *const c_char) -> *mut c_char {
-    ffi_guard(|| {
-        let path = read_c_string(path, "path")?.ok_or_else(|| "missing SFTP path".to_owned())?;
-        let sftp =
-            unsafe { (*handle).sftp.as_ref() }.ok_or_else(|| "SFTP non disponibile".to_owned())?;
-        sftp.delete(&path)
+pub extern "C" fn scampi_sftp_delete(
+    handle: *mut ScampiSsh,
+    path: *const c_char,
+    callback: ScampiCallback,
+    ctx: *mut c_void,
+) -> *mut ScampiRequest {
+    let sftp = sftp_from_handle(handle);
+    let path = read_c_string(path, "path");
+    spawn_request(callback, ctx, async move {
+        let sftp = sftp?;
+        let path = path?.ok_or_else(|| "missing SFTP path".to_owned())?;
+        sftp.delete(&path).await
     })
 }
 
@@ -2868,15 +3079,19 @@ pub extern "C" fn scampi_sftp_upload(
     handle: *mut ScampiSsh,
     local_path: *const c_char,
     remote_path: *const c_char,
-) -> *mut c_char {
-    ffi_guard(|| {
-        let local = read_c_string(local_path, "local_path")?
-            .ok_or_else(|| "missing local path".to_owned())?;
-        let remote = read_c_string(remote_path, "remote_path")?
-            .ok_or_else(|| "missing remote path".to_owned())?;
-        let sftp =
-            unsafe { (*handle).sftp.as_ref() }.ok_or_else(|| "SFTP non disponibile".to_owned())?;
-        sftp.upload(Path::new(&local), &remote)
+    callback: ScampiCallback,
+    ctx: *mut c_void,
+) -> *mut ScampiRequest {
+    let clients = client_from_handle(handle, |handle| Ok(Arc::clone(&handle.transfer_clients)));
+    let factory = client_from_handle(handle, |handle| Ok(handle.sftp_factory.clone()));
+    let local = read_c_string(local_path, "local_path");
+    let remote = read_c_string(remote_path, "remote_path");
+    spawn_request(callback, ctx, async move {
+        let clients = clients?;
+        let sftp = slot_client(&clients, &factory?, MISC_SFTP_SLOT).await?;
+        let local = local?.ok_or_else(|| "missing local path".to_owned())?;
+        let remote = remote?.ok_or_else(|| "missing remote path".to_owned())?;
+        sftp.upload(Path::new(&local), &remote).await
     })
 }
 
@@ -2885,15 +3100,19 @@ pub extern "C" fn scampi_sftp_download(
     handle: *mut ScampiSsh,
     remote_path: *const c_char,
     local_path: *const c_char,
-) -> *mut c_char {
-    ffi_guard(|| {
-        let remote = read_c_string(remote_path, "remote_path")?
-            .ok_or_else(|| "missing remote path".to_owned())?;
-        let local = read_c_string(local_path, "local_path")?
-            .ok_or_else(|| "missing local path".to_owned())?;
-        let sftp =
-            unsafe { (*handle).sftp.as_ref() }.ok_or_else(|| "SFTP non disponibile".to_owned())?;
-        sftp.download(&remote, Path::new(&local))
+    callback: ScampiCallback,
+    ctx: *mut c_void,
+) -> *mut ScampiRequest {
+    let clients = client_from_handle(handle, |handle| Ok(Arc::clone(&handle.transfer_clients)));
+    let factory = client_from_handle(handle, |handle| Ok(handle.sftp_factory.clone()));
+    let remote = read_c_string(remote_path, "remote_path");
+    let local = read_c_string(local_path, "local_path");
+    spawn_request(callback, ctx, async move {
+        let clients = clients?;
+        let sftp = slot_client(&clients, &factory?, MISC_SFTP_SLOT).await?;
+        let remote = remote?.ok_or_else(|| "missing remote path".to_owned())?;
+        let local = local?.ok_or_else(|| "missing local path".to_owned())?;
+        sftp.download(&remote, Path::new(&local)).await
     })
 }
 
@@ -2908,14 +3127,43 @@ pub extern "C" fn scampi_ssh_create_tunnel(
     local_port: u16,
     remote_host: *const c_char,
     remote_port: u16,
-) -> *mut c_char {
-    ffi_guard(|| {
-        let remote_host = read_c_string(remote_host, "remote_host")?
-            .ok_or_else(|| "missing remote host".to_owned())?;
-        let session = unsafe { (*handle).session.lock() }
-            .map_err(|_| "SSH session lock poisoned".to_owned())?;
-        let local_port = session.create_tunnel(local_port, &remote_host, remote_port)?;
+    callback: ScampiCallback,
+    ctx: *mut c_void,
+) -> *mut ScampiRequest {
+    let tunnel = client_from_handle(handle, |handle| {
+        handle
+            .session
+            .lock()
+            .map(|session| session.tunnel_client())
+            .map_err(|_| "SSH session lock poisoned".to_owned())
+    });
+    let remote_host = read_c_string(remote_host, "remote_host");
+    spawn_request(callback, ctx, async move {
+        let tunnel = tunnel?;
+        let remote_host = remote_host?.ok_or_else(|| "missing remote host".to_owned())?;
+        let local_port = tunnel.create(local_port, &remote_host, remote_port).await?;
         Ok(TunnelDto { local_port })
+    })
+}
+
+/// Stop a tunnel (`data`: whether it existed).
+#[unsafe(no_mangle)]
+pub extern "C" fn scampi_ssh_stop_tunnel(
+    handle: *mut ScampiSsh,
+    local_port: u16,
+    callback: ScampiCallback,
+    ctx: *mut c_void,
+) -> *mut ScampiRequest {
+    let tunnel = client_from_handle(handle, |handle| {
+        handle
+            .session
+            .lock()
+            .map(|session| session.tunnel_client())
+            .map_err(|_| "SSH session lock poisoned".to_owned())
+    });
+    spawn_request(callback, ctx, async move {
+        let tunnel = tunnel?;
+        Ok(tunnel.stop(local_port).await)
     })
 }
 
@@ -2940,23 +3188,6 @@ pub extern "C" fn scampi_ssh_tunnel_stats(
         *bytes_out = traffic.bytes_out;
     }
     0
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn scampi_ssh_stop_tunnel(handle: *mut ScampiSsh, local_port: u16) -> i32 {
-    if handle.is_null() {
-        return -1;
-    }
-    match unsafe { (*handle).session.lock() } {
-        Ok(session) => {
-            if session.stop_tunnel(local_port) {
-                0
-            } else {
-                -1
-            }
-        }
-        Err(_) => -1,
-    }
 }
 
 #[unsafe(no_mangle)]

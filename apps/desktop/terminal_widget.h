@@ -1,12 +1,13 @@
 #pragma once
 
+#include <QCoro/QCoroTask>
+#include <QPointer>
 #include <QWidget>
 
 #include "rust_api.h"
 #include "rust_bridge.h"
 #include "theme.h"
 
-class QFutureWatcherBase;
 class QInputMethodEvent;
 class QTimer;
 
@@ -47,11 +48,17 @@ public:
     void setColorSource(TerminalColorSource source, const QString &scheme = {});
     void applyPalette(const Palette &palette);
     [[nodiscard]] QVariant inputMethodQuery(Qt::InputMethodQuery query) const override;
+    // C wake-up trampoline: Rust calls it from a runtime thread; it posts
+    // `drainSession` to the GUI thread.
+    static void notifySession(void *ctx);
 
 signals:
     void sessionEnded(const QString &reason);
     void connectionStateChanged(bool connected);
     void connectionFailed(qint64 id, const QString &message);
+    // Transport-level failure: the host did not answer (refused, timeout,
+    // DNS, jump host). The sidebar badge should turn red immediately.
+    void connectionUnreachable(qint64 id);
     void notification(const QString &message, bool error);
     // Emitted when the SSH layer reports an encrypted key; the owner should
     // prompt and call retryWithPassphrase (or cancelPassphrasePrompt).
@@ -80,7 +87,9 @@ protected:
     void inputMethodEvent(QInputMethodEvent *event) override;
 
 private:
-    void poll();
+    void drainSession();
+    QCoro::Task<> trustPendingHostKey();
+    QCoro::Task<> uploadPaste(QVector<PasteUploadItem> items);
     void refreshFrame();
     void resizeTerminal();
     bool maybeTrustHostKey(const QString &error);
@@ -114,7 +123,6 @@ private:
     QFont m_font;
     TerminalColorSource m_colorSource = TerminalColorSource::Standard;
     QString m_scheme;
-    QTimer *m_timer = nullptr;
     ScampiTerminal *m_terminal = nullptr;
     ScampiSsh *m_ssh = nullptr;
     ScampiFrame *m_frame = nullptr;
@@ -123,6 +131,7 @@ private:
     bool m_running = false;
     bool m_connected = false;
     bool m_childShell = false;
+    bool m_unreachableReported = false;
     qint64 m_sessionStartedAt = 0;
     QPoint m_selectionStart{-1, -1};
     QPoint m_selectionEnd{-1, -1};
@@ -137,5 +146,4 @@ private:
     QString m_lastError;
     QTimer *m_cursorBlinkTimer = nullptr;
     QHash<quint64, QPixmap> m_glyphCache;
-    QVector<QFutureWatcherBase *> m_pasteWatchers;
 };

@@ -166,6 +166,7 @@ private slots:
     void mainWindowMenuActionsHaveIcons();
     void mainWindowNetworkRefreshDoesNotBlock();
     void terminalStartsDisconnected();
+    void terminalReportsUnreachableTransport();
     void terminalKeepsTabForTheShell();
     void toastSitsAboveStatusBarOnOneLine();
     void crashDialogShowsReportAndCopies();
@@ -1071,6 +1072,22 @@ void UiTests::terminalStartsDisconnected() {
     QVERIFY(!tab.isConnected());
     QCOMPARE(tab.sessionStartedAt(), 0);
     QVERIFY(tab.sshHandle() == nullptr);
+}
+
+void UiTests::terminalReportsUnreachableTransport() {
+    // Nothing listens on port 1: the transport fails and the widget must tell
+    // the window to paint the badge red (auth/host-key failures must not).
+    ConnectionRecord connection = makeConnection(44, QStringLiteral("refused"),
+                                                 QStringLiteral("ssh"));
+    connection.host = QStringLiteral("127.0.0.1");
+    connection.port = 1;
+    TerminalWidget terminal(connection, QStringLiteral("secret"), {}, {}, mochaPalette());
+    QSignalSpy unreachable(&terminal, &TerminalWidget::connectionUnreachable);
+    QSignalSpy failed(&terminal, &TerminalWidget::connectionFailed);
+    terminal.start();
+    QTRY_VERIFY_WITH_TIMEOUT(!failed.isEmpty(), 5000);
+    QCOMPARE(unreachable.count(), 1);
+    QCOMPARE(unreachable.first().first().toLongLong(), 44);
 }
 
 void UiTests::terminalKeepsTabForTheShell() {

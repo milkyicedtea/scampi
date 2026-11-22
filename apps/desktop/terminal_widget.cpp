@@ -8,7 +8,6 @@
 #include <QDir>
 #include <QFileInfo>
 #include <QFontMetrics>
-#include <QFutureWatcher>
 #include <QImage>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -24,7 +23,6 @@
 #include <QTimer>
 #include <QUrl>
 #include <QWheelEvent>
-#include <QtConcurrent/QtConcurrentRun>
 
 #include <algorithm>
 #include <array>
@@ -55,11 +53,6 @@ constexpr uint32_t ModeMouseMotion = 1U << 6;
 constexpr uint32_t ModeMouseDrag = 1U << 13;
 constexpr qint64 MaxPasteBytes = 32LL * 1024 * 1024;
 constexpr int MaxPasteFiles = 10;
-
-struct PasteResult {
-    QVector<QString> paths;
-    QString error;
-};
 
 constexpr auto NerdFontFamily = QLatin1String("JetBrainsMono Nerd Font Mono");
 
@@ -338,11 +331,6 @@ TerminalWidget::TerminalWidget(ConnectionRecord connection, QString password, QS
     m_terminal = scampi_terminal_new_with_palette(80, 24, ansi.data(), foreground, background, cursor);
     m_terminalSize = QSize(80, 24);
 
-    m_timer = new QTimer(this);
-    m_timer->setInterval(16);
-    connect(m_timer, &QTimer::timeout, this, &TerminalWidget::poll);
-    m_timer->start();
-
     m_cursorBlinkTimer = new QTimer(this);
     m_cursorBlinkTimer->setInterval(530);
     connect(m_cursorBlinkTimer, &QTimer::timeout, this, [this] {
@@ -358,17 +346,9 @@ TerminalWidget::TerminalWidget(ConnectionRecord connection, QString password, QS
 }
 
 TerminalWidget::~TerminalWidget() {
-    if (m_timer != nullptr) {
-        m_timer->stop();
-    }
     if (m_cursorBlinkTimer != nullptr) {
         m_cursorBlinkTimer->stop();
     }
-    for (QFutureWatcherBase *watcher : std::as_const(m_pasteWatchers)) {
-        // watcher->disconnect(this);
-        watcher->waitForFinished();
-    }
-    m_pasteWatchers.clear();
     if (m_frame != nullptr) {
         scampi_terminal_frame_free(m_frame);
         m_frame = nullptr;
@@ -453,7 +433,7 @@ void TerminalWidget::start() {
         scampi_ssh_free(m_ssh);
         m_ssh = nullptr;
     }
-    m_ssh = sshConnect(config);
+    m_ssh = sshConnect(config, &TerminalWidget::notifySession, this);
     if (m_ssh == nullptr) {
         m_status = QStringLiteral("Impossibile avviare la sessione SSH.");
         m_running = false;
@@ -469,11 +449,13 @@ void TerminalWidget::startShell(ScampiSsh *parent, const QString &directory) {
     resizeTerminal();
     m_status = QStringLiteral("Apertura terminale su %1…").arg(m_connection.host);
     m_lastError.clear();
+    m_unreachableReported = false;
     if (m_ssh != nullptr) {
         scampi_ssh_free(m_ssh);
         m_ssh = nullptr;
     }
-    m_ssh = sshOpenShell(parent, m_terminalSize.width(), m_terminalSize.height(), directory);
+    m_ssh = sshOpenShell(parent, m_terminalSize.width(), m_terminalSize.height(), directory,
+                         &TerminalWidget::notifySession, this);
     if (m_ssh == nullptr) {
         m_status = QStringLiteral("Impossibile aprire il terminale sulla sessione SSH.");
         m_running = false;
@@ -484,7 +466,14 @@ void TerminalWidget::startShell(ScampiSsh *parent, const QString &directory) {
     update();
 }
 
-void TerminalWidget::poll() {
+void TerminalWidget::notifySession(void *ctx) {
+    auto *widget = static_cast<TerminalWidget *>(ctx);
+    // Runtime thread: never touch the widget here, and never call
+    // scampi_ssh_read (it would race the GUI drain).
+    QTimer::singleShot(0, widget, [widget] { widget->drainSession(); });
+}
+
+void TerminalWidget::drainSession() {
     if (!m_running || m_ssh == nullptr) {
         return;
     }
@@ -520,6 +509,12 @@ void TerminalWidget::poll() {
             m_connected = false;
             m_sessionStartedAt = 0;
             emit connectionStateChanged(false);
+        }
+        // Transport failures turn the sidebar badge red at once; auth and
+        // host-key failures must not (the host answered).
+        if (!m_childShell && !m_unreachableReported && sshErrorKind(m_ssh) == SCAMPI_SSH_ERROR_UNREACHABLE) {
+            m_unreachableReported = true;
+            emit connectionUnreachable(m_connection.id);
         }
         // A child shell reuses an authenticated connection: host-key and
         // passphrase recovery belong to the parent.
@@ -758,16 +753,33 @@ bool TerminalWidget::maybeTrustHostKey(const QString &error) {
         return false;
     }
 
-    if (scampi_ssh_trust_host(m_ssh) == 0) {
-        m_status = QStringLiteral("Impossibile salvare la host key in known_hosts.");
-        return false;
-    }
+    // The request copies the pending key before it returns; the session can be
+    // freed or replaced while the file write runs.
+    trustPendingHostKey();
+    m_status = QStringLiteral("Salvataggio host key…");
+    update();
+    return true;
+}
 
-    scampi_ssh_free(m_ssh);
-    m_ssh = nullptr;
+QCoro::Task<> TerminalWidget::trustPendingHostKey() {
+    const QPointer<TerminalWidget> self(this);
+    ScampiSsh *const session = m_ssh;
+    const std::shared_ptr<BridgeRequest<bool>> request = std::make_shared<BridgeRequest<bool>>(trustHostKey(session));
+    const Result<bool> trusted = co_await *request;
+    if (self.isNull()) {
+        co_return;
+    }
+    if (!trusted.ok || !trusted.value) {
+        m_status = QStringLiteral("Impossibile salvare la host key in known_hosts.");
+        update();
+        co_return;
+    }
+    if (m_ssh == session) {
+        scampi_ssh_free(m_ssh);
+        m_ssh = nullptr;
+    }
     m_status = QStringLiteral("Host key salvata. Riconnessione…");
     start();
-    return true;
 }
 
 QSize TerminalWidget::terminalSize() const {
@@ -1395,35 +1407,36 @@ void TerminalWidget::startPasteUpload(const QVector<PasteUploadItem> &items, con
     }
     m_uploadBusy = true;
     emit notification(QStringLiteral("Carico %1 sulla macchina remota…").arg(label), false);
+    uploadPaste(items);
+}
 
-    ScampiSsh *session = m_ssh;
-    auto *watcher = new QFutureWatcher<PasteResult>(this);
-    m_pasteWatchers.append(watcher);
-    connect(watcher, &QFutureWatcher<PasteResult>::finished, this, [this, watcher] {
-        const auto [result, error] = watcher->result();
-        m_pasteWatchers.removeAll(watcher);
-        watcher->deleteLater();
-        m_uploadBusy = false;
-        if (!error.isEmpty()) {
-            emit notification(error, true);
-            return;
-        }
-        QStringList paths;
-        for (const QString &path : result) {
-            paths.append(shellQuote(path));
-        }
-        if (!paths.isEmpty()) {
-            pasteText(paths.join(QLatin1Char(' ')) + QLatin1Char(' '));
-        }
-        emit notification(result.size() == 1 ? QStringLiteral("Caricato: %1").arg(QFileInfo(result.first()).fileName())
-                                             : QStringLiteral("Caricati %1 file").arg(result.size()),
-                          false);
-    });
-    watcher->setFuture(QtConcurrent::run([session, items] {
-        PasteResult result;
-        result.paths = pasteUpload(session, items, &result.error);
-        return result;
-    }));
+QCoro::Task<> TerminalWidget::uploadPaste(const QVector<PasteUploadItem> items) {
+    const QPointer<TerminalWidget> self(this);
+    ScampiSsh *const session = m_ssh;
+    const Result<QVector<QString>> response = co_await pasteUpload(session, items);
+    if (self.isNull()) {
+        co_return;
+    }
+    m_uploadBusy = false;
+    if (!response.ok) {
+        emit notification(response.error, true);
+        co_return;
+    }
+    // A reconnect may have replaced the session while the upload ran.
+    if (m_ssh != session) {
+        co_return;
+    }
+    QStringList paths;
+    for (const QString &path : response.value) {
+        paths.append(shellQuote(path));
+    }
+    if (!paths.isEmpty()) {
+        pasteText(paths.join(QLatin1Char(' ')) + QLatin1Char(' '));
+    }
+    emit notification(response.value.size() == 1
+                          ? QStringLiteral("Caricato: %1").arg(QFileInfo(response.value.first()).fileName())
+                          : QStringLiteral("Caricati %1 file").arg(response.value.size()),
+                      false);
 }
 
 void TerminalWidget::clearSelection() {

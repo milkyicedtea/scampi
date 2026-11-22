@@ -129,22 +129,34 @@ void TunnelDialog::setupUi() {
     }
 }
 
-void TunnelDialog::addTunnel() {
+QCoro::Task<> TunnelDialog::addTunnel() {
+    if (m_busy) {
+        co_return;
+    }
     const int index = m_target->currentIndex();
     if (index < 0 || index >= m_targets.size()) {
-        return;
+        co_return;
     }
     const QString host = m_remoteHost->text().trimmed();
     if (host.isEmpty()) {
         QMessageBox::warning(this, QStringLiteral("Tunnel"), QStringLiteral("Inserisci un host remoto."));
-        return;
+        co_return;
     }
-    QString error;
-    const int localPort =
-        createTunnel(m_targets[index].session, m_localPort->value(), host, m_remotePort->value(), &error);
+    m_busy = true;
+    m_status->setText(QStringLiteral("Creazione del tunnel…"));
+    const QPointer<TunnelDialog> self(this);
+    const Result<int> created =
+        co_await createTunnel(m_targets[index].session, m_localPort->value(), host, m_remotePort->value());
+    if (self.isNull()) {
+        co_return;
+    }
+    m_busy = false;
+    const int localPort = created.ok ? created.value : -1;
     if (localPort <= 0) {
-        QMessageBox::critical(this, QStringLiteral("Errore tunnel"), error);
-        return;
+        m_status->setText(QStringLiteral("Tunnel non creato."));
+        QMessageBox::critical(this, QStringLiteral("Errore tunnel"),
+                              created.ok ? QStringLiteral("Porta locale non valida.") : created.error);
+        co_return;
     }
     m_entries.append(TunnelEntry{
         .session = m_targets[index].session,
@@ -155,7 +167,10 @@ void TunnelDialog::addTunnel() {
         .description = m_description->text().trimmed(),
     });
     refreshTable();
-    persistTunnels();
+    co_await persistTunnels();
+    if (self.isNull()) {
+        co_return;
+    }
     m_status->setText(
         QStringLiteral("Tunnel attivo su localhost:%1 → %2:%3").arg(localPort).arg(host).arg(m_remotePort->value()));
 }
@@ -171,25 +186,41 @@ void TunnelDialog::copyPort() const {
     m_status->setText(QStringLiteral("Porta %1 copiata.").arg(port));
 }
 
-void TunnelDialog::removeTunnel() {
+QCoro::Task<> TunnelDialog::removeTunnel() {
+    if (m_busy) {
+        co_return;
+    }
     const int row = m_table->currentRow();
     if (row < 0 || row >= m_entries.size()) {
-        return;
+        co_return;
     }
-    if (const TunnelEntry entry = m_entries.at(row); !stopTunnel(entry.session, entry.localPort)) {
+    m_busy = true;
+    m_status->setText(QStringLiteral("Chiusura del tunnel…"));
+    const QPointer<TunnelDialog> self(this);
+    const Result<bool> stopped = co_await stopTunnel(m_entries.at(row).session, m_entries.at(row).localPort);
+    if (self.isNull()) {
+        co_return;
+    }
+    m_busy = false;
+    if (!stopped.ok || !stopped.value) {
+        m_status->setText(QStringLiteral("Tunnel non rimosso."));
         QMessageBox::warning(this, QStringLiteral("Tunnel"), QStringLiteral("Impossibile fermare il tunnel."));
-        return;
+        co_return;
     }
     m_entries.removeAt(row);
     refreshTable();
-    persistTunnels();
+    co_await persistTunnels();
+    if (self.isNull()) {
+        co_return;
+    }
     m_status->setText(QStringLiteral("Tunnel rimosso."));
 }
 
-void TunnelDialog::restoreTunnels() {
+QCoro::Task<> TunnelDialog::restoreTunnels() {
     const SettingsRecord settings = loadSettings();
     int restored = 0;
     QString lastError;
+    const QPointer<TunnelDialog> self(this);
     for (const auto &saved : settings.savedTunnels) {
         auto [targetName, localPort, remoteHost, remotePort, description] = saved;
         int targetIndex = -1;
@@ -202,12 +233,16 @@ void TunnelDialog::restoreTunnels() {
         if (targetIndex < 0) {
             continue;
         }
-        QString error;
-        localPort = createTunnel(m_targets.at(targetIndex).session, localPort, remoteHost, remotePort, &error);
-        if (localPort <= 0) {
-            lastError = error;
+        const Result<int> created =
+            co_await createTunnel(m_targets.at(targetIndex).session, localPort, remoteHost, remotePort);
+        if (self.isNull()) {
+            co_return;
+        }
+        if (!created.ok || created.value <= 0) {
+            lastError = created.ok ? QStringLiteral("porta non valida") : created.error;
             continue;
         }
+        localPort = created.value;
         m_entries.append(TunnelEntry{
             .session = m_targets.at(targetIndex).session,
             .targetName = m_targets.at(targetIndex).name,

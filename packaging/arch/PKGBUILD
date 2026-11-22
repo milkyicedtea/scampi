@@ -6,7 +6,7 @@ pkgdesc="SSH/SFTP/RDP connection manager with a native Qt UI and Rust core"
 arch=('x86_64' 'aarch64')
 url="https://github.com/milkyicedtea/scampi"
 license=('GPL-3.0-or-later')
-depends=('qt6-base' 'qt6-svg' 'dbus' 'glibc' 'hicolor-icon-theme')
+depends=('qt6-base' 'qt6-svg' 'qcoro' 'dbus' 'glibc' 'hicolor-icon-theme')
 makedepends=('cmake' 'ninja' 'cargo' 'rust' 'pkgconf' 'git')
 optdepends=(
     'freerdp: RDP sessions (xfreerdp)'
