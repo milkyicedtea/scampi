@@ -174,9 +174,6 @@ enum Command {
         cols: u32,
         rows: u32,
     },
-    Scroll {
-        lines: i32,
-    },
     Exec {
         command: String,
         reply: oneshot::Sender<std::result::Result<String, String>>,
@@ -714,7 +711,6 @@ pub struct SshSession {
     status: Arc<AtomicU8>,
     error: Arc<SessionError>,
     host_keys: HostKeySlots,
-    tmux_wheel: Arc<AtomicBool>,
     tmux_available: Arc<AtomicBool>,
     known_hosts_path: Option<PathBuf>,
     sftp: Option<SftpClient>,
@@ -741,11 +737,9 @@ impl SshSession {
         let error = Arc::new(SessionError::default());
         let host_keys = HostKeySlots::default();
 
-        let tmux_wheel = Arc::new(AtomicBool::new(false));
         let tmux_available = Arc::new(AtomicBool::new(false));
         let slots = WorkerSlots {
             host_keys: host_keys.clone(),
-            tmux_wheel: Arc::clone(&tmux_wheel),
             tmux_available: Arc::clone(&tmux_available),
         };
         let known_hosts_path = config.known_hosts_path.clone();
@@ -769,7 +763,6 @@ impl SshSession {
             status,
             error,
             host_keys,
-            tmux_wheel,
             tmux_available,
             known_hosts_path,
             sftp: Some(SftpClient { sender: sftp_tx }),
@@ -818,7 +811,6 @@ impl SshSession {
             status,
             error,
             host_keys: self.host_keys.clone(),
-            tmux_wheel: Arc::new(AtomicBool::new(false)),
             tmux_available: Arc::new(AtomicBool::new(false)),
             known_hosts_path: self.known_hosts_path.clone(),
             sftp: self.sftp.clone(),
@@ -922,17 +914,6 @@ impl SshSession {
                 rows: rows.max(1),
             })
             .is_ok()
-    }
-
-    /// Route wheel lines to tmux copy-mode. Returns false when the target has
-    /// no usable tmux, so the caller falls back to local scrollback.
-    pub fn scroll(&self, lines: i32) -> bool {
-        if lines == 0 || !self.tmux_wheel.load(Ordering::SeqCst) {
-            return false;
-        }
-        self.commands.send(Command::Scroll { lines }).is_ok()
-        // `legacy_tmux` is consumed by the worker, which knows which session
-        // names the attach command may have selected.
     }
 
     pub fn sftp_client(&self) -> Option<SftpClient> {
@@ -1053,8 +1034,6 @@ struct HostKeySlots {
 #[derive(Clone, Default)]
 struct WorkerSlots {
     host_keys: HostKeySlots,
-    /// Set once the target's tmux can scroll through copy-mode.
-    tmux_wheel: Arc<AtomicBool>,
     /// Set once the target has a working tmux on the exec PATH.
     tmux_available: Arc<AtomicBool>,
 }
@@ -1330,14 +1309,8 @@ async fn run_async(
     }
 
     if config.tmux_session.is_some() {
-        let version = remote_tmux_version(&session).await;
-        slots
-            .tmux_available
-            .store(version.is_some(), Ordering::SeqCst);
-        slots.tmux_wheel.store(
-            version.is_some() && tmux_supports_copy_mode_wheel(version.as_deref()),
-            Ordering::SeqCst,
-        );
+        let available = remote_tmux_version(&session).await.is_some();
+        slots.tmux_available.store(available, Ordering::SeqCst);
     }
 
     let channel = session
@@ -1350,22 +1323,8 @@ async fn run_async(
         .context("could not request a remote PTY")?;
 
     if let Some(session_name) = config.tmux_session.as_deref() {
-        let legacy_name = session_name.replacen("scampi-", "remmona-", 1);
-        let command = if config.legacy_tmux {
-            format!(
-                "if command -v tmux >/dev/null 2>&1; then \
-                 if tmux has-session -t {legacy_name} 2>/dev/null; then exec tmux attach-session -t {legacy_name}; \
-                 elif tmux has-session -t {session_name} 2>/dev/null; then exec tmux attach-session -t {session_name}; \
-                 else exec tmux new-session -As {session_name}; fi; \
-                 else exec \"${{SHELL:-/bin/sh}}\" -l; fi"
-            )
-        } else {
-            format!(
-                "if command -v tmux >/dev/null 2>&1; then exec tmux new-session -As {session_name}; else exec \"${{SHELL:-/bin/sh}}\" -l; fi"
-            )
-        };
         channel
-            .exec(true, command)
+            .exec(true, tmux_attach_command(session_name, config.legacy_tmux))
             .await
             .context("could not start tmux session")?;
     } else {
@@ -1395,21 +1354,6 @@ async fn run_async(
                             .window_change(cols, rows, 0, 0)
                             .await
                             .context("SSH resize failed")?;
-                    }
-                    Some(Command::Scroll { lines }) => {
-                        let session_name = config.tmux_session.clone();
-                        if let Some(command) = session_name
-                            .as_deref()
-                            .and_then(|name| tmux_scroll_command(name, config.legacy_tmux, lines))
-                        {
-                            let session = Arc::clone(&session);
-                            scope.spawn(async move {
-                                if let Ok(extra) = session.channel_open_session().await {
-                                    let _ = extra.exec(true, command).await;
-                                    let _ = extra.close().await;
-                                }
-                            });
-                        }
                     }
                     Some(Command::Exec { command, reply }) => {
                         let session = Arc::clone(&session);
@@ -1850,118 +1794,28 @@ fn store_error(error: &SessionError, message: String) {
     }
 }
 
-fn tmux_scroll_command(session: &str, legacy: bool, lines: i32) -> Option<String> {
-    let count = lines.unsigned_abs().min(500);
-    if count == 0 {
-        return None;
-    }
-    let legacy_name = session.replacen("scampi-", "remmona-", 1);
-    let sessions: &[&str] = if legacy {
-        &[legacy_name.as_str(), session]
+/// Shell command that attaches the terminal to its tmux session, or starts a
+/// login shell when the target has no tmux.
+///
+/// The session is created detached when missing, gets tmux's own mouse mode
+/// (wheel → copy-mode, drag selection, OSC 52 copy) for that session only,
+/// then is attached. `=` makes every target an exact name: plain `-t name`
+/// also matches a longer session starting with `name`. `set-option` takes a
+/// pane target, where `=name` alone is not found: `=name:` is the session.
+fn tmux_attach_command(session: &str, legacy: bool) -> String {
+    let pick = if legacy {
+        let legacy_name = session.replacen("scampi-", "remmona-", 1);
+        format!("s={session}; tmux has-session -t ={legacy_name} 2>/dev/null && s={legacy_name}; ")
     } else {
-        &[session]
+        format!("s={session}; ")
     };
-    let target = sessions
-        .iter()
-        .map(|name| format!("(tmux has-session -t {name} 2>/dev/null && echo {name})"))
-        .collect::<Vec<_>>()
-        .join(" || ");
-    // `$( (` keeps the space: `$((` would be parsed as arithmetic expansion.
-    match lines.cmp(&0) {
-        CmpOrdering::Equal => None,
-        CmpOrdering::Less => Some(format!(
-            "s=$( {target} ); tmux copy-mode -e -t \"$s\" \\; send-keys -t \"$s\" -X -N {count} scroll-up"
-        )),
-        CmpOrdering::Greater => Some(format!(
-            "s=$( {target} ); tmux send-keys -t \"$s\" -X -N {count} scroll-down 2>/dev/null"
-        )),
-    }
-}
-
-/// tmux versions with `send-keys -X` copy-mode commands.
-pub fn tmux_supports_copy_mode_wheel(version_output: Option<&str>) -> bool {
-    let output = version_output.unwrap_or("");
-    let bytes = output.as_bytes();
-    let mut index = 0;
-    while index + 2 < bytes.len() {
-        if bytes[index].is_ascii_digit() {
-            let major_start = index;
-            while index < bytes.len() && bytes[index].is_ascii_digit() {
-                index += 1;
-            }
-            if index < bytes.len() && bytes[index] == b'.' {
-                let major = std::str::from_utf8(&bytes[major_start..index])
-                    .ok()
-                    .and_then(|value| value.parse::<u32>().ok());
-                index += 1;
-                let minor_start = index;
-                while index < bytes.len() && bytes[index].is_ascii_digit() {
-                    index += 1;
-                }
-                if let Some(major) = major
-                    && index > minor_start
-                {
-                    let minor = std::str::from_utf8(&bytes[minor_start..index])
-                        .ok()
-                        .and_then(|value| value.parse::<u32>().ok());
-                    if let Some(minor) = minor {
-                        return (major, minor) >= (2, 4);
-                    }
-                }
-            }
-        } else {
-            index += 1;
-        }
-    }
-    true
-}
-
-pub fn tmux_diagnostic_command(session: &str) -> String {
     format!(
-        "tmux display -t {session} -p 'mode=#{{pane_in_mode}} hist=#{{history_size}} \
-alt=#{{alternate_on}} mouse=#{{mouse_any_flag}} cmd=#{{pane_current_command}} \
-panes=#{{window_panes}} wins=#{{session_windows}}'"
+        "if command -v tmux >/dev/null 2>&1; then {pick}\
+         tmux has-session -t \"=$s\" 2>/dev/null || tmux new-session -d -s \"$s\"; \
+         tmux set-option -t \"=$s:\" mouse on 2>/dev/null; \
+         exec tmux attach-session -t \"=$s\"; \
+         else exec \"${{SHELL:-/bin/sh}}\" -l; fi"
     )
-}
-
-/// Standalone tmux scroll command without the legacy-session wrapper.
-pub fn tmux_scroll_simple(session: &str, lines: i32) -> Option<String> {
-    let count = lines.unsigned_abs().min(500);
-    match lines.cmp(&0) {
-        CmpOrdering::Equal => None,
-        CmpOrdering::Less => Some(format!(
-            "tmux copy-mode -e -t {session} \\; send-keys -t {session} -X -N {count} scroll-up"
-        )),
-        CmpOrdering::Greater => Some(format!(
-            "tmux send-keys -t {session} -X -N {count} scroll-down 2>/dev/null"
-        )),
-    }
-}
-
-/// Mouse wheel event bytes for the remote PTY (SGR or legacy X10).
-pub fn wheel_event_bytes(
-    up: bool,
-    column: i32,
-    row: i32,
-    columns: i32,
-    rows: i32,
-    sgr: bool,
-) -> Vec<u8> {
-    let column = column.max(1).min(columns.max(1));
-    let row = row.max(1).min(rows.max(1));
-    let button = if up { 64 } else { 65 };
-    if sgr {
-        format!("\x1b[<{button};{column};{row}M").into_bytes()
-    } else {
-        vec![
-            0x1b,
-            b'[',
-            b'M',
-            (32 + button) as u8,
-            (32 + column).min(223) as u8,
-            (32 + row).min(223) as u8,
-        ]
-    }
 }
 
 #[derive(Debug, Default)]
@@ -2102,7 +1956,6 @@ async fn child_shell_pump(channel: russh::Channel<client::Msg>, mut child: Box<C
                             break;
                         }
                     }
-                    Some(Command::Scroll { .. }) => {}
                     Some(Command::Close) | None => {
                         let _ = write_half.eof().await;
                         let _ = write_half.close().await;
@@ -2742,7 +2595,9 @@ mod tests {
     }
 
     /// Runs a generated tmux command through `sh` against a fake `tmux` that
-    /// knows the `existing` sessions; returns its non-probe invocations.
+    /// knows the `existing` sessions and resolves `-t` like tmux: `=name` is
+    /// exact, a bare name also matches a longer session starting with it.
+    /// Returns its non-probe invocations.
     #[cfg(unix)]
     fn run_with_fake_tmux(command: &str, existing: &str) -> String {
         use std::os::unix::fs::PermissionsExt;
@@ -2752,7 +2607,12 @@ mod tests {
             &fake,
             "#!/bin/sh\n\
              if [ \"$1\" = has-session ]; then\n\
-             for name in $EXISTING; do [ \"$3\" = \"$name\" ] && exit 0; done\n\
+             t=$3; exact=0\n\
+             case $t in =*) exact=1; t=${t#=} ;; esac\n\
+             for name in $EXISTING; do\n\
+             [ \"$name\" = \"$t\" ] && exit 0\n\
+             [ $exact = 0 ] && case $name in \"$t\"*) exit 0 ;; esac\n\
+             done\n\
              exit 1\n\
              fi\n\
              echo \"$*\" >> \"$LOG\"\n",
@@ -2779,27 +2639,68 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
-    fn tmux_scroll_commands_drive_the_attached_session() {
-        let up = tmux_scroll_command("scampi-7", false, -5).unwrap();
+    fn tmux_attach_command_creates_enables_mouse_and_attaches() {
+        let attach = tmux_attach_command("scampi-7", false);
         assert_eq!(
-            run_with_fake_tmux(&up, "scampi-7"),
-            "copy-mode -e -t scampi-7 ; send-keys -t scampi-7 -X -N 5 scroll-up\n"
+            run_with_fake_tmux(&attach, "scampi-7"),
+            "set-option -t =scampi-7: mouse on\nattach-session -t =scampi-7\n"
         );
-        let legacy = tmux_scroll_command("scampi-7", true, -5).unwrap();
+        assert_eq!(
+            run_with_fake_tmux(&attach, "scampi-70"),
+            "new-session -d -s scampi-7\nset-option -t =scampi-7: mouse on\nattach-session -t =scampi-7\n"
+        );
+
+        let legacy = tmux_attach_command("scampi-7", true);
         assert_eq!(
             run_with_fake_tmux(&legacy, "remmona-7 scampi-7"),
-            "copy-mode -e -t remmona-7 ; send-keys -t remmona-7 -X -N 5 scroll-up\n"
+            "set-option -t =remmona-7: mouse on\nattach-session -t =remmona-7\n"
         );
         assert_eq!(
-            run_with_fake_tmux(&legacy, "scampi-7"),
-            "copy-mode -e -t scampi-7 ; send-keys -t scampi-7 -X -N 5 scroll-up\n"
+            run_with_fake_tmux(&legacy, "remmona-71 scampi-7"),
+            "set-option -t =scampi-7: mouse on\nattach-session -t =scampi-7\n"
         );
-        let down = tmux_scroll_command("scampi-7", false, 3).unwrap();
         assert_eq!(
-            run_with_fake_tmux(&down, "scampi-7"),
-            "send-keys -t scampi-7 -X -N 3 scroll-down\n"
+            run_with_fake_tmux(&legacy, ""),
+            "new-session -d -s scampi-7\nset-option -t =scampi-7: mouse on\nattach-session -t =scampi-7\n"
         );
-        assert!(tmux_scroll_command("scampi-7", false, 0).is_none());
+    }
+
+    /// Against a real tmux when one is on PATH (skipped otherwise), on a
+    /// private server: the fake above cannot tell which targets tmux resolves.
+    #[cfg(unix)]
+    #[test]
+    fn tmux_attach_command_turns_on_mouse_in_real_tmux() {
+        let dir = tempfile::tempdir().unwrap();
+        let tmux = |args: &[&str]| {
+            std::process::Command::new("tmux")
+                .args(args)
+                .env("TMUX_TMPDIR", dir.path())
+                .env_remove("TMUX")
+                .output()
+        };
+        if tmux(&["-V"]).is_err() {
+            return;
+        }
+        let mouse = |target: &str| {
+            let output = tmux(&["show-options", "-t", target, "-v", "mouse"]).unwrap();
+            String::from_utf8_lossy(&output.stdout).trim().to_owned()
+        };
+        tmux(&["new-session", "-d", "-s", "scampi-70"]).unwrap();
+
+        // Without a terminal the final attach fails; the setup before it ran.
+        std::process::Command::new("sh")
+            .arg("-c")
+            .arg(tmux_attach_command("scampi-7", false))
+            .env("TMUX_TMPDIR", dir.path())
+            .env_remove("TMUX")
+            .stdin(std::process::Stdio::null())
+            .output()
+            .unwrap();
+        let mouse_7 = mouse("=scampi-7:");
+        let mouse_70 = mouse("=scampi-70:");
+        tmux(&["kill-server"]).unwrap();
+        assert_eq!(mouse_7, "on");
+        assert_eq!(mouse_70, "", "the longer session must stay untouched");
     }
 
     #[test]
@@ -2823,61 +2724,6 @@ mod tests {
         let snapshot = failed.snapshot();
         assert!(snapshot.done);
         assert_eq!(snapshot.error.as_deref(), Some("boom"));
-    }
-
-    #[test]
-    fn tmux_copy_mode_version_detection() {
-        assert!(tmux_supports_copy_mode_wheel(Some("tmux 3.4")));
-        assert!(tmux_supports_copy_mode_wheel(Some("tmux 3.3a")));
-        assert!(tmux_supports_copy_mode_wheel(Some("tmux 2.4")));
-        assert!(!tmux_supports_copy_mode_wheel(Some("tmux 2.3")));
-        assert!(!tmux_supports_copy_mode_wheel(Some("tmux 1.8")));
-        assert!(tmux_supports_copy_mode_wheel(Some("tmux next-3.6")));
-        assert!(tmux_supports_copy_mode_wheel(Some("tmux master")));
-        assert!(tmux_supports_copy_mode_wheel(Some("")));
-        assert!(tmux_supports_copy_mode_wheel(None));
-    }
-
-    #[test]
-    fn tmux_simple_scroll_commands_match_remmona() {
-        assert_eq!(
-            tmux_scroll_simple("remmona-3", -5).unwrap(),
-            "tmux copy-mode -e -t remmona-3 \\; send-keys -t remmona-3 -X -N 5 scroll-up"
-        );
-        assert_eq!(
-            tmux_scroll_simple("remmona-3", 10).unwrap(),
-            "tmux send-keys -t remmona-3 -X -N 10 scroll-down 2>/dev/null"
-        );
-        assert!(tmux_scroll_simple("remmona-1", 0).is_none());
-        assert!(
-            tmux_scroll_simple("remmona-1", -9999)
-                .unwrap()
-                .contains("-N 500 ")
-        );
-    }
-
-    #[test]
-    fn tmux_wheel_bytes_match_sgr_and_x10() {
-        assert_eq!(
-            wheel_event_bytes(true, 10, 5, 80, 24, true),
-            b"\x1b[<64;10;5M"
-        );
-        assert_eq!(
-            wheel_event_bytes(false, 10, 5, 80, 24, true),
-            b"\x1b[<65;10;5M"
-        );
-        assert_eq!(
-            wheel_event_bytes(true, 999, 999, 80, 24, true),
-            b"\x1b[<64;80;24M"
-        );
-        assert_eq!(
-            wheel_event_bytes(true, 0, -3, 80, 24, true),
-            b"\x1b[<64;1;1M"
-        );
-        assert_eq!(
-            wheel_event_bytes(true, 1, 1, 80, 24, false),
-            vec![0x1b, b'[', b'M', 32 + 64, 33, 33]
-        );
     }
 
     #[test]

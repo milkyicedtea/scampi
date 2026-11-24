@@ -137,6 +137,12 @@ ScampiFrame *scampi_terminal_frame(const ScampiTerminal *handle);
 void scampi_terminal_frame_free(ScampiFrame *frame);
 char *scampi_terminal_text_range(const ScampiTerminal *handle, size_t start_row, size_t start_col, size_t end_row,
                                  size_t end_col);
+// Latest OSC 52 copy request since the last call, or NULL. *primary (may be
+// NULL) is 1 for the primary selection, 0 for the clipboard.
+char *scampi_terminal_take_clipboard(const ScampiTerminal *handle, int32_t *primary);
+// Answers to remote queries (device attributes, cursor position) fed since the
+// last call, to be written to the session; NULL when there are none.
+char *scampi_terminal_take_replies(const ScampiTerminal *handle);
 
 // Values returned by scampi_ssh_status (crates/scampi-ssh STATUS_* constants).
 typedef enum ScampiSshStatus {
@@ -171,7 +177,6 @@ ScampiRequest *scampi_ssh_trust_host(ScampiSsh *handle, ScampiCallback callback,
 // is read from the handle before the call returns.
 ScampiRequest *scampi_ssh_record_host_fingerprint(const ScampiSsh *handle, int64_t connection_id,
                                                   ScampiCallback callback, void *ctx);
-int32_t scampi_ssh_scroll(ScampiSsh *handle, int32_t lines);
 ScampiRequest *scampi_ssh_exec(ScampiSsh *handle, const char *command, ScampiCallback callback, void *ctx);
 ScampiRequest *scampi_paste_upload(ScampiSsh *handle, const char *items_json, ScampiCallback callback, void *ctx);
 ScampiTransfer *scampi_sftp_transfer_new(void);

@@ -171,10 +171,17 @@ Comportamento supportato:
 - output UTF-8 e layout di caratteri larghi/combinati
 - propagazione del resize al PTY
 - selezione e copia/incolla
-- rotella e integrazione tmux copy-mode
+- le sessioni tmux usano la modalità mouse di tmux: la rotella scorre in
+  copy-mode, il trascinamento seleziona (scorrendo oltre i bordi) e copia negli
+  appunti di sistema via OSC 52. In copy-mode i tasti vanno a tmux: premi
+  `q`/Esc o torna in fondo con la rotella per scrivere di nuovo nella shell.
+  Tieni premuto Shift per una selezione locale dello schermo visibile
 - upload drag-and-drop nella directory SFTP corrente, con limiti di dimensione
   e nome
-- creazione e riconnessione opzionale a sessioni tmux
+- creazione e riconnessione a sessioni tmux, attive di default; si disattivano
+  da Vista > «Usa tmux per le sessioni SSH». Il menu contestuale di una
+  connessione SSH nella sidebar la apre nell'altro modo solo per quel terminale
+  («Apri senza tmux» o «Apri con tmux»)
 - colori ANSI della palette xterm standard, del tema attivo oppure di uno dei
   ~1000 schemi inclusi (Vista > Terminale > Colori > Schema colori…); i colori
   impostati dal remoto via OSC 4/10/11 hanno sempre la precedenza
@@ -293,8 +300,8 @@ scampi-cli paths
 
 Le impostazioni includono tema, sorgente e schema dei colori, famiglia e
 dimensione del carattere del terminale, dimensione finestra, splitter, conferma
-eliminazione, URL/email/SSL Bitwarden, keepalive e algoritmi SSH legacy, gruppi
-compressi, chiavi gestite e tunnel salvati.
+eliminazione, URL/email/SSL Bitwarden, keepalive, algoritmi SSH legacy e uso di
+tmux, gruppi compressi, chiavi gestite e tunnel salvati.
 
 I log sono nella directory dati Scampi. I segreti non vengono mai registrati.
 

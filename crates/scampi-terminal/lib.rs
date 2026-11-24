@@ -5,11 +5,13 @@
 //! SSH transport: the Qt widget paints [`TerminalFrame`] and `russh` supplies
 //! the byte stream.
 
-use alacritty_terminal::event::VoidListener;
+use std::sync::{Arc, Mutex, MutexGuard};
+
+use alacritty_terminal::event::{Event, EventListener};
 use alacritty_terminal::grid::Dimensions;
 use alacritty_terminal::index::{Column, Line, Point};
 use alacritty_terminal::term::cell::Flags;
-use alacritty_terminal::term::{Config, RenderableContent, Term, TermMode};
+use alacritty_terminal::term::{ClipboardType, Config, RenderableContent, Term, TermMode};
 use alacritty_terminal::vte::ansi::{Color, CursorShape, NamedColor, Processor, Rgb};
 use serde::{Deserialize, Serialize};
 
@@ -158,9 +160,54 @@ pub struct TerminalFrame {
     pub cells: Vec<TerminalCell>,
 }
 
+/// Text the remote asked to copy through OSC 52.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ClipboardCopy {
+    /// `true` targets the primary selection, `false` the clipboard.
+    pub primary: bool,
+    pub text: String,
+}
+
+#[derive(Debug, Default)]
+struct PendingEvents {
+    clipboard: Option<ClipboardCopy>,
+    replies: String,
+}
+
+/// Collects the terminal events the UI must act on: OSC 52 copies and the
+/// replies to remote queries (device attributes, cursor position, …).
+#[derive(Debug, Clone, Default)]
+struct TerminalEvents {
+    pending: Arc<Mutex<PendingEvents>>,
+}
+
+impl TerminalEvents {
+    fn lock(&self) -> MutexGuard<'_, PendingEvents> {
+        self.pending
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+}
+
+impl EventListener for TerminalEvents {
+    fn send_event(&self, event: Event) {
+        match event {
+            Event::ClipboardStore(kind, text) => {
+                self.lock().clipboard = Some(ClipboardCopy {
+                    primary: matches!(kind, ClipboardType::Selection),
+                    text,
+                });
+            }
+            Event::PtyWrite(text) => self.lock().replies.push_str(&text),
+            _ => {}
+        }
+    }
+}
+
 pub struct TerminalSession {
     parser: Processor,
-    term: Term<VoidListener>,
+    term: Term<TerminalEvents>,
+    events: TerminalEvents,
     size: TerminalSize,
     palette: TerminalPalette,
 }
@@ -176,10 +223,12 @@ impl TerminalSession {
             scrolling_history: HISTORY_LINES,
             ..Config::default()
         };
-        let term = Term::new(config, &size, VoidListener);
+        let events = TerminalEvents::default();
+        let term = Term::new(config, &size, events.clone());
         Self {
             parser: Processor::new(),
             term,
+            events,
             size,
             palette,
         }
@@ -205,6 +254,17 @@ impl TerminalSession {
 
     pub fn feed(&mut self, bytes: &[u8]) {
         self.parser.advance(&mut self.term, bytes);
+    }
+
+    /// The latest OSC 52 copy request since the last call, if any.
+    pub fn take_clipboard(&self) -> Option<ClipboardCopy> {
+        self.events.lock().clipboard.take()
+    }
+
+    /// Bytes the terminal must send back to the remote (answers to queries
+    /// fed since the last call); empty when there are none.
+    pub fn take_replies(&self) -> String {
+        std::mem::take(&mut self.events.lock().replies)
     }
 
     pub fn resize(&mut self, cols: usize, rows: usize) {
@@ -565,5 +625,53 @@ mod tests {
         assert_eq!(resized.cols, 40);
         assert_eq!(resized.rows, 10);
         assert_eq!(resized.cells.len(), 400);
+    }
+
+    #[test]
+    fn osc52_copy_reaches_the_clipboard_once() {
+        let mut session = TerminalSession::new(10, 2);
+        session.feed(b"\x1b]52;c;aGVsbG8=\x07");
+        assert_eq!(
+            session.take_clipboard(),
+            Some(ClipboardCopy {
+                primary: false,
+                text: "hello".to_owned()
+            })
+        );
+        assert_eq!(session.take_clipboard(), None);
+
+        // tmux sends an empty selection parameter: it means the clipboard.
+        session.feed(b"\x1b]52;;d29ybGQ=\x07");
+        assert_eq!(
+            session.take_clipboard(),
+            Some(ClipboardCopy {
+                primary: false,
+                text: "world".to_owned()
+            })
+        );
+        session.feed(b"\x1b]52;p;cHJpbWFyeQ==\x07");
+        assert_eq!(
+            session.take_clipboard(),
+            Some(ClipboardCopy {
+                primary: true,
+                text: "primary".to_owned()
+            })
+        );
+    }
+
+    #[test]
+    fn osc52_paste_requests_are_ignored() {
+        let mut session = TerminalSession::new(10, 2);
+        session.feed(b"\x1b]52;c;?\x07");
+        assert_eq!(session.take_clipboard(), None);
+        assert_eq!(session.take_replies(), "");
+    }
+
+    #[test]
+    fn queries_produce_replies_for_the_remote() {
+        let mut session = TerminalSession::new(10, 2);
+        session.feed(b"ab\x1b[6n");
+        assert_eq!(session.take_replies(), "\x1b[1;3R");
+        assert_eq!(session.take_replies(), "");
     }
 }

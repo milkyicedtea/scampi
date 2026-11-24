@@ -44,7 +44,7 @@ Il lavoro Rust di lunga durata non blocca il thread UI:
 | `scampi-xpipe` | import in sola lettura del vault XPipe: decifratura, mappatura SSH/RDP, rilevamento client RDP |
 | `scampi-credentials` | astrazione keyring, servizio `scampi`, fallback `remmona` |
 | `scampi-ssh` | login russh, host key, exec, SFTP, tunnel, chiavi |
-| `scampi-terminal` | modello schermo `alacritty_terminal`, input PTY, helper tmux |
+| `scampi-terminal` | modello schermo `alacritty_terminal`, input PTY, copie OSC 52 e risposte alle interrogazioni |
 | `scampi-rdp` | costruzione comandi FreeRDP/mstsc, validazione, classificazione log |
 | `scampi-bitwarden` | login/sessione CLI `bw`, note sicure, sincronizzazione |
 | `scampi-network` | netinfo LAN/VPN, parsing e comandi Tailscale |
@@ -136,8 +136,11 @@ tunnel chiude listener e relay e rimuove le statistiche.
 
 `scampi-terminal` usa `alacritty_terminal` come modello schermo. Il widget Qt
 legge i frame, disegna le celle, invia tasti e ridimensionamenti e gestisce
-selezione e appunti. Gli helper tmux traducono eventi rotella e copy-mode senza
-xterm.js.
+selezione e appunti. Inoltra anche le copie OSC 52 agli appunti di sistema e
+risponde alle interrogazioni del remoto (attributi del dispositivo, posizione
+del cursore). Dentro tmux scroll e selezione spettano a tmux: il comando di
+attach attiva la modalità mouse di tmux per la sessione e il widget si limita
+a inviare gli eventi del mouse.
 
 Regole di paste upload e drag-and-drop vivono in helper Rust, testabili senza
 aprire finestre.

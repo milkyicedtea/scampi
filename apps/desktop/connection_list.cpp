@@ -749,6 +749,8 @@ void ConnectionListWidget::setReachability(const QVector<ReachabilityEvent> &eve
 
 void ConnectionListWidget::setCollapsedGroups(const QSet<qint64> &collapsed) { m_collapsed = collapsed; }
 
+void ConnectionListWidget::setTmuxDefault(const bool enabled) { m_tmuxDefault = enabled; }
+
 void ConnectionListWidget::setConnectionStatus(qint64 id, bool active) {
     if (active) {
         m_active.insert(id);
@@ -975,6 +977,14 @@ void ConnectionListWidget::showContextMenu(const QPoint &position) {
         QAction *connectAction =
             menu.addAction(themedIcon(QStringLiteral("play"), m_palette.green, 15), QStringLiteral("Connetti"));
         connect(connectAction, &QAction::triggered, this, [this, id] { emit connectionActivated(id); });
+        if (item->data(0, ProtoRole).toString() != QStringLiteral("RDP")) {
+            const bool tmux = !m_tmuxDefault;
+            QAction *tmuxAction =
+                menu.addAction(themedIcon(QStringLiteral("play"), m_palette.subtext0, 15),
+                               tmux ? QStringLiteral("Apri con tmux") : QStringLiteral("Apri senza tmux"));
+            connect(tmuxAction, &QAction::triggered, this,
+                    [this, id, tmux] { emit connectionActivatedWithTmux(id, tmux); });
+        }
         QAction *sftpAction = menu.addAction(themedIcon(QStringLiteral("folder"), m_palette.subtext0, 15),
                                              QStringLiteral("Apri browser SFTP"));
         connect(sftpAction, &QAction::triggered, this, [this, id] { emit sftpRequested(id); });

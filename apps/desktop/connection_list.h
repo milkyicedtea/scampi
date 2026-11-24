@@ -56,6 +56,9 @@ public:
     void setReachability(const QVector<ReachabilityEvent> &events);
     void setConnectionStatus(qint64 id, bool active);
     void setCollapsedGroups(const QSet<qint64> &collapsed);
+    // Drives the SSH context-menu entry that opens a connection the other way
+    // ("Apri senza tmux" when tmux is the default, "Apri con tmux" otherwise).
+    void setTmuxDefault(bool enabled);
     // Reachable (verified or not) plus open sessions.
     [[nodiscard]] QSet<qint64> onlineConnectionIds() const;
     // Reachable SSH hosts without a saved host key, no open session.
@@ -65,6 +68,8 @@ public:
 signals:
     void connectionSelected(qint64 id);
     void connectionActivated(qint64 id);
+    // Opens the connection overriding the tmux setting for this terminal only.
+    void connectionActivatedWithTmux(qint64 id, bool tmux);
     void sftpRequested(qint64 id);
     void newConnectionRequested();
     void newGroupRequested();
@@ -110,5 +115,6 @@ private:
     QHash<qint64, Reachability> m_reachability;
     QSet<qint64> m_active;
     QSet<qint64> m_collapsed;
+    bool m_tmuxDefault = true;
     bool m_rebuilding = false;
 };

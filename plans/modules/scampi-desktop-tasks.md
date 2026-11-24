@@ -42,5 +42,6 @@
 - [x] Package Linux with desktop entry, AppStream, icon, fonts, license, CLI.
 - [x] Add an Arch PKGBUILD that builds from the checkout.
 - [x] Add Linux + Arch CI workflow.
+- [x] Add the `ssh_tmux` setting (View menu) and the sidebar «Apri con/senza tmux» override.
 - [ ] Windows packaging verification and CI runner.
 - [ ] `.desktop` uninstall/cleanup and distro repos.

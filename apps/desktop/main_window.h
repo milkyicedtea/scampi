@@ -53,8 +53,9 @@ private:
     void syncColorActions() const;
     // Opens a terminal (or the RDP session) after the keyring lookups and any
     // credential prompt; a second request for the same connection is ignored
-    // while one is in flight.
-    QCoro::Task<> openConnection(qint64 id, bool restoring = false);
+    // while one is in flight. `tmux` overrides the tmux setting for this
+    // terminal only.
+    QCoro::Task<> openConnection(qint64 id, bool restoring = false, std::optional<bool> tmux = std::nullopt);
     // The SSH layer asked for a key passphrase: prompts, retries, then stores
     // (or forgets) it in the keyring in the background.
     void promptForPassphrase(TerminalTab *terminal, const QString &keyPath, bool jumpHost);
@@ -88,7 +89,8 @@ private:
     QCoro::Task<QString> storedPassphraseValue(QString keyPath);
     // Stores a prompted password in the background; toast on failure.
     QCoro::Task<> rememberPassword(qint64 id, QString password);
-    bool promoteSftpOnlySession(qint64 id);
+    // Only a hidden session started with the same tmux choice is promoted.
+    bool promoteSftpOnlySession(qint64 id, bool tmux);
     // `directory` marks a child shell: its title gets the remote path.
     void addTerminalTab(TerminalTab *terminal, const ConnectionRecord &connection, const QString &directory = {});
     void attachTerminalHandlers(TerminalTab *terminal, qint64 id);

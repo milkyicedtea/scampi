@@ -138,6 +138,7 @@ struct SettingsPatch {
     bitwarden_email: Option<String>,
     ssh_keepalive_seconds: Option<u32>,
     ssh_legacy_algorithms: Option<bool>,
+    ssh_tmux: Option<bool>,
     ssh_legacy_tmux: Option<bool>,
     sftp_mirror_search: Option<bool>,
     sidebar_collapsed_groups: Option<Vec<i64>>,
@@ -220,7 +221,14 @@ struct ConnectConfig {
     legacy_algorithms: bool,
     #[serde(default)]
     legacy_tmux: bool,
+    /// Missing means attach to tmux, as before the setting existed.
+    #[serde(default = "default_true")]
+    tmux: bool,
     jump: Option<ConnectJump>,
+}
+
+fn default_true() -> bool {
+    true
 }
 
 /// `auth_type` decides, like Remmona: a stored `key_path` is kept when the user
@@ -648,6 +656,9 @@ fn apply_settings_patch(
     }
     if let Some(value) = patch.ssh_legacy_algorithms {
         settings.ssh_legacy_algorithms = value;
+    }
+    if let Some(value) = patch.ssh_tmux {
+        settings.ssh_tmux = value;
     }
     if let Some(value) = patch.ssh_legacy_tmux {
         settings.ssh_legacy_tmux = value;
@@ -2376,6 +2387,49 @@ pub unsafe extern "C" fn scampi_terminal_text_range(
     into_c_string(text)
 }
 
+/// The latest OSC 52 copy request since the last call, or null. `primary`
+/// (may be null) is set to 1 for the primary selection, 0 for the clipboard.
+///
+/// # Safety
+/// `handle` must be a valid terminal handle or null; `primary` must be null
+/// or point to a writable `int32_t`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn scampi_terminal_take_clipboard(
+    handle: *const ScampiTerminal,
+    primary: *mut i32,
+) -> *mut c_char {
+    if handle.is_null() {
+        return ptr::null_mut();
+    }
+    let Some(copy) = (unsafe { (*handle).session.take_clipboard() }) else {
+        return ptr::null_mut();
+    };
+    if !primary.is_null() {
+        unsafe { *primary = i32::from(copy.primary) };
+    }
+    // A C string cannot carry NUL; dropping it keeps the rest of the copy.
+    into_c_string(copy.text.replace('\0', ""))
+}
+
+/// Answers to remote queries fed since the last call, to be written to the
+/// session; null when there are none.
+///
+/// # Safety
+/// `handle` must be a valid terminal handle or null.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn scampi_terminal_take_replies(
+    handle: *const ScampiTerminal,
+) -> *mut c_char {
+    if handle.is_null() {
+        return ptr::null_mut();
+    }
+    let replies = unsafe { (*handle).session.take_replies() };
+    if replies.is_empty() {
+        return ptr::null_mut();
+    }
+    into_c_string(replies)
+}
+
 /// An SSH session handle plus the clients copied out of it at creation, so
 /// requests keep working after a concurrent `scampi_ssh_free`.
 pub struct ScampiSsh {
@@ -2560,7 +2614,7 @@ pub extern "C" fn scampi_ssh_connect_json(
         request.cols,
         request.rows,
     );
-    if request.connection_id > 0 {
+    if request.connection_id > 0 && request.tmux {
         config = config.with_tmux_session(format!("scampi-{}", request.connection_id));
     }
     config = config
@@ -2776,23 +2830,6 @@ pub extern "C" fn scampi_ssh_resize(handle: *mut ScampiSsh, cols: u32, rows: u32
     match unsafe { (*handle).session.lock() } {
         Ok(session) => {
             if session.resize(cols, rows) {
-                0
-            } else {
-                -1
-            }
-        }
-        Err(_) => -1,
-    }
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn scampi_ssh_scroll(handle: *mut ScampiSsh, lines: i32) -> i32 {
-    if handle.is_null() {
-        return -1;
-    }
-    match unsafe { (*handle).session.lock() } {
-        Ok(session) => {
-            if session.scroll(lines) {
                 0
             } else {
                 -1

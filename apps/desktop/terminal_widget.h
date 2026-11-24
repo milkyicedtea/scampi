@@ -42,6 +42,10 @@ public:
     [[nodiscard]] bool isConnected() const;
     [[nodiscard]] qint64 sessionStartedAt() const;
     [[nodiscard]] bool usesTmux() const;
+    // Whether start() attaches to the connection's tmux session; set before
+    // start(), kept across reconnects.
+    void setTmuxRequested(bool requested);
+    [[nodiscard]] bool tmuxRequested() const;
     [[nodiscard]] ScampiSsh *sshHandle() const;
     void setTerminalOptions(const TerminalOptions &options);
     void setTerminalFont(const QFont &font);
@@ -111,6 +115,9 @@ private:
     void sendMouseEvent(const QMouseEvent *event, int button, bool release) const;
     void sendWheelEvent(int delta, const QPointF &position) const;
     void scrollDisplay(int lines);
+    // Forward what the last fed bytes produced: query answers to the remote,
+    // OSC 52 copies to the system clipboard.
+    void deliverTerminalEvents();
     void resetCursorBlink();
     QRect frameDamage(const ScampiFrame *previous, const ScampiFrame *current) const;
     QPixmap glyphPixmap(uint32_t codepoint, const QColor &foreground, quint16 flags);
@@ -131,6 +138,7 @@ private:
     bool m_running = false;
     bool m_connected = false;
     bool m_childShell = false;
+    bool m_tmuxRequested = true;
     bool m_unreachableReported = false;
     qint64 m_sessionStartedAt = 0;
     QPoint m_selectionStart{-1, -1};

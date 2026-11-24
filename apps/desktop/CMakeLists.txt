@@ -26,6 +26,7 @@ set(RUST_LIBRARY "${RUST_TARGET_DIR}/libscampi_bridge.a")
 
 add_custom_target(scampi_rust_bridge ALL
     COMMAND "${CARGO_EXECUTABLE}" build -p scampi-bridge ${RUST_CARGO_ARGS}
+    BYPRODUCTS "${RUST_LIBRARY}"
     WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
     COMMENT "Building the Scampi Rust bridge"
     VERBATIM)

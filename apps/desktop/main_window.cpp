@@ -389,6 +389,7 @@ void MainWindow::setupUi() {
     m_sidebar = new ConnectionListWidget(splitter);
     m_sidebar->setMinimumWidth(180);
     m_sidebar->setMaximumWidth(400);
+    m_sidebar->setTmuxDefault(m_settings.sshTmux);
     splitter->addWidget(m_sidebar);
 
     m_tabs = new ScampiTabWidget(splitter);
@@ -409,6 +410,8 @@ void MainWindow::setupUi() {
     connect(m_sidebar, &ConnectionListWidget::connectionSelected, this, &MainWindow::selectConnection);
     connect(m_sidebar, &ConnectionListWidget::connectionActivated, this,
             [this](const qint64 id) { openConnection(id); });
+    connect(m_sidebar, &ConnectionListWidget::connectionActivatedWithTmux, this,
+            [this](const qint64 id, const bool tmux) { openConnection(id, false, tmux); });
     connect(m_sidebar, &ConnectionListWidget::sftpRequested, this, &MainWindow::openSftp);
     connect(m_dashboard, &DashboardWidget::connectionActivated, this, [this](const qint64 id) { openConnection(id); });
     connect(m_sidebar, &ConnectionListWidget::newConnectionRequested, this, &MainWindow::newConnection);
@@ -597,6 +600,14 @@ void MainWindow::setupMenus() {
     connect(legacyAlgorithms, &QAction::toggled, this, [this](bool checked) {
         m_settings.sshLegacyAlgorithms = checked;
         persistSettings(QJsonObject{{QStringLiteral("ssh_legacy_algorithms"), checked}});
+    });
+    QAction *useTmux = viewMenu->addAction(QStringLiteral("Usa tmux per le sessioni SSH"));
+    useTmux->setCheckable(true);
+    useTmux->setChecked(m_settings.sshTmux);
+    connect(useTmux, &QAction::toggled, this, [this](bool checked) {
+        m_settings.sshTmux = checked;
+        m_sidebar->setTmuxDefault(checked);
+        persistSettings(QJsonObject{{QStringLiteral("ssh_tmux"), checked}});
     });
     QAction *legacyTmux = viewMenu->addAction(QStringLiteral("Riusa sessioni tmux remmona"));
     legacyTmux->setCheckable(true);
@@ -913,12 +924,12 @@ void MainWindow::addTerminalTab(TerminalTab *terminal, const ConnectionRecord &c
     terminal->applyPalette(m_palette);
 }
 
-bool MainWindow::promoteSftpOnlySession(const qint64 id) {
+bool MainWindow::promoteSftpOnlySession(const qint64 id, const bool tmux) {
     TerminalTab *promoted = nullptr;
     ScampiSsh *handle = nullptr;
     for (auto it = m_sftpOnlySessions.begin(); it != m_sftpOnlySessions.end(); ++it) {
-        if (TerminalTab *terminal = it.value();
-            terminal->connectionId() == id && terminal->isConnected() && terminal->sshHandle() != nullptr) {
+        if (TerminalTab *terminal = it.value(); terminal->connectionId() == id && terminal->isConnected() &&
+            terminal->sshHandle() != nullptr && terminal->tmuxRequested() == tmux) {
             promoted = terminal;
             handle = it.key();
             break;
@@ -940,7 +951,7 @@ bool MainWindow::promoteSftpOnlySession(const qint64 id) {
     return true;
 }
 
-QCoro::Task<> MainWindow::openConnection(const qint64 id, const bool restoring) {
+QCoro::Task<> MainWindow::openConnection(const qint64 id, const bool restoring, const std::optional<bool> tmux) {
     const ConnectionRecord *found = findConnection(id);
     if (found == nullptr || m_openingConnections.contains(id)) {
         co_return;
@@ -960,9 +971,10 @@ QCoro::Task<> MainWindow::openConnection(const qint64 id, const bool restoring) 
         co_return;
     }
 
+    const bool useTmux = tmux.value_or(m_settings.sshTmux);
     // An SFTP-only session already owns a shell: promote it instead of opening
     // a second connection.
-    if (promoteSftpOnlySession(id)) {
+    if (promoteSftpOnlySession(id, useTmux)) {
         co_return;
     }
 
@@ -975,6 +987,7 @@ QCoro::Task<> MainWindow::openConnection(const qint64 id, const bool restoring) 
 
     auto *terminal = new TerminalTab(connection, credentials->password, credentials->passphrase, credentials->jump,
                                      m_palette, m_tabs);
+    terminal->setTmuxRequested(useTmux);
     attachTerminalHandlers(terminal, id);
     addTerminalTab(terminal, connection);
     terminal->start();
@@ -1759,6 +1772,7 @@ QCoro::Task<> MainWindow::openSftp(const qint64 id) {
     // the last SFTP browser attached to it is closed.
     auto *terminal = new TerminalTab(connection, credentials->password, credentials->passphrase, credentials->jump,
                                      m_palette, m_tabs);
+    terminal->setTmuxRequested(m_settings.sshTmux);
     m_sftpConnecting.insert(id, terminal);
     terminal->setTerminalOptions(terminalOptions(m_settings));
     attachSftpSessionHandlers(terminal, id, name, true);

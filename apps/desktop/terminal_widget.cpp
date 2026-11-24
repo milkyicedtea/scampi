@@ -303,6 +303,19 @@ QByteArray keySequence(const char *normal, const char *application, const bool a
     return {appCursor ? application : normal};
 }
 
+// Button number of the xterm mouse protocol, -1 for buttons never forwarded
+// (the right button keeps Scampi's context menu).
+int remoteButton(const Qt::MouseButton button) {
+    switch (button) {
+    case Qt::LeftButton:
+        return 0;
+    case Qt::MiddleButton:
+        return 1;
+    default:
+        return -1;
+    }
+}
+
 } // namespace
 
 TerminalWidget::TerminalWidget(ConnectionRecord connection, QString password, QString passphrase, JumpHostRecord jump,
@@ -373,6 +386,10 @@ qint64 TerminalWidget::sessionStartedAt() const { return m_sessionStartedAt; }
 
 bool TerminalWidget::usesTmux() const { return m_ssh != nullptr && scampi_ssh_uses_tmux(m_ssh) != 0; }
 
+void TerminalWidget::setTmuxRequested(const bool requested) { m_tmuxRequested = requested; }
+
+bool TerminalWidget::tmuxRequested() const { return m_tmuxRequested; }
+
 void TerminalWidget::start() {
     if (m_connected) {
         m_connected = false;
@@ -409,6 +426,7 @@ void TerminalWidget::start() {
         {QStringLiteral("connection_id"), static_cast<double>(m_connection.id)},
         {QStringLiteral("keepalive_seconds"), settings.sshKeepaliveSeconds},
         {QStringLiteral("legacy_algorithms"), settings.sshLegacyAlgorithms},
+        {QStringLiteral("tmux"), m_tmuxRequested},
         {QStringLiteral("legacy_tmux"), settings.sshLegacyTmux},
     };
     config.insert(QStringLiteral("auth_type"), authTypeName(m_connection.authType));
@@ -493,6 +511,7 @@ void TerminalWidget::drainSession() {
             }
             scampi_terminal_feed(m_terminal, buffer.data(), static_cast<size_t>(count));
         }
+        deliverTerminalEvents();
         m_status.clear();
         break;
     }
@@ -1144,8 +1163,9 @@ void TerminalWidget::keyPressEvent(QKeyEvent *event) {
 
 void TerminalWidget::mousePressEvent(QMouseEvent *event) {
     setFocus(Qt::MouseFocusReason);
-    if (event->button() == Qt::LeftButton && remoteMouseMode() && !(event->modifiers() & Qt::ShiftModifier)) {
-        sendMouseEvent(event, 0, false);
+    if (const int button = remoteButton(event->button());
+        button >= 0 && remoteMouseMode() && !(event->modifiers() & Qt::ShiftModifier)) {
+        sendMouseEvent(event, button, false);
         event->accept();
         return;
     }
@@ -1200,9 +1220,9 @@ void TerminalWidget::mouseMoveEvent(QMouseEvent *event) {
 }
 
 void TerminalWidget::mouseReleaseEvent(QMouseEvent *event) {
-    if (event->button() == Qt::LeftButton && remoteMouseMode() && !(event->modifiers() & Qt::ShiftModifier) &&
-        !m_selecting) {
-        sendMouseEvent(event, 0, true);
+    if (const int button = remoteButton(event->button()); button >= 0 && remoteMouseMode() &&
+        !(event->modifiers() & Qt::ShiftModifier) && !(button == 0 && m_selecting)) {
+        sendMouseEvent(event, button, true);
         event->accept();
         return;
     }
@@ -1560,10 +1580,6 @@ void TerminalWidget::wheelEvent(QWheelEvent *event) {
     }
     if (m_terminal != nullptr) {
         const int lines = delta > 0 ? -3 : 3;
-        if (m_ssh != nullptr && scampi_ssh_scroll(m_ssh, lines) == 0) {
-            event->accept();
-            return;
-        }
         if (!m_hasSelection) {
             clearSelection();
         }
@@ -1573,4 +1589,21 @@ void TerminalWidget::wheelEvent(QWheelEvent *event) {
         return;
     }
     QWidget::wheelEvent(event);
+}
+
+void TerminalWidget::deliverTerminalEvents() {
+    if (char *replies = scampi_terminal_take_replies(m_terminal); replies != nullptr) {
+        const QByteArray bytes(replies);
+        scampi_string_free(replies);
+        if (m_ssh != nullptr) {
+            scampi_ssh_write(m_ssh, reinterpret_cast<const uint8_t *>(bytes.constData()), bytes.size());
+        }
+    }
+    int32_t primary = 0;
+    if (char *copied = scampi_terminal_take_clipboard(m_terminal, &primary); copied != nullptr) {
+        // OSC 52 from the remote, e.g. tmux copying a mouse selection.
+        QGuiApplication::clipboard()->setText(QString::fromUtf8(copied),
+                                              primary != 0 ? QClipboard::Selection : QClipboard::Clipboard);
+        scampi_string_free(copied);
+    }
 }

@@ -464,3 +464,18 @@ Output against the migrated Python data: `connections: 1`.
   applies it to new browsers (`setMirrorSearch`, no signal) and on the user's
   toggle (`mirrorSearchChanged`, emitted from `triggered`) saves it and syncs
   every open browser.
+
+## 2026-11-24 (tmux toggle)
+
+- `ssh_tmux` (default `true`, so older `settings.toml` files keep tmux) is in
+  `Settings`, `SettingsPatch` and `SettingsRecord`; View > «Usa tmux per le
+  sessioni SSH» toggles it.
+- The SSH connect JSON carries `tmux` (missing = true); the bridge only sets
+  `with_tmux_session` when it is true.
+- The choice is fixed per tab: `TerminalWidget::setTmuxRequested` before
+  `start()`, reused on reconnect. `MainWindow::openConnection` takes an
+  optional override, sent by the sidebar entry «Apri senza tmux» / «Apri con
+  tmux» (SSH only, label follows the setting). A hidden SFTP-only session is
+  promoted only when it was started with the same choice.
+- Restored sessions, the dashboard and «Apri tutte le raggiungibili» use the
+  setting.

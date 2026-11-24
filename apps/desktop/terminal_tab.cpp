@@ -542,6 +542,10 @@ qint64 TerminalTab::sessionStartedAt() const { return m_terminal->sessionStarted
 
 bool TerminalTab::usesTmux() const { return m_terminal->usesTmux(); }
 
+void TerminalTab::setTmuxRequested(const bool requested) const { m_terminal->setTmuxRequested(requested); }
+
+bool TerminalTab::tmuxRequested() const { return m_terminal->tmuxRequested(); }
+
 ScampiSsh *TerminalTab::sshHandle() const { return m_terminal->sshHandle(); }
 
 bool TerminalTab::isChildShell() const { return m_childShell; }

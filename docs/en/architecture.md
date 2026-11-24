@@ -43,7 +43,7 @@ Long-lived Rust work runs outside the UI thread:
 | `scampi-xpipe` | Read-only XPipe vault import: decryption, SSH/RDP mapping, RDP client detection |
 | `scampi-credentials` | Keyring abstraction, `scampi` service, `remmona` fallback |
 | `scampi-ssh` | russh login, host keys, exec, SFTP, tunnels, key generation/import/export |
-| `scampi-terminal` | `alacritty_terminal` screen model, PTY input, tmux scroll helpers |
+| `scampi-terminal` | `alacritty_terminal` screen model, PTY input, OSC 52 copies and query replies |
 | `scampi-rdp` | FreeRDP/mstsc command construction, config validation, log classification |
 | `scampi-bitwarden` | `bw` CLI login/session, secure-note payloads, two-way sync |
 | `scampi-network` | LAN/VPN netinfo, Tailscale status parsing and commands |
@@ -137,8 +137,10 @@ listeners and removes its statistics.
 
 `scampi-terminal` uses `alacritty_terminal` as the screen model. The Qt widget
 polls frames, paints cells, sends keyboard input and resizes, and keeps its own
-selection/clipboard presentation. tmux scroll helpers translate wheel events and
-tmux copy-mode state without requiring xterm.js.
+selection/clipboard presentation. It also forwards OSC 52 copies to the system
+clipboard and answers remote queries (device attributes, cursor position).
+Inside tmux, scrolling and selection belong to tmux: the attach command turns
+on tmux's mouse mode for the session and the widget only reports mouse events.
 
 Paste upload and drag-and-drop rules live in Rust helpers so filename and size
 validation are testable without a window.

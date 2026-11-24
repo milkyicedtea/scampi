@@ -202,6 +202,7 @@ SettingsRecord loadSettings() {
     record.bitwardenEmail = text(settings, "bitwarden_email");
     record.sshKeepaliveSeconds = static_cast<int>(integer(settings, "ssh_keepalive_seconds", 30));
     record.sshLegacyAlgorithms = boolean(settings, "ssh_legacy_algorithms");
+    record.sshTmux = settings.value(QStringLiteral("ssh_tmux")).toBool(true);
     record.sshLegacyTmux = boolean(settings, "ssh_legacy_tmux");
     record.sftpMirrorSearch = boolean(settings, "sftp_mirror_search");
 

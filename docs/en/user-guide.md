@@ -172,10 +172,17 @@ Supported terminal behaviour includes:
 - UTF-8 output and wide/combining character layout
 - resize propagation to the PTY
 - selection and clipboard copy/paste
-- mouse-wheel scrolling and tmux copy-mode integration
+- tmux sessions use tmux's own mouse mode: the wheel scrolls through
+  copy-mode, dragging selects (scrolling past the edges) and copies to the
+  system clipboard via OSC 52. In copy-mode keys go to tmux: press `q`/Esc or
+  scroll back to the bottom to type in the shell again. Hold Shift for a local
+  selection of the visible screen
 - drag-and-drop upload to the current SFTP directory, with the configured size
   and filename limits
-- optional tmux session creation and reconnect
+- tmux session creation and reconnect, on by default; turn it off with
+  View > «Usa tmux per le sessioni SSH». The sidebar context menu of an SSH
+  connection opens it the other way for that terminal only («Apri senza tmux»
+  or «Apri con tmux»)
 - ANSI colors from the standard xterm palette by default, from the active UI
   theme, or from one of the ~1000 bundled terminal schemes
   (View > Terminale > Colori > Schema colori…); colors set by the remote
@@ -297,7 +304,7 @@ scampi-cli paths
 
 Settings include theme, terminal color source and scheme, terminal font family
 and size, window size, splitter sizes, delete confirmation, Bitwarden URL/email/SSL
-verification, SSH keepalive and legacy algorithm options, collapsed groups,
+verification, SSH keepalive, legacy algorithm and tmux options, collapsed groups,
 managed keys, and saved tunnels.
 
 Logs are written under the Scampi data directory. Secrets are never logged.

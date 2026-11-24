@@ -83,6 +83,13 @@ fn settings_defaults_remain_stable() {
 }
 
 #[test]
+fn settings_saved_before_the_tmux_toggle_keep_tmux_on() {
+    let parsed: Settings = toml::from_str("theme = \"dark\"\nssh_legacy_tmux = true\n").unwrap();
+    assert!(parsed.ssh_tmux);
+    assert!(parsed.ssh_legacy_tmux);
+}
+
+#[test]
 fn unknown_legacy_keys_are_ignored_without_losing_known_values() {
     let parsed = parse_legacy_ini(
         "[General]\nunknown_key=value\nconfirm_delete=false\nsplitter_sizes=100, 900\nbitwarden_verify_ssl=0\n",

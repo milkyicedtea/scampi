@@ -14,7 +14,9 @@
 - [x] Add selection, copy, context-menu copy/paste, and copy-on-select.
 - [x] Add mouse reporting (SGR/X10 click, drag, motion, wheel).
 - [x] Add bracketed paste.
-- [x] Add tmux persistent sessions and copy-mode wheel scrolling.
+- [x] Add tmux persistent sessions.
+- [x] Hand scrolling and selection inside tmux to tmux's mouse mode (exact
+      session targets, OSC 52 copy, query replies, middle-button reporting).
 
 ## Next
 

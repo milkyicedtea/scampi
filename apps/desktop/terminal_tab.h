@@ -33,6 +33,9 @@ public:
     [[nodiscard]] bool isConnected() const;
     [[nodiscard]] qint64 sessionStartedAt() const;
     [[nodiscard]] bool usesTmux() const;
+    // See TerminalWidget::setTmuxRequested.
+    void setTmuxRequested(bool requested) const;
+    [[nodiscard]] bool tmuxRequested() const;
     [[nodiscard]] ScampiSsh *sshHandle() const;
     // True for tabs started with startShell().
     [[nodiscard]] bool isChildShell() const;

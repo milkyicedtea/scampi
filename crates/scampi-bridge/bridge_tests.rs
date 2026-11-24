@@ -310,6 +310,7 @@ fn concurrent_settings_patches_all_land() {
         serde_json::json!({ "bitwarden_url": "https://vault.example.com" }),
         serde_json::json!({ "terminal_font": "Iosevka" }),
         serde_json::json!({ "ssh_legacy_tmux": true }),
+        serde_json::json!({ "ssh_tmux": false }),
         serde_json::json!({ "sftp_mirror_search": true }),
         serde_json::json!({ "managed_keys": ["/k1"] }),
         serde_json::json!({ "sidebar_collapsed_groups": [3] }),
@@ -343,6 +344,7 @@ fn concurrent_settings_patches_all_land() {
     assert_eq!(saved.bitwarden_url, "https://vault.example.com");
     assert_eq!(saved.terminal_font, "Iosevka");
     assert!(saved.ssh_legacy_tmux);
+    assert!(!saved.ssh_tmux);
     assert!(saved.sftp_mirror_search);
     assert_eq!(saved.managed_keys, ["/k1"]);
     assert_eq!(saved.sidebar_collapsed_groups, [3]);

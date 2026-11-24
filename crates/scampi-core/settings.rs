@@ -67,6 +67,9 @@ pub struct Settings {
     pub bitwarden_email: String,
     pub ssh_keepalive_seconds: u32,
     pub ssh_legacy_algorithms: bool,
+    /// New SSH terminals attach to a tmux session; the sidebar menu can open
+    /// a single connection the other way.
+    pub ssh_tmux: bool,
     pub ssh_legacy_tmux: bool,
     /// SFTP browser: typing in one pane's filter also filters the other pane.
     pub sftp_mirror_search: bool,
@@ -93,6 +96,7 @@ impl Default for Settings {
             bitwarden_email: String::new(),
             ssh_keepalive_seconds: 30,
             ssh_legacy_algorithms: false,
+            ssh_tmux: true,
             ssh_legacy_tmux: false,
             sftp_mirror_search: false,
             sidebar_collapsed_groups: Vec::new(),

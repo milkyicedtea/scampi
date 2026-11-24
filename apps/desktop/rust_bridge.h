@@ -123,6 +123,8 @@ struct SettingsRecord {
     QString bitwardenEmail;
     int sshKeepaliveSeconds = 30;
     bool sshLegacyAlgorithms = false;
+    // New SSH terminals attach to tmux; the sidebar can open one the other way.
+    bool sshTmux = true;
     bool sshLegacyTmux = false;
     bool sftpMirrorSearch = false;
     QVector<qint64> collapsedGroups;
