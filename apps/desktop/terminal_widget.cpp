@@ -1161,6 +1161,14 @@ void TerminalWidget::keyPressEvent(QKeyEvent *event) {
     QWidget::keyPressEvent(event);
 }
 
+bool TerminalWidget::event(QEvent *event) {
+    if (event->type() == QEvent::ShortcutOverride && hasFocus()) {
+        event->accept();
+        return true;
+    }
+    return QWidget::event(event);
+}
+
 void TerminalWidget::mousePressEvent(QMouseEvent *event) {
     setFocus(Qt::MouseFocusReason);
     if (const int button = remoteButton(event->button());

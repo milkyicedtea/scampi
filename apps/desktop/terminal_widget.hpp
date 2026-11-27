@@ -89,6 +89,9 @@ protected:
     void focusOutEvent(QFocusEvent *event) override;
     void showEvent(QShowEvent *event) override;
     void inputMethodEvent(QInputMethodEvent *event) override;
+    // The terminal owns the keyboard while focused: app-wide QAction
+    // shortcuts must not fire
+    bool event(QEvent *event) override;
 
 private:
     void drainSession();
