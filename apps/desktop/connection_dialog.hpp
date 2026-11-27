@@ -4,7 +4,7 @@
 #include <QJsonObject>
 #include <QVector>
 
-#include "rust_bridge.h"
+#include "rust_bridge.hpp"
 
 class QCheckBox;
 class QComboBox;

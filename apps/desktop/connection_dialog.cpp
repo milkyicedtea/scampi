@@ -1,4 +1,4 @@
-#include "connection_dialog.h"
+#include "connection_dialog.hpp"
 
 #include <QCheckBox>
 #include <QComboBox>
@@ -19,7 +19,7 @@
 #include <QTextEdit>
 #include <QVBoxLayout>
 
-#include "theme.h"
+#include "theme.hpp"
 
 namespace {
 

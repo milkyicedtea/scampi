@@ -1,4 +1,4 @@
-#include "key_manager_dialog.h"
+#include "key_manager_dialog.hpp"
 
 #include <QClipboard>
 #include <QDialogButtonBox>

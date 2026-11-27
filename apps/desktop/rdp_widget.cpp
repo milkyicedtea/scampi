@@ -1,4 +1,4 @@
-#include "rdp_widget.h"
+#include "rdp_widget.hpp"
 
 #include <QDateTime>
 #include <QLabel>

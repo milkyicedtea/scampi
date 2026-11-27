@@ -1,4 +1,4 @@
-#include "terminal_schemes.h"
+#include "terminal_schemes.hpp"
 
 #include <QColor>
 #include <QDir>

@@ -5,8 +5,8 @@
 #include <QWidget>
 
 #include "rust_api.h"
-#include "rust_bridge.h"
-#include "theme.h"
+#include "rust_bridge.hpp"
+#include "theme.hpp"
 
 class QInputMethodEvent;
 class QTimer;

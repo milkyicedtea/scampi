@@ -38,53 +38,53 @@ set_target_properties(scampi_bridge PROPERTIES
 add_executable(scampi
     main.cpp
     main_window.cpp
-    main_window.h
+    main_window.hpp
     connection_list.cpp
-    connection_list.h
+    connection_list.hpp
     connection_dialog.cpp
-    connection_dialog.h
+    connection_dialog.hpp
     key_manager_dialog.cpp
-    key_manager_dialog.h
+    key_manager_dialog.hpp
     command_palette.cpp
-    command_palette.h
+    command_palette.hpp
     dashboard.cpp
-    dashboard.h
+    dashboard.hpp
     terminal_widget.cpp
-    terminal_widget.h
+    terminal_widget.hpp
     terminal_tab.cpp
-    terminal_tab.h
+    terminal_tab.hpp
     terminal_schemes.cpp
-    terminal_schemes.h
+    terminal_schemes.hpp
     terminal_scheme_dialog.cpp
-    terminal_scheme_dialog.h
+    terminal_scheme_dialog.hpp
     crash_dialog.cpp
-    crash_dialog.h
+    crash_dialog.hpp
     crash_reporter.cpp
-    crash_reporter.h
+    crash_reporter.hpp
     sftp_browser.cpp
-    sftp_browser.h
+    sftp_browser.hpp
     tunnel_dialog.cpp
-    tunnel_dialog.h
+    tunnel_dialog.hpp
     rdp_widget.cpp
-    rdp_widget.h
+    rdp_widget.hpp
     bitwarden_dialog.cpp
-    bitwarden_dialog.h
+    bitwarden_dialog.hpp
     passphrase_dialog.cpp
-    passphrase_dialog.h
+    passphrase_dialog.hpp
     xpipe_import_dialog.cpp
-    xpipe_import_dialog.h
+    xpipe_import_dialog.hpp
     toast.cpp
-    toast.h
+    toast.hpp
     tooltip.cpp
-    tooltip.h
+    tooltip.hpp
     resources.qrc
     flow_layout.cpp
-    flow_layout.h
+    flow_layout.hpp
     rust_bridge.cpp
-    rust_bridge.h
+    rust_bridge.hpp
     rust_api.h
     theme.cpp
-    theme.h)
+    theme.hpp)
 
 qt_add_resources(scampi "terminal_color_schemes"
     PREFIX "/resources/color-schemes"
@@ -161,49 +161,49 @@ if(BUILD_TESTING)
     add_executable(scampi_ui_tests
         tests/ui_tests.cpp
         main_window.cpp
-        main_window.h
+        main_window.hpp
         command_palette.cpp
-        command_palette.h
+        command_palette.hpp
         key_manager_dialog.cpp
-        key_manager_dialog.h
+        key_manager_dialog.hpp
         rdp_widget.cpp
-        rdp_widget.h
+        rdp_widget.hpp
         sftp_browser.cpp
-        sftp_browser.h
+        sftp_browser.hpp
         tunnel_dialog.cpp
-        tunnel_dialog.h
+        tunnel_dialog.hpp
         connection_dialog.cpp
-        connection_dialog.h
+        connection_dialog.hpp
         connection_list.cpp
-        connection_list.h
+        connection_list.hpp
         bitwarden_dialog.cpp
-        bitwarden_dialog.h
+        bitwarden_dialog.hpp
         passphrase_dialog.cpp
-        passphrase_dialog.h
+        passphrase_dialog.hpp
         xpipe_import_dialog.cpp
-        xpipe_import_dialog.h
+        xpipe_import_dialog.hpp
         toast.cpp
-        toast.h
+        toast.hpp
         dashboard.cpp
-        dashboard.h
+        dashboard.hpp
         terminal_widget.cpp
-        terminal_widget.h
+        terminal_widget.hpp
         terminal_tab.cpp
-        terminal_tab.h
+        terminal_tab.hpp
         terminal_schemes.cpp
-        terminal_schemes.h
+        terminal_schemes.hpp
         terminal_scheme_dialog.cpp
-        terminal_scheme_dialog.h
+        terminal_scheme_dialog.hpp
         crash_dialog.cpp
-        crash_dialog.h
+        crash_dialog.hpp
         crash_reporter.cpp
-        crash_reporter.h
+        crash_reporter.hpp
         flow_layout.cpp
-        flow_layout.h
+        flow_layout.hpp
         rust_bridge.cpp
-        rust_bridge.h
+        rust_bridge.hpp
         theme.cpp
-        theme.h
+        theme.hpp
         resources.qrc)
 
     qt_add_resources(scampi_ui_tests "terminal_color_schemes"

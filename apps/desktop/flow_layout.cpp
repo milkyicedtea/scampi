@@ -1,4 +1,4 @@
-#include "flow_layout.h"
+#include "flow_layout.hpp"
 
 #include <QStyle>
 #include <QWidget>

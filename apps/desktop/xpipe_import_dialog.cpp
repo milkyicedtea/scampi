@@ -1,4 +1,4 @@
-#include "xpipe_import_dialog.h"
+#include "xpipe_import_dialog.hpp"
 
 #include <QComboBox>
 #include <QDialogButtonBox>
@@ -11,7 +11,7 @@
 #include <QPushButton>
 #include <QStringList>
 
-#include "rust_bridge.h"
+#include "rust_bridge.hpp"
 
 XpipeImportDialog::XpipeImportDialog(QWidget *parent)
     : QDialog(parent) {

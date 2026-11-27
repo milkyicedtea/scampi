@@ -1,4 +1,4 @@
-#include "connection_list.h"
+#include "connection_list.hpp"
 
 #include <QDragMoveEvent>
 #include <QDropEvent>

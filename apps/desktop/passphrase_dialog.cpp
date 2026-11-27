@@ -1,4 +1,4 @@
-#include "passphrase_dialog.h"
+#include "passphrase_dialog.hpp"
 
 #include <QCheckBox>
 #include <QDialogButtonBox>

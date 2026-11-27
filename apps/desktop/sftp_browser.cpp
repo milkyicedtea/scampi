@@ -1,4 +1,4 @@
-#include "sftp_browser.h"
+#include "sftp_browser.hpp"
 
 #include <QAction>
 #include <QComboBox>

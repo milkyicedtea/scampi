@@ -1,4 +1,4 @@
-#include "terminal_scheme_dialog.h"
+#include "terminal_scheme_dialog.hpp"
 
 #include <QDialogButtonBox>
 #include <QFontDatabase>
@@ -10,7 +10,7 @@
 #include <QVBoxLayout>
 #include <utility>
 
-#include "terminal_schemes.h"
+#include "terminal_schemes.hpp"
 
 namespace {
 

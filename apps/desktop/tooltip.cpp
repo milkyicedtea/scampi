@@ -1,4 +1,4 @@
-#include "tooltip.h"
+#include "tooltip.hpp"
 
 #include <QAbstractItemView>
 #include <QApplication>

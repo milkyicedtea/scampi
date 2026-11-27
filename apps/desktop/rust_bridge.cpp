@@ -1,4 +1,4 @@
-#include "rust_bridge.h"
+#include "rust_bridge.hpp"
 
 #include "rust_api.h"
 

@@ -3,7 +3,7 @@
 #include <QCoroTask>
 #include <QDialog>
 
-#include "rust_bridge.h"
+#include "rust_bridge.hpp"
 
 class QComboBox;
 class QLabel;

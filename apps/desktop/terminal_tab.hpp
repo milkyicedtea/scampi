@@ -2,9 +2,9 @@
 
 #include <QCoro/QCoroTask>
 
-#include "rust_bridge.h"
-#include "terminal_widget.h"
-#include "theme.h"
+#include "rust_bridge.hpp"
+#include "terminal_widget.hpp"
+#include "theme.hpp"
 
 class QTimer;
 class TerminalInfoBar;

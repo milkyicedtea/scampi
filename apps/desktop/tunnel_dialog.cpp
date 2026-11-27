@@ -1,4 +1,4 @@
-#include "tunnel_dialog.h"
+#include "tunnel_dialog.hpp"
 
 #include <QClipboard>
 #include <QComboBox>

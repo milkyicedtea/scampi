@@ -3,7 +3,7 @@
 #include <QDialog>
 #include <QString>
 
-#include "theme.h"
+#include "theme.hpp"
 
 class QLabel;
 class QLineEdit;

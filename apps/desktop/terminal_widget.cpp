@@ -1,6 +1,6 @@
-#include "terminal_widget.h"
+#include "terminal_widget.hpp"
 
-#include "terminal_schemes.h"
+#include "terminal_schemes.hpp"
 
 #include <QBuffer>
 #include <QClipboard>

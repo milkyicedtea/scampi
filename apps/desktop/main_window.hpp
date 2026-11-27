@@ -8,9 +8,9 @@
 #include <memory>
 #include <optional>
 
-#include "rust_bridge.h"
-#include "theme.h"
-#include "toast.h"
+#include "rust_bridge.hpp"
+#include "theme.hpp"
+#include "toast.hpp"
 
 class QAction;
 class QActionGroup;

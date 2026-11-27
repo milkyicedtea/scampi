@@ -5,8 +5,8 @@
 #include <QVector>
 #include <QWidget>
 
-#include "rust_bridge.h"
-#include "theme.h"
+#include "rust_bridge.hpp"
+#include "theme.hpp"
 
 class QHBoxLayout;
 class QLabel;

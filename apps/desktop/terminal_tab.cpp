@@ -1,6 +1,6 @@
-#include "terminal_tab.h"
+#include "terminal_tab.hpp"
 
-#include "terminal_widget.h"
+#include "terminal_widget.hpp"
 
 #include <QColor>
 #include <QFont>

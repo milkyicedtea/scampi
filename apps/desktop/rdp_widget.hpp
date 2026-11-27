@@ -2,7 +2,7 @@
 
 #include <QWidget>
 
-#include "rust_bridge.h"
+#include "rust_bridge.hpp"
 
 class QLabel;
 class QPushButton;

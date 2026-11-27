@@ -1,4 +1,4 @@
-#include "crash_dialog.h"
+#include "crash_dialog.hpp"
 
 #include <QClipboard>
 #include <QCoreApplication>

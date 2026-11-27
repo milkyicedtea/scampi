@@ -16,7 +16,7 @@ default:
 # Format the Rust workspace and the Qt sources in place.
 fmt:
     cargo fmt --all
-    clang-format -i apps/desktop/*.cpp apps/desktop/*.h
+    clang-format -i apps/desktop/*.cpp apps/desktop/*.h apps/desktop/*.hpp
 
 # Lint Rust (warnings are errors) and the Qt sources.
 lint: configure-clang clazy
@@ -58,7 +58,7 @@ everything: fmt lint test
 
 # Lines of code per file, Rust and C++.
 loc:
-    bunx --bun cloc crates apps/desktop --include-ext=rs,cpp,h --by-file
+    bunx --bun cloc crates apps/desktop --include-ext=rs,cpp,h,hpp --by-file
 
 # Rust crates only.
 loc-rust:
@@ -66,7 +66,7 @@ loc-rust:
 
 # Qt sources only.
 loc-cpp:
-    bunx --bun cloc apps/desktop --include-ext=cpp,h --by-file
+    bunx --bun cloc apps/desktop --include-ext=cpp,h,hpp --by-file
 
 # Rust and C++ reports back to back.
 loc-sep: loc-rust loc-cpp

@@ -40,20 +40,20 @@
 
 #include <algorithm>
 
-#include "bitwarden_dialog.h"
-#include "connection_dialog.h"
-#include "crash_dialog.h"
-#include "main_window.h"
-#include "passphrase_dialog.h"
-#include "connection_list.h"
-#include "dashboard.h"
-#include "sftp_browser.h"
-#include "terminal_scheme_dialog.h"
-#include "terminal_schemes.h"
-#include "terminal_tab.h"
-#include "terminal_widget.h"
-#include "theme.h"
-#include "toast.h"
+#include "bitwarden_dialog.hpp"
+#include "connection_dialog.hpp"
+#include "crash_dialog.hpp"
+#include "main_window.hpp"
+#include "passphrase_dialog.hpp"
+#include "connection_list.hpp"
+#include "dashboard.hpp"
+#include "sftp_browser.hpp"
+#include "terminal_scheme_dialog.hpp"
+#include "terminal_schemes.hpp"
+#include "terminal_tab.hpp"
+#include "terminal_widget.hpp"
+#include "theme.hpp"
+#include "toast.hpp"
 
 namespace {
 

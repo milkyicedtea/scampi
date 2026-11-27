@@ -6,8 +6,8 @@
 #include <QWidget>
 #include <Qt>
 
-#include "rust_bridge.h"
-#include "theme.h"
+#include "rust_bridge.hpp"
+#include "theme.hpp"
 
 class QAction;
 class QLabel;

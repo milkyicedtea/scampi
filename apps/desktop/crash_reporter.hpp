@@ -3,7 +3,7 @@
 #include <QString>
 #include <QStringList>
 
-#include "theme.h"
+#include "theme.hpp"
 
 // Parsed form of the internal `--crash-dialog <report> -- <original args…>`
 // command line used when a fresh Scampi process shows the crash window.

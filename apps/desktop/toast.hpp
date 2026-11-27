@@ -2,7 +2,7 @@
 
 #include <QWidget>
 
-#include "theme.h"
+#include "theme.hpp"
 
 class QGraphicsOpacityEffect;
 class QPropertyAnimation;

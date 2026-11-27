@@ -1,8 +1,8 @@
-#include "main_window.h"
-#include "crash_reporter.h"
+#include "main_window.hpp"
+#include "crash_reporter.hpp"
 #include "rust_api.h"
-#include "rust_bridge.h"
-#include "tooltip.h"
+#include "rust_bridge.hpp"
+#include "tooltip.hpp"
 
 #include <QApplication>
 #include <QCommandLineOption>

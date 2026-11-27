@@ -1,4 +1,4 @@
-#include "command_palette.h"
+#include "command_palette.hpp"
 
 #include <QLineEdit>
 #include <QListWidget>

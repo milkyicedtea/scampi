@@ -4,7 +4,7 @@
 #include <QString>
 #include <QStringList>
 
-#include "theme.h"
+#include "theme.hpp"
 
 class QLabel;
 class QPlainTextEdit;

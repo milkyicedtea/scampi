@@ -1,6 +1,6 @@
-#include "bitwarden_dialog.h"
+#include "bitwarden_dialog.hpp"
 
-#include "rust_bridge.h"
+#include "rust_bridge.hpp"
 
 #include <QCheckBox>
 #include <QComboBox>

@@ -1,6 +1,6 @@
-#include "dashboard.h"
+#include "dashboard.hpp"
 
-#include "flow_layout.h"
+#include "flow_layout.hpp"
 
 #include <QApplication>
 #include <QColor>

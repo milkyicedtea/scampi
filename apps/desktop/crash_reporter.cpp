@@ -1,7 +1,7 @@
-#include "crash_reporter.h"
+#include "crash_reporter.hpp"
 
-#include "crash_dialog.h"
-#include "theme.h"
+#include "crash_dialog.hpp"
+#include "theme.hpp"
 
 #include <QApplication>
 #include <QByteArray>
