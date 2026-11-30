@@ -2,7 +2,11 @@
 
 #include <QCoro/QCoroTask>
 #include <QPointer>
+#include <QStringList>
 #include <QWidget>
+
+#include <functional>
+#include <memory>
 
 #include "rust_bridge.hpp"
 #include "theme.hpp"
@@ -41,6 +45,8 @@ enum class SftpNewKind : quint8 {
     Symlink,
 };
 
+class SftpDragServer;
+
 class SftpBrowserWidget : public QWidget {
     Q_OBJECT
 
@@ -66,6 +72,8 @@ protected:
     bool eventFilter(QObject *watched, QEvent *event) override;
 
 private:
+    struct DragExport;
+
     struct PaneUi {
         QWidget *container = nullptr;
         QToolButton *up = nullptr;
@@ -109,16 +117,27 @@ private:
     void openTerminal(SftpPane pane, const QString &directory);
     QCoro::Task<> uploadEntries(QVector<SftpDropEntry> entries, QString remoteDirectory);
     QCoro::Task<> downloadEntries(QVector<SftpDropEntry> entries, QString localDirectory);
+    [[nodiscard]] bool lookupDragCache(const QVector<SftpDropEntry> &entries, QStringList *paths) const;
+    void beginDragExport(QVector<SftpDropEntry> entries, std::function<bool(const QStringList &)> done,
+                         bool clipboardFallback = true);
+    [[nodiscard]] QStringList exportForDragBlocking(QVector<SftpDropEntry> entries);
+    QCoro::Task<> enqueueExportDirectory(QString remoteDir, QString staging, std::shared_ptr<DragExport> batch);
+    QCoro::Task<> exportDirectoryRecursive(QString remoteDir, QString staging, QSet<QString> visited,
+                                           std::shared_ptr<DragExport> batch);
+    void maybeFinishDragExport(std::shared_ptr<DragExport> batch);
     QCoro::Task<> uploadDirectoryRecursive(QString localDir, QString remoteDir, QSet<QString> visited);
     QCoro::Task<> downloadDirectoryRecursive(QString remoteDir, QString localDir, QSet<QString> visited);
     QCoro::Task<bool> ensureRemoteDirectory(QString path);
     [[nodiscard]] bool followSymlinks() const;
-    void enqueueTransfer(bool upload, const QString &local, const QString &remote, bool openWhenDone = false);
+    SftpTransferJob *enqueueTransfer(bool upload, const QString &local, const QString &remote,
+                                     bool openWhenDone = false, const QString &publishPath = {},
+                                     std::function<void(bool)> onFinished = {});
     void startNextTransfers();
     QCoro::Task<> runTransfer(SftpTransferJob *job);
     static void notifyTransferProgress(void *ctx);
     void pollTransfers();
     void finishTransfer(SftpTransferJob *job, const TransferStatus &status);
+    void notifyJobFinished(SftpTransferJob *job, bool ok);
     void cancelSelectedTransfer();
     void cancelAllTransfers();
     void updateTransferUi() const;
@@ -148,6 +167,8 @@ private:
     QVector<SftpTransferJob *> m_pending;
     QVector<SftpTransferJob *> m_active;
     QVector<SftpTransferJob *> m_jobs;
+    std::shared_ptr<DragExport> m_dragExport;
+    SftpDragServer *m_dragServer = nullptr;
     int m_concurrency = 1;
     quint64 m_nextJob = 1;
     bool m_busy = false;

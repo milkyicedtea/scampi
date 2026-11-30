@@ -1,13 +1,12 @@
 #include <QtTest>
 
-#include <QDataStream>
+#include <QCheckBox>
 #include <QDragEnterEvent>
 #include <QDragMoveEvent>
 #include <QDropEvent>
 #include <QIODevice>
 #include <QMimeData>
 #include <QClipboard>
-#include <QCheckBox>
 #include <QCoreApplication>
 #include <QCoroTask>
 #include <QCoroTest>
@@ -36,6 +35,7 @@
 #include <QTextEdit>
 #include <QTreeWidget>
 #include <QToolButton>
+#include <QUrl>
 #include <QVBoxLayout>
 
 #include <algorithm>
@@ -670,35 +670,23 @@ void UiTests::sftpBrowserSupportsDragAndDrop() {
                  local->fontMetrics().height() + 8,
              "SFTP rows should be taller than the plain font height");
 
-    auto payload = [](quint8 source) {
-        QByteArray data;
-        QDataStream stream(&data, QIODevice::WriteOnly);
-        stream.setVersion(QDataStream::Qt_6_0);
-        stream << quint32(0x53465450) << source << quint32(1)
-               << QStringLiteral("/tmp/file.txt") << false << false;
-        return data;
-    };
-    auto sendDrop = [&payload](QTreeWidget *target, quint8 source) {
+    auto sendDrop = [](QTreeWidget *target, const QList<QUrl> &urls) {
         QMimeData mime;
-        mime.setData(QStringLiteral("application/x-scampi-sftp-items"),
-                     payload(source));
+        mime.setUrls(urls);
         const QPointF pos = target->viewport()->rect().center();
-        QDragEnterEvent enter(pos, Qt::CopyAction, &mime, Qt::LeftButton,
-                              Qt::NoModifier);
+        QDragEnterEvent enter(pos, Qt::CopyAction, &mime, Qt::LeftButton, Qt::NoModifier);
         QCoreApplication::sendEvent(target->viewport(), &enter);
-        QDragMoveEvent move(pos, Qt::CopyAction, &mime, Qt::LeftButton,
-                            Qt::NoModifier);
+        QDragMoveEvent move(pos, Qt::CopyAction, &mime, Qt::LeftButton, Qt::NoModifier);
         QCoreApplication::sendEvent(target->viewport(), &move);
-        QDropEvent drop(pos, Qt::CopyAction, &mime, Qt::LeftButton,
-                        Qt::NoModifier);
+        QDropEvent drop(pos, Qt::CopyAction, &mime, Qt::LeftButton, Qt::NoModifier);
         QCoreApplication::sendEvent(target->viewport(), &drop);
         return drop.isAccepted();
     };
 
-    QVERIFY2(sendDrop(local, 2), "remote item dropped on the local pane");
-    QVERIFY2(sendDrop(remote, 1), "local item dropped on the remote pane");
-    QVERIFY2(!sendDrop(local, 1), "local item dropped on the local pane");
-    QVERIFY2(!sendDrop(remote, 2), "remote item dropped on the remote pane");
+    QVERIFY2(sendDrop(remote, {QUrl::fromLocalFile(localFile.fileName())}),
+             "OS/local file dropped on the remote pane starts an upload");
+    QVERIFY2(!sendDrop(local, {QUrl::fromLocalFile(localFile.fileName())}),
+             "OS file dropped on the local pane is not an upload");
 }
 
 void UiTests::sftpBrowserPanesFilterAndKeyboard() {

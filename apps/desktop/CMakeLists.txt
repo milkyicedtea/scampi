@@ -115,6 +115,7 @@ target_link_libraries(scampi PRIVATE
     Qt6::Gui
     Qt6::Widgets
     Qt6::Svg
+    Qt6::Network
     QCoro6::Core
     scampi_bridge
     ${CMAKE_DL_LIBS}
@@ -219,7 +220,8 @@ if(BUILD_TESTING)
         Qt6::Core
         Qt6::Gui
         Qt6::Widgets
-            Qt6::Svg
+        Qt6::Svg
+        Qt6::Network
         Qt6::Test
         QCoro6::Core
         QCoro6::Test
