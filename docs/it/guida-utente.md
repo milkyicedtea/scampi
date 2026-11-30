@@ -223,8 +223,17 @@ supporta:
   quella cartella sulla stessa connessione SSH (senza nuovo login); nel pannello
   locale avvia `$TERMINAL` o il primo emulatore di terminale comune trovato
 - upload e download, da pulsante, menu contestuale o trascinando tra i pannelli
+- trascina dal file manager di sistema nel pannello remoto per caricare file e
+  cartelle locali
+- trascina dal pannello locale al file manager di sistema per copiare file
+  locali; trascina dal pannello remoto per copiare file remoti. I file remoti già
+  in cache usano URL `file://` reali. Al primo trascinamento a freddo Scampi
+  avvia l'esportazione in background e serve la cache con un URL HTTP su
+  loopback: il file manager mostra **Download Here** e riceve il file completo
+  al termine dell'esportazione. Se il target non richiede il file, i percorsi
+  esportati restano negli appunti per `Ctrl+V`
 - coda trasferimenti con progresso, orari di inizio/fine e annullamento
-- upload drag-and-drop e da appunti
+- upload da appunti
 - validazione del nome prima della richiesta al server
 
 I terminali aperti dal browser SFTP condividono la connessione: chiudendo la

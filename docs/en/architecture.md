@@ -129,6 +129,17 @@ with the server's `realpath` first, so the browser always shows and builds on an
 absolute path (`.` becomes the remote home), and entries come back sorted
 directories first, then by name ignoring case.
 
+SFTP drag and drop uses URL payloads only; no private binary MIME reaches other
+applications. In-process drops are identified from `QDropEvent::source()` and
+the source tree's current entries. Local and cached remote drags carry `file://`
+URLs. A cold remote file drag registers a one-time token with a loopback
+`QTcpServer` on `127.0.0.1` and exposes
+`http://127.0.0.1:<port>/drag/<token>/<index>/<name>` URLs. KIO's `DropJob`
+maps HTTP URLs to «Download Here» and copies them, so the drop lands immediately
+while the SFTP export runs through the transfer queue. Exports download to
+`.part` paths and publish atomically into the drag cache. Directory drags use the
+lazy URI-list promise fallback. Qt Network is linked only for this server.
+
 Tunnels create a local listener and one direct-tcpip channel per accepted local
 connection. Byte counters are updated per chunk. Stopping a tunnel aborts its
 listeners and removes its statistics.

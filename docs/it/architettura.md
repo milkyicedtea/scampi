@@ -128,6 +128,18 @@ Politica host key:
 Le liste SFTP scartano `.`/`..`, nomi con separatori di percorso, percorsi
 assoluti e nomi vuoti prima di raggiungere la UI.
 
+Il drag and drop SFTP usa solo URL: nessun MIME binario privato raggiunge altre
+applicazioni. I drop interni si riconoscono da `QDropEvent::source()` e dagli
+elementi correnti del pannello sorgente. I trascinamenti locali e quelli remoti
+già in cache portano URL `file://`. Un trascinamento remoto a freddo registra un
+token monouso su un `QTcpServer` in loopback su `127.0.0.1` ed espone URL
+`http://127.0.0.1:<port>/drag/<token>/<index>/<name>`: il `DropJob` di KIO
+interpreta gli URL HTTP come «Download Here» e li copia, quindi il drop arriva
+subito mentre l'esportazione SFTP procede nella coda trasferimenti. Le
+esportazioni scaricano su percorsi `.part` e pubblicano atomicamente nella cache
+di drag. I trascinamenti di cartelle usano il fallback a promessa URI-list. Qt
+Network è linkato solo per questo server.
+
 I tunnel creano un listener locale e un canale direct-tcpip per ogni connessione
 locale accettata. I contatori di byte sono aggiornati a ogni blocco. Fermare un
 tunnel chiude listener e relay e rimuove le statistiche.

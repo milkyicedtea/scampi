@@ -226,8 +226,16 @@ supports:
   `$TERMINAL` or the first common terminal emulator found
 - upload and download, by button, context menu, or by dragging between the
   panes
+- drag from the OS file manager into the remote pane to upload local files and
+  folders
+- drag from the local pane to the OS file manager to copy local files; drag from
+  the remote pane to copy remote files. Cached remote files carry real `file://`
+  URLs. On the first cold drag Scampi starts a background export and serves the
+  cache over a loopback HTTP URL: the file manager shows **Download Here** and
+  receives the complete file when the export finishes. If the target never asks
+  for the file, the exported paths are left on the clipboard for `Ctrl+V`
 - a transfer queue with progress, start/end times, and cancellation
-- drag-and-drop and clipboard-paste upload
+- clipboard-paste upload
 - filename validation before the request reaches the server
 
 Terminals opened from the SFTP browser share the connection: closing the
