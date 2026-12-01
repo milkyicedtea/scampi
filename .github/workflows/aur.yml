@@ -17,9 +17,18 @@ env:
   TAG: ${{ inputs.tag || github.ref_name }}
 
 jobs:
-  aur:
+  # Builds the exact PKGBUILD that will be published, in a clean Arch container.
+  # The deploy action's own `test` input runs `makepkg --nodeps` in an image
+  # without cmake/Qt/cargo, so it cannot build this package.
+  test:
     runs-on: ubuntu-latest
+    container: archlinux:latest
     steps:
+      - name: Install build dependencies
+        run: |
+          pacman -Syu --noconfirm --needed base-devel git pacman-contrib cmake ninja \
+            cargo rust pkgconf qt6-base qt6-svg qcoro dbus hicolor-icon-theme
+          useradd -m builder
       - uses: actions/checkout@v7
         with:
           ref: ${{ env.TAG }}
@@ -30,6 +39,22 @@ jobs:
           cmake_ver=$(grep -oP 'project\(Scampi VERSION \K[0-9.]+' CMakeLists.txt)
           echo "tag=$ver cargo=$cargo_ver cmake=$cmake_ver"
           [ "$ver" = "$cargo_ver" ] && [ "$ver" = "$cmake_ver" ]
+      - name: Build the AUR PKGBUILD
+        run: |
+          ver="${TAG#v}"
+          sed -i "s/^pkgver=.*/pkgver=${ver}/; s/^pkgrel=.*/pkgrel=1/" packaging/aur/PKGBUILD
+          install -d -o builder /tmp/aurbuild
+          cp packaging/aur/PKGBUILD /tmp/aurbuild/
+          chown -R builder /tmp/aurbuild
+          su builder -c 'cd /tmp/aurbuild && updpkgsums && makepkg -f --nodeps --noconfirm'
+
+  aur:
+    needs: test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ env.TAG }}
       - name: Set pkgver from tag
         run: |
           ver="${TAG#v}"
@@ -37,9 +62,10 @@ jobs:
       - uses: KSXGitHub/github-actions-deploy-aur@v4.2.0
         with:
           pkgname: scampi
-          pkgbuild: packaging/aur/PKGBUILD
+          # Mirrors the directory (PKGBUILD + LICENSE) into the AUR repo.
+          asset_dir: packaging/aur
           updpkgsums: true
-          commit_username: milkyicedtea
-          commit_email: ${{ secrets.AUR_EMAIL }}
+          commit_username: Cheek
+          commit_email: 81954613+milkyicedtea@users.noreply.github.com
           ssh_private_key: ${{ secrets.AUR_SSH_PRIVATE_KEY }}
           commit_message: "Update to ${{ env.TAG }}"
