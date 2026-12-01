@@ -65,6 +65,9 @@ jobs:
           # Mirrors the directory (PKGBUILD + LICENSE) into the AUR repo.
           asset_dir: packaging/aur
           updpkgsums: true
+          # updpkgsums downloads the source tarball into the repo dir, and with
+          # asset_dir the action runs `git add --all`; the AUR rejects blobs > 488 KiB.
+          post_process: rm -f ./*.tar.gz
           commit_username: Cheek
           commit_email: 81954613+milkyicedtea@users.noreply.github.com
           ssh_private_key: ${{ secrets.AUR_SSH_PRIVATE_KEY }}
