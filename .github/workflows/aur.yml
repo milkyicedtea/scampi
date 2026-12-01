@@ -1,0 +1,45 @@
+name: aur
+
+on:
+  push:
+    tags: ["v*"]
+  # Re-publish an existing tag without re-tagging (e.g. after a failed AUR push).
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Tag to publish (e.g. v0.1.0)
+        required: true
+
+permissions:
+  contents: read
+
+env:
+  TAG: ${{ inputs.tag || github.ref_name }}
+
+jobs:
+  aur:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ env.TAG }}
+      - name: Tag matches Cargo and CMake versions
+        run: |
+          ver="${TAG#v}"
+          cargo_ver=$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2)
+          cmake_ver=$(grep -oP 'project\(Scampi VERSION \K[0-9.]+' CMakeLists.txt)
+          echo "tag=$ver cargo=$cargo_ver cmake=$cmake_ver"
+          [ "$ver" = "$cargo_ver" ] && [ "$ver" = "$cmake_ver" ]
+      - name: Set pkgver from tag
+        run: |
+          ver="${TAG#v}"
+          sed -i "s/^pkgver=.*/pkgver=${ver}/; s/^pkgrel=.*/pkgrel=1/" packaging/aur/PKGBUILD
+      - uses: KSXGitHub/github-actions-deploy-aur@v4.2.0
+        with:
+          pkgname: scampi
+          pkgbuild: packaging/aur/PKGBUILD
+          updpkgsums: true
+          commit_username: milkyicedtea
+          commit_email: ${{ secrets.AUR_EMAIL }}
+          ssh_private_key: ${{ secrets.AUR_SSH_PRIVATE_KEY }}
+          commit_message: "Update to ${{ env.TAG }}"

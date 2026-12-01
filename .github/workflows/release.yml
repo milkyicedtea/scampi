@@ -1,0 +1,89 @@
+name: release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Tag matches Cargo and CMake versions
+        run: |
+          tag="${GITHUB_REF_NAME#v}"
+          cargo_ver=$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2)
+          cmake_ver=$(grep -oP 'project\(Scampi VERSION \K[0-9.]+' CMakeLists.txt)
+          echo "tag=$tag cargo=$cargo_ver cmake=$cmake_ver"
+          [ "$tag" = "$cargo_ver" ] && [ "$tag" = "$cmake_ver" ]
+
+  tarball:
+    needs: verify
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Install Qt and build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y cmake ninja-build pkg-config \
+            qt6-base-dev libqt6svg6-dev libqt6concurrent6 libdbus-1-dev
+      - name: Build and stage
+        run: |
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+          cmake --build build --target scampi
+          DESTDIR="$PWD/stage" cmake --install build --prefix /usr
+          test -x stage/usr/bin/scampi
+          test -x stage/usr/bin/scampi-cli
+          tar -czf scampi-linux-x86_64.tar.gz -C stage/usr .
+      - uses: actions/upload-artifact@v7
+        with:
+          name: scampi-linux-x86_64.tar.gz
+          path: scampi-linux-x86_64.tar.gz
+          if-no-files-found: error
+          retention-days: 1
+
+  arch:
+    needs: verify
+    runs-on: ubuntu-latest
+    container: archlinux:latest
+    steps:
+      - name: Install git
+        run: pacman -Syu --noconfirm git
+      - uses: actions/checkout@v7
+      - name: Install build dependencies
+        run: |
+          pacman -S --noconfirm --needed base-devel cmake ninja cargo rust pkgconf \
+            qt6-base qt6-svg qcoro dbus hicolor-icon-theme
+          useradd -m builder
+          chown -R builder:builder "$GITHUB_WORKSPACE"
+      - name: Build package
+        run: |
+          ver="${GITHUB_REF_NAME#v}"
+          sed -i "s/^pkgver=.*/pkgver=${ver}/; s/^pkgrel=.*/pkgrel=1/" packaging/arch/PKGBUILD
+          su builder -c 'cd "$GITHUB_WORKSPACE/packaging/arch" && makepkg -f --nodeps --nocheck --noconfirm'
+      - uses: actions/upload-artifact@v7
+        with:
+          name: scampi-arch-pkg
+          path: packaging/arch/scampi-*.pkg.tar.zst
+          if-no-files-found: error
+          retention-days: 1
+
+  release:
+    needs: [tarball, arch]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          path: dist
+          merge-multiple: true
+      - uses: softprops/action-gh-release@v3
+        with:
+          files: dist/*
+          generate_release_notes: true
