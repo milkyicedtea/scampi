@@ -10,6 +10,9 @@ url="https://github.com/milkyicedtea/scampi"
 license=('GPL-3.0-or-later')
 depends=('qt6-base' 'qt6-svg' 'dbus' 'glibc' 'hicolor-icon-theme')
 makedepends=('cmake' 'ninja' 'cargo' 'rust' 'pkgconf' 'qcoro')
+# Rust's bundled SQLite is C compiled with makepkg's -flto; rustc links with lld,
+# which cannot read GCC LTO objects ("undefined symbol: sqlite3_*").
+options=('!lto')
 optdepends=(
     'freerdp: RDP sessions (xfreerdp)'
     'tmux: persistent remote terminal sessions'

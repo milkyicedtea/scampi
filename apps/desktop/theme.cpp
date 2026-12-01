@@ -2,6 +2,7 @@
 
 #include <QColor>
 #include <QFile>
+#include <QGuiApplication>
 #include <QPainter>
 #include <QPixmapCache>
 #include <QScreen>

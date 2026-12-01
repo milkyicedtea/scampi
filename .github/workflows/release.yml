@@ -69,7 +69,7 @@ jobs:
       - uses: actions/upload-artifact@v7
         with:
           name: scampi-arch-pkg
-          path: packaging/arch/scampi-*.pkg.tar.zst
+          path: packaging/arch/scampi-[0-9]*.pkg.tar.zst
           if-no-files-found: error
           retention-days: 1
 
