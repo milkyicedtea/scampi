@@ -30,11 +30,12 @@ jobs:
       - name: Install Qt and build dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y cmake ninja-build pkg-config \
+          sudo apt-get install -y cmake ninja-build pkg-config g++-14 \
             qt6-base-dev libqt6svg6-dev libqt6concurrent6 libdbus-1-dev
       - name: Build and stage
         run: |
-          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+          # GCC 13 (Ubuntu 24.04 default) hits an ICE in morph_fn_to_coro on our coroutines.
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_COMPILER=g++-14
           cmake --build build --target scampi
           DESTDIR="$PWD/stage" cmake --install build --prefix /usr
           test -x stage/usr/bin/scampi
