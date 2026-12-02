@@ -1,6 +1,6 @@
 # Maintainer: Scampi contributors
 pkgname=scampi
-pkgver=0.1.1
+pkgver=0.1.2
 pkgrel=1
 pkgdesc="SSH/SFTP/RDP connection manager with a native Qt UI and Rust core"
 arch=('x86_64' 'aarch64')
