@@ -74,8 +74,76 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
+  deb:
+    needs: verify
+    runs-on: ubuntu-latest
+    container: ${{ matrix.image }}
+    strategy:
+      matrix:
+        include:
+          # Debian 13 build also serves Ubuntu 26.04+ (checked in deb-install).
+          - image: debian:trixie
+            extra: qt6-svg-plugins
+            cxx: g++
+          # GCC 13 (Ubuntu 24.04 default) hits an ICE in morph_fn_to_coro.
+          - image: ubuntu:24.04
+            extra: g++-14
+            cxx: g++-14
+    env:
+      DEBIAN_FRONTEND: noninteractive
+      CXX: ${{ matrix.cxx }}
+    steps:
+      # rustc and QCoro from the archives are too old on both: Rust comes from
+      # rustup, QCoro is built from source (FetchContent, hence git).
+      - name: Install build dependencies
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends git ca-certificates curl \
+            build-essential dpkg-dev cmake ninja-build pkgconf \
+            qt6-base-dev qt6-svg-dev qt6-qpa-plugins libdbus-1-dev ${{ matrix.extra }}
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.image }}
+      - name: Build package
+        id: build
+        run: |
+          packaging/deb/build.sh
+          echo "distro=$(. /etc/os-release && echo "${ID}${VERSION_ID}")" >> "$GITHUB_OUTPUT"
+          dpkg-deb --info dist/scampi-*.deb
+      - uses: actions/upload-artifact@v7
+        with:
+          name: scampi-deb-${{ steps.build.outputs.distro }}
+          path: dist/scampi-*.deb
+          if-no-files-found: error
+          retention-days: 1
+
+  # Installs each package on a clean image: proves Depends resolve there.
+  deb-install:
+    needs: deb
+    runs-on: ubuntu-latest
+    container: ${{ matrix.image }}
+    strategy:
+      matrix:
+        include:
+          - { image: "debian:trixie", deb: debian13 }
+          - { image: "ubuntu:26.04", deb: debian13 }
+          - { image: "ubuntu:24.04", deb: ubuntu24.04 }
+    env:
+      DEBIAN_FRONTEND: noninteractive
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: scampi-deb-${{ matrix.deb }}
+          path: dist
+      - run: |
+          apt-get update
+          apt-get install -y ./dist/scampi-*.deb
+          scampi-cli --help
+
   release:
-    needs: [tarball, arch]
+    needs: [tarball, arch, deb-install]
     runs-on: ubuntu-latest
     permissions:
       contents: write

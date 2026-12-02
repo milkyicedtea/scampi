@@ -45,6 +45,35 @@ The PKGBUILD builds the release binary from this checkout and installs the same
 layout under `/usr`. `xfreerdp`, `tmux`, `bitwarden-cli`, and `tailscale` are
 optional dependencies.
 
+## Debian and Ubuntu
+
+Releases ship one package per base, since Qt library package names differ:
+
+| File | Installs on |
+|---|---|
+| `scampi-<version>-debian13-amd64.deb` | Debian 13, Ubuntu 26.04 and later |
+| `scampi-<version>-ubuntu24.04-amd64.deb` | Ubuntu 24.04 and derivatives (Mint 22, Pop!_OS 24.04) |
+
+Debian 12 (no GCC 14) and Ubuntu 22.04 (Qt 6.2) are not supported.
+
+```bash
+sudo apt install ./scampi-*.deb
+```
+
+Building one needs a rustup toolchain (the distribution `rustc` is older than
+`rust-version`) and GCC 14 (`CXX=g++-14` on Ubuntu 24.04):
+
+```bash
+sudo apt install git ca-certificates curl build-essential dpkg-dev cmake \
+    ninja-build pkgconf qt6-base-dev qt6-svg-dev qt6-qpa-plugins libdbus-1-dev
+sudo apt install qt6-svg-plugins   # Debian 13 / Ubuntu 26.04+ only
+packaging/deb/build.sh
+```
+
+Build on the release you install on: library dependencies come from the build
+host. The package lands in `dist/`; `DEB_REVISION` sets the Debian revision
+(default `1`).
+
 ## Run
 
 ```bash
