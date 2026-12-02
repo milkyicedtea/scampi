@@ -10,6 +10,7 @@ Thumbs.db
 # Build output
 build/
 build-arch/
+build-deb/
 build-clang/
 build-release/
 build-windows/
