@@ -1230,7 +1230,7 @@ void TerminalWidget::mouseMoveEvent(QMouseEvent *event) {
 
 void TerminalWidget::mouseReleaseEvent(QMouseEvent *event) {
     if (const int button = remoteButton(event->button()); button >= 0 && remoteMouseMode() &&
-        !(event->modifiers() & Qt::ShiftModifier) && !(button == 0 && m_selecting)) {
+        !(event->modifiers() & Qt::ShiftModifier) && (button != 0 || !m_selecting)) {
         sendMouseEvent(event, button, true);
         event->accept();
         return;
