@@ -2619,7 +2619,7 @@ dependencies = [
 
 [[package]]
 name = "scampi-bitwarden"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "chrono",
  "log",
@@ -2633,7 +2633,7 @@ dependencies = [
 
 [[package]]
 name = "scampi-bridge"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "base64",
  "log",
@@ -2655,7 +2655,7 @@ dependencies = [
 
 [[package]]
 name = "scampi-cli"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "anyhow",
  "clap",
@@ -2668,7 +2668,7 @@ dependencies = [
 
 [[package]]
 name = "scampi-core"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "chrono",
  "log",
@@ -2680,7 +2680,7 @@ dependencies = [
 
 [[package]]
 name = "scampi-credentials"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "keyring",
  "log",
@@ -2690,7 +2690,7 @@ dependencies = [
 
 [[package]]
 name = "scampi-network"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "serde",
  "serde_json",
@@ -2700,7 +2700,7 @@ dependencies = [
 
 [[package]]
 name = "scampi-rdp"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "scampi-core",
  "tempfile",
@@ -2708,7 +2708,7 @@ dependencies = [
 
 [[package]]
 name = "scampi-reachability"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "base64",
  "log",
@@ -2720,7 +2720,7 @@ dependencies = [
 
 [[package]]
 name = "scampi-ssh"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "anyhow",
  "md5",
@@ -2734,7 +2734,7 @@ dependencies = [
 
 [[package]]
 name = "scampi-storage"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "deadpool-sqlite",
  "log",
@@ -2749,7 +2749,7 @@ dependencies = [
 
 [[package]]
 name = "scampi-terminal"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "alacritty_terminal",
  "serde",
@@ -2757,7 +2757,7 @@ dependencies = [
 
 [[package]]
 name = "scampi-xpipe"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "aes-gcm",
  "argon2",
