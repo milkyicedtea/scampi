@@ -226,12 +226,13 @@ supporta:
 - trascina dal file manager di sistema nel pannello remoto per caricare file e
   cartelle locali
 - trascina dal pannello locale al file manager di sistema per copiare file
-  locali; trascina dal pannello remoto per copiare file remoti. I file remoti già
-  in cache usano URL `file://` reali. Al primo trascinamento a freddo Scampi
-  avvia l'esportazione in background e serve la cache con un URL HTTP su
-  loopback: il file manager mostra **Download Here** e riceve il file completo
-  al termine dell'esportazione. Se il target non richiede il file, i percorsi
-  esportati restano negli appunti per `Ctrl+V`
+  locali; trascina dal pannello remoto per copiare file e cartelle remoti. I
+  file remoti già in cache usano URL `file://` reali. Altrimenti Scampi offre la
+  selezione come cartella WebDAV in sola lettura su `127.0.0.1`: il file manager
+  la copia con il suo progresso mentre ogni file si scarica come riga
+  «↓ File manager» nella coda trasferimenti. Annullare la copia nel file manager
+  ferma il download; annullare una riga «↓ File manager» ferma l'intera copia
+  nel file manager
 - coda trasferimenti con progresso, orari di inizio/fine e annullamento
 - upload da appunti
 - validazione del nome prima della richiesta al server

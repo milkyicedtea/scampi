@@ -3,6 +3,7 @@
 #include <QCoro/QCoroTask>
 #include <QPointer>
 #include <QStringList>
+#include <QUrl>
 #include <QWidget>
 
 #include <functional>
@@ -30,6 +31,26 @@ struct SftpDropEntry {
     QString path;
     bool isDir = false;
     bool isSymlink = false;
+    qint64 size = 0;
+    qint64 modified = 0;
+    QString permissions;
+};
+
+// Per-transfer behaviour beyond the plain upload/download.
+struct SftpTransferOptions {
+    bool openWhenDone = false;
+    // Drag exports download to a .part path, then publish it here on success.
+    QString publishPath;
+    // Direction column text; empty for «↑ Upload» / «↓ Download».
+    QString label;
+    // Download target in the row tooltip; empty for the local path.
+    QString destination;
+    // Reload both panes once the queue is idle.
+    bool refreshPanes = true;
+    std::function<void(const TransferStatus &)> onProgress;
+    // `cancelled`: cancelled from the transfer table (or by the code that
+    // started the job), not failed.
+    std::function<void(bool ok, bool cancelled)> onFinished;
 };
 
 struct SftpTransferJob;
@@ -45,7 +66,8 @@ enum class SftpNewKind : quint8 {
     Symlink,
 };
 
-class SftpDragServer;
+class SftpDavServer;
+struct SftpDavDownload;
 
 class SftpBrowserWidget : public QWidget {
     Q_OBJECT
@@ -125,19 +147,24 @@ private:
     QCoro::Task<> exportDirectoryRecursive(QString remoteDir, QString staging, QSet<QString> visited,
                                            std::shared_ptr<DragExport> batch);
     void maybeFinishDragExport(std::shared_ptr<DragExport> batch);
+    // WebDAV URLs for a remote drag to the system file manager; empty when
+    // the platform has no WebDAV-capable file manager integration.
+    [[nodiscard]] QList<QUrl> davUrls(const QVector<SftpDropEntry> &entries) const;
+    std::shared_ptr<SftpDavDownload> startDavDownload(const QString &remotePath);
+    [[nodiscard]] QString davStagingRoot();
     QCoro::Task<> uploadDirectoryRecursive(QString localDir, QString remoteDir, QSet<QString> visited);
     QCoro::Task<> downloadDirectoryRecursive(QString remoteDir, QString localDir, QSet<QString> visited);
     QCoro::Task<bool> ensureRemoteDirectory(QString path);
     [[nodiscard]] bool followSymlinks() const;
     SftpTransferJob *enqueueTransfer(bool upload, const QString &local, const QString &remote,
-                                     bool openWhenDone = false, const QString &publishPath = {},
-                                     std::function<void(bool)> onFinished = {});
+                                     SftpTransferOptions options = {});
     void startNextTransfers();
     QCoro::Task<> runTransfer(SftpTransferJob *job);
     static void notifyTransferProgress(void *ctx);
     void pollTransfers();
     void finishTransfer(SftpTransferJob *job, const TransferStatus &status);
     void notifyJobFinished(SftpTransferJob *job, bool ok);
+    void cancelJob(SftpTransferJob *job);
     void cancelSelectedTransfer();
     void cancelAllTransfers();
     void updateTransferUi() const;
@@ -168,8 +195,12 @@ private:
     QVector<SftpTransferJob *> m_active;
     QVector<SftpTransferJob *> m_jobs;
     std::shared_ptr<DragExport> m_dragExport;
-    SftpDragServer *m_dragServer = nullptr;
+    SftpDavServer *m_davServer = nullptr;
+    // Per-browser staging folder for WebDAV downloads; created on first use.
+    QString m_davStaging;
+    quint64 m_nextDavFile = 1;
     int m_concurrency = 1;
     quint64 m_nextJob = 1;
     bool m_busy = false;
+    bool m_refreshWhenIdle = false;
 };

@@ -22,7 +22,6 @@
 #include <QHBoxLayout>
 #include <QHash>
 #include <QHeaderView>
-#include <QHostAddress>
 #include <QIODevice>
 #include <QInputDialog>
 #include <QKeyEvent>
@@ -40,8 +39,6 @@
 #include <QSplitter>
 #include <QStandardPaths>
 #include <QTableWidget>
-#include <QTcpServer>
-#include <QTcpSocket>
 #include <QTimer>
 #include <QToolButton>
 #include <QTreeWidget>
@@ -57,12 +54,16 @@
 #include <tuple>
 #include <utility>
 
+#include "sftp_dav_server.hpp"
+
 namespace {
 
 constexpr int kPathRole = Qt::UserRole;
 constexpr int kDirRole = Qt::UserRole + 1;
 constexpr int kSymlinkRole = Qt::UserRole + 2;
 constexpr int kNameRole = Qt::UserRole + 3;
+constexpr int kSizeRole = Qt::UserRole + 4;
+constexpr int kModifiedRole = Qt::UserRole + 5;
 
 constexpr int kSftpItemPadding = 7;
 constexpr int kSftpDragLabelMaxWidth = 320;
@@ -168,6 +169,8 @@ QTreeWidgetItem *makeItem(QTreeWidget *tree, const QString &name, const QString 
     item->setData(0, kDirRole, isDir);
     item->setData(0, kSymlinkRole, isSymlink);
     item->setData(0, kNameRole, name);
+    item->setData(0, kSizeRole, size);
+    item->setData(0, kModifiedRole, modified);
     return item;
 }
 
@@ -184,6 +187,9 @@ SftpDropEntry dropEntryForItem(const QTreeWidgetItem *item) {
     entry.path = item->data(0, kPathRole).toString();
     entry.isDir = item->data(0, kDirRole).toBool();
     entry.isSymlink = item->data(0, kSymlinkRole).toBool();
+    entry.size = item->data(0, kSizeRole).toLongLong();
+    entry.modified = item->data(0, kModifiedRole).toLongLong();
+    entry.permissions = item->text(2);
     return entry;
 }
 
@@ -390,7 +396,7 @@ public:
     using CacheProvider = std::function<bool(const QVector<SftpDropEntry> &, QStringList *)>;
     using ExportHandler = std::function<void(const QVector<SftpDropEntry> &, std::function<bool(const QStringList &)>)>;
     using BlockingExportProvider = std::function<QStringList(const QVector<SftpDropEntry> &)>;
-    using HttpUrlProvider = std::function<QList<QUrl>(const QVector<SftpDropEntry> &)>;
+    using DavUrlProvider = std::function<QList<QUrl>(const QVector<SftpDropEntry> &)>;
 
     SftpTreeWidget(const SftpDragSource source, QWidget *parent)
         : QTreeWidget(parent)
@@ -418,7 +424,7 @@ public:
 
     void setBlockingExportProvider(BlockingExportProvider provider) { m_blockingExport = std::move(provider); }
 
-    void setHttpUrlProvider(HttpUrlProvider provider) { m_httpUrls = std::move(provider); }
+    void setDavUrlProvider(DavUrlProvider provider) { m_davUrls = std::move(provider); }
 
 protected:
     void keyPressEvent(QKeyEvent *event) override {
@@ -448,15 +454,15 @@ protected:
         const bool cacheHit = remote && m_cacheProvider != nullptr && m_cacheProvider(entries, &cached);
 
         auto lazyPaths = std::make_shared<QStringList>();
-        bool usedHttp = false;
+        bool usedDav = false;
         QMimeData *mime = nullptr;
-        if (remote && !cacheHit && m_httpUrls != nullptr) {
-            const QList<QUrl> http = m_httpUrls(entries);
-            if (!http.isEmpty()) {
+        if (remote && !cacheHit && m_davUrls != nullptr) {
+            const QList<QUrl> dav = m_davUrls(entries);
+            if (!dav.isEmpty()) {
                 auto *plain = new QMimeData;
-                plain->setUrls(http);
+                plain->setUrls(dav);
                 mime = plain;
-                usedHttp = true;
+                usedDav = true;
             }
         }
         if (mime == nullptr && remote && !cacheHit) {
@@ -499,10 +505,10 @@ protected:
             return;
         }
         if (!cacheHit) {
-            // The HTTP server owns this drag; it starts the export on the
-            // target's GET. Only the lazy-promise fallback needs a post-drag
-            // cache warmup.
-            if (!usedHttp && lazyPaths->isEmpty() && m_exportHandler != nullptr) {
+            // The WebDAV server owns this drag; each GET from the target starts
+            // its own transfer. Only the lazy-promise fallback needs a
+            // post-drag cache warmup.
+            if (!usedDav && lazyPaths->isEmpty() && m_exportHandler != nullptr) {
                 m_exportHandler(entries, [](const QStringList &) { return false; });
             }
         } else if (action == Qt::IgnoreAction && !cached.isEmpty()) {
@@ -629,7 +635,7 @@ private:
     CacheProvider m_cacheProvider;
     ExportHandler m_exportHandler;
     BlockingExportProvider m_blockingExport;
-    HttpUrlProvider m_httpUrls;
+    DavUrlProvider m_davUrls;
     QVector<SftpDropEntry> m_currentDragEntries;
 };
 
@@ -647,11 +653,13 @@ struct SftpTransferJob {
     quint64 id = 0;
     bool upload = false;
     bool openWhenDone = false;
+    bool refreshPanes = true;
     QString local;
     QString remote;
     // Drag exports download to a .part path, then publish it here on success.
     QString publishPath;
-    std::function<void(bool)> onFinished;
+    std::function<void(const TransferStatus &)> onProgress;
+    std::function<void(bool, bool)> onFinished;
     int slot = -1;
     int row = -1;
     ScampiTransfer *transfer = nullptr;
@@ -675,211 +683,38 @@ struct SftpBrowserWidget::DragExport {
     std::function<bool(const QStringList &)> done;
 };
 
-// KIO's DropJob downloads http(s) URLs on drop ("Download Here"). Serving the
-// exported cache files over a loopback HTTP URL lets the drop land immediately
-// while the export runs in the background; KIO waits for the response body.
-class SftpDragServer : public QObject {
-public:
-    using Starter = std::function<void(const QVector<SftpDropEntry> &, std::function<bool(const QStringList &)>)>;
+namespace {
 
-    explicit SftpDragServer(Starter starter, QObject *parent = nullptr)
-        : QObject(parent)
-        , m_starter(std::move(starter)) {
-        m_server.listen(QHostAddress::LocalHost, 0);
-        connect(&m_server, &QTcpServer::newConnection, this, &SftpDragServer::acceptConnections);
-    }
+// Only desktops whose file manager copies WebDAV URLs get them: KIO speaks
+// `webdav://`, GVfs `dav://`. Elsewhere remote drags use the URI-list promise.
+QString davScheme() {
+#if defined(Q_OS_UNIX) && !defined(Q_OS_MACOS)
+    return qEnvironmentVariable("XDG_CURRENT_DESKTOP").contains(QStringLiteral("KDE"), Qt::CaseInsensitive)
+        ? QStringLiteral("webdav")
+        : QStringLiteral("dav");
+#else
+    return {};
+#endif
+}
 
-    [[nodiscard]] QList<QUrl> urlsFor(const QVector<SftpDropEntry> &entries, const QStringList &paths) {
-        if (!m_server.isListening() || entries.isEmpty() || entries.size() != paths.size()) {
-            return {};
-        }
-        for (const SftpDropEntry &entry : entries) {
-            if (entry.isDir) {
-                return {};
-            }
-        }
-
-        const QDateTime cutoff = QDateTime::currentDateTime().addSecs(-30 * 60);
-        for (auto it = m_tokens.begin(); it != m_tokens.end();) {
-            it = it.value()->created < cutoff ? m_tokens.erase(it) : std::next(it);
-        }
-
-        auto token = std::make_shared<Token>();
-        token->entries = entries;
-        token->paths = paths;
-        token->created = QDateTime::currentDateTime();
-        const QString id = QUuid::createUuid().toString(QUuid::WithoutBraces);
-        m_tokens.insert(id, token);
-
-        QList<QUrl> urls;
-        urls.reserve(entries.size());
-        for (int i = 0; i < entries.size(); ++i) {
-            QUrl url;
-            url.setScheme(QStringLiteral("http"));
-            url.setHost(QStringLiteral("127.0.0.1"));
-            url.setPort(m_server.serverPort());
-            url.setPath(QStringLiteral("/drag/%1/%2/%3").arg(id).arg(i).arg(QFileInfo(paths.at(i)).fileName()));
-            urls.append(url);
-        }
-        return urls;
-    }
-
-private:
-    struct Waiter {
-        QPointer<QTcpSocket> socket;
-        int index = 0;
-    };
-
-    struct Token {
-        QVector<SftpDropEntry> entries;
-        QStringList paths;
-        QDateTime created;
-        bool started = false;
-        bool ready = false;
-        bool failed = false;
-        QVector<Waiter> waiters;
-    };
-
-    void acceptConnections() {
-        while (QTcpSocket *socket = m_server.nextPendingConnection()) {
-            connect(socket, &QTcpSocket::readyRead, this, [this, socket] { readRequest(socket); });
-            connect(socket, &QTcpSocket::disconnected, this, [this, socket] { m_buffers.remove(socket); });
-            connect(socket, &QTcpSocket::disconnected, socket, &QObject::deleteLater);
-        }
-    }
-
-    void readRequest(QTcpSocket *socket) {
-        QByteArray &buffer = m_buffers[socket];
-        buffer.append(socket->readAll());
-        const qsizetype end = buffer.indexOf("\r\n\r\n");
-        if (end < 0) {
-            return;
-        }
-        const QList<QByteArray> head = buffer.left(end).split('\n');
-        m_buffers.remove(socket);
-        const QList<QByteArray> request = head.value(0).trimmed().split(' ');
-        if (request.size() < 2 || request.at(0) != "GET") {
-            sendError(socket, 400, "Bad Request");
-            return;
-        }
-        const QByteArray path = QByteArray::fromPercentEncoding(request.at(1));
-        const QList<QByteArray> segments = path.split('/');
-        if (segments.size() < 4 || segments.at(1) != "drag") {
-            sendError(socket, 404, "Not Found");
-            return;
-        }
-        const QString id = QString::fromUtf8(segments.at(2));
-        bool numeric = false;
-        const int index = segments.at(3).toInt(&numeric);
-        const auto found = m_tokens.constFind(id);
-        if (!numeric || found == m_tokens.cend() || index < 0 || index >= found.value()->paths.size()) {
-            sendError(socket, 404, "Not Found");
-            return;
-        }
-
-        const std::shared_ptr<Token> token = found.value();
-        if (token->failed) {
-            sendError(socket, 502, "Bad Gateway");
-            return;
-        }
-        if (token->ready) {
-            serve(socket, token->paths.at(index));
-            return;
-        }
-
-        token->waiters.append({QPointer<QTcpSocket>(socket), index});
-        if (token->started) {
-            return;
-        }
-        token->started = true;
-        m_starter(token->entries, [this, id](const QStringList &paths) {
-            const auto it = m_tokens.find(id);
-            if (it == m_tokens.end()) {
-                return false;
-            }
-            const std::shared_ptr<Token> value = it.value();
-            value->ready = !paths.isEmpty();
-            value->failed = paths.isEmpty();
-            const QVector<Waiter> waiters = std::exchange(value->waiters, {});
-            for (const Waiter &waiter : waiters) {
-                if (waiter.socket.isNull()) {
-                    continue;
-                }
-                if (value->failed) {
-                    sendError(waiter.socket, 502, "Bad Gateway");
-                } else if (waiter.index < value->paths.size()) {
-                    serve(waiter.socket, value->paths.at(waiter.index));
-                } else {
-                    sendError(waiter.socket, 404, "Not Found");
-                }
-            }
-            return false;
-        });
-    }
-
-    static void sendError(QTcpSocket *socket, const int code, const char *reason) {
-        socket->write(QByteArray("HTTP/1.1 ") + QByteArray::number(code) + ' ' + reason +
-                      "\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
-        socket->disconnectFromHost();
-    }
-
-    static void serve(QTcpSocket *socket, const QString &path) {
-        auto *file = new QFile(path, socket);
-        if (!file->open(QIODevice::ReadOnly)) {
-            file->deleteLater();
-            sendError(socket, 404, "Not Found");
-            return;
-        }
-        QString name = QFileInfo(path).fileName();
-        name.replace(QLatin1Char('"'), QLatin1Char('_'));
-        QByteArray header = "HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\nContent-Length: ";
-        header += QByteArray::number(file->size());
-        header += "\r\nContent-Disposition: attachment; filename=\"";
-        header += name.toUtf8();
-        header += "\"\r\nConnection: close\r\n\r\n";
-        socket->write(header);
-
-        const QPointer<QTcpSocket> socketGuard(socket);
-        const QPointer<QFile> fileGuard(file);
-        auto pump = std::make_shared<std::function<void()>>();
-        *pump = [socketGuard, fileGuard, pump] {
-            if (socketGuard.isNull() || fileGuard.isNull() || socketGuard->state() != QAbstractSocket::ConnectedState) {
-                return;
-            }
-            while (socketGuard->bytesToWrite() < (1 << 20) && !fileGuard->atEnd()) {
-                socketGuard->write(fileGuard->read(1 << 16));
-            }
-            if (fileGuard->atEnd()) {
-                socketGuard->disconnectFromHost();
-                fileGuard->deleteLater();
-                return;
-            }
-            QTimer::singleShot(10, socketGuard.data(), [pump] { (*pump)(); });
-        };
-        (*pump)();
-    }
-
-    Starter m_starter;
-    QTcpServer m_server;
-    QHash<QTcpSocket *, QByteArray> m_buffers;
-    QHash<QString, std::shared_ptr<Token>> m_tokens;
-};
+} // namespace
 
 SftpBrowserWidget::SftpBrowserWidget(ScampiSsh *session, const QString &title, QWidget *parent)
     : QWidget(parent)
     , m_session(session) {
     setupUi(title);
-    m_dragServer = new SftpDragServer(
-        [this](const QVector<SftpDropEntry> &entries, std::function<bool(const QStringList &)> done) {
-            beginDragExport(entries, std::move(done), false);
-        },
-        this);
+    m_davServer = new SftpDavServer([this](const QString &remotePath) { return sftpList(m_session, remotePath); },
+                                    [this](const QString &remotePath) { return startDavDownload(remotePath); }, this);
     setActivePane(SftpPane::Remote);
     loadLocal(QDir::homePath());
     loadRemote(QStringLiteral("."));
 }
 
 SftpBrowserWidget::~SftpBrowserWidget() {
+    // First, while the widget is whole: closing its responses cancels their
+    // transfers through this widget.
+    delete m_davServer;
+    m_davServer = nullptr;
     for (const SftpTransferJob *job : std::as_const(m_jobs)) {
         if (job->transfer != nullptr) {
             cancelSftpTransfer(job->transfer);
@@ -896,6 +731,9 @@ SftpBrowserWidget::~SftpBrowserWidget() {
     m_jobs.clear();
     m_pending.clear();
     m_active.clear();
+    if (!m_davStaging.isEmpty()) {
+        QDir(m_davStaging).removeRecursively();
+    }
 }
 
 ScampiSsh *SftpBrowserWidget::sshHandle() const { return m_session; }
@@ -1148,24 +986,7 @@ QWidget *SftpBrowserWidget::buildPane(const SftpPane pane, QWidget *parent) {
         });
     tree->setBlockingExportProvider(
         [this](const QVector<SftpDropEntry> &entries) { return exportForDragBlocking(entries); });
-    tree->setHttpUrlProvider([this](const QVector<SftpDropEntry> &entries) -> QList<QUrl> {
-        if (m_dragServer == nullptr || m_session == nullptr) {
-            return {};
-        }
-        QVector<SftpDropEntry> files;
-        QStringList paths;
-        for (const SftpDropEntry &entry : entries) {
-            if (entry.isDir) {
-                return {};
-            }
-            if (entry.isSymlink && !followSymlinks()) {
-                continue;
-            }
-            files.append(entry);
-            paths.append(dragCachePath(m_session, entry.path));
-        }
-        return m_dragServer->urlsFor(files, paths);
-    });
+    tree->setDavUrlProvider([this](const QVector<SftpDropEntry> &entries) { return davUrls(entries); });
     tree->setDropHandler([this, remote](const QVector<SftpDropEntry> &entries, const QString &directory) {
         if (remote) {
             uploadEntries(entries, directory);
@@ -1489,8 +1310,10 @@ void SftpBrowserWidget::openSelection(const SftpPane pane) {
     if (!remoteReady()) {
         return;
     }
+    SftpTransferOptions open;
+    open.openWhenDone = true;
     for (const SftpDropEntry &file : std::as_const(files)) {
-        enqueueTransfer(false, openCachePath(m_session, file.path), file.path, true);
+        enqueueTransfer(false, openCachePath(m_session, file.path), file.path, open);
     }
     showStatus(files.size() == 1 ? QStringLiteral("Apertura di %1…").arg(QFileInfo(files.first().path).fileName())
                                  : QStringLiteral("Apertura di %1 file…").arg(files.size()));
@@ -1741,16 +1564,16 @@ QCoro::Task<> SftpBrowserWidget::uploadEntries(const QVector<SftpDropEntry> entr
     QSet<QString> visited;
     int skipped = 0;
     int queued = 0;
-    for (const auto &[path, isDir, isSymlink] : entries) {
-        if (isSymlink && !followSymlinks()) {
+    for (const SftpDropEntry &entry : entries) {
+        if (entry.isSymlink && !followSymlinks()) {
             skipped++;
             continue;
         }
-        const QString remote = joinRemotePath(remoteDirectory, QFileInfo(path).fileName());
-        if (isDir) {
-            co_await uploadDirectoryRecursive(path, remote, visited);
+        const QString remote = joinRemotePath(remoteDirectory, QFileInfo(entry.path).fileName());
+        if (entry.isDir) {
+            co_await uploadDirectoryRecursive(entry.path, remote, visited);
         } else {
-            enqueueTransfer(true, path, remote);
+            enqueueTransfer(true, entry.path, remote);
         }
         queued++;
     }
@@ -1767,16 +1590,16 @@ QCoro::Task<> SftpBrowserWidget::downloadEntries(const QVector<SftpDropEntry> en
     QSet<QString> visited;
     int skipped = 0;
     int queued = 0;
-    for (const auto &[path, isDir, isSymlink] : entries) {
-        if (isSymlink && !followSymlinks()) {
+    for (const SftpDropEntry &entry : entries) {
+        if (entry.isSymlink && !followSymlinks()) {
             skipped++;
             continue;
         }
-        const QString local = QDir(localDirectory).filePath(QFileInfo(path).fileName());
-        if (isDir) {
-            co_await downloadDirectoryRecursive(path, local, visited);
+        const QString local = QDir(localDirectory).filePath(QFileInfo(entry.path).fileName());
+        if (entry.isDir) {
+            co_await downloadDirectoryRecursive(entry.path, local, visited);
         } else {
-            enqueueTransfer(false, local, path);
+            enqueueTransfer(false, local, entry.path);
         }
         queued++;
     }
@@ -1862,18 +1685,20 @@ void SftpBrowserWidget::beginDragExport(const QVector<SftpDropEntry> entries,
             enqueueExportDirectory(entry.path, staging, batch);
         } else {
             const QPointer<SftpBrowserWidget> self(this);
-            SftpTransferJob *job =
-                enqueueTransfer(false, staging, entry.path, false, final, [self, batch, final](const bool ok) {
-                    if (ok) {
-                        batch->ready.append(final);
-                    } else {
-                        batch->failed = true;
-                    }
-                    batch->jobs--;
-                    if (self != nullptr) {
-                        self->maybeFinishDragExport(batch);
-                    }
-                });
+            SftpTransferOptions options;
+            options.publishPath = final;
+            options.onFinished = [self, batch, final](const bool ok, bool) {
+                if (ok) {
+                    batch->ready.append(final);
+                } else {
+                    batch->failed = true;
+                }
+                batch->jobs--;
+                if (self != nullptr) {
+                    self->maybeFinishDragExport(batch);
+                }
+            };
+            SftpTransferJob *job = enqueueTransfer(false, staging, entry.path, std::move(options));
             if (job == nullptr) {
                 batch->failed = true;
                 continue;
@@ -1962,16 +1787,17 @@ QCoro::Task<> SftpBrowserWidget::exportDirectoryRecursive(const QString remoteDi
             co_await exportDirectoryRecursive(entry.path, local, visited, batch);
         } else {
             const QPointer<SftpBrowserWidget> watcher(this);
-            SftpTransferJob *job =
-                enqueueTransfer(false, local, entry.path, false, {}, [watcher, batch](const bool ok) {
-                    if (!ok) {
-                        batch->failed = true;
-                    }
-                    batch->jobs--;
-                    if (watcher != nullptr) {
-                        watcher->maybeFinishDragExport(batch);
-                    }
-                });
+            SftpTransferOptions options;
+            options.onFinished = [watcher, batch](const bool ok, bool) {
+                if (!ok) {
+                    batch->failed = true;
+                }
+                batch->jobs--;
+                if (watcher != nullptr) {
+                    watcher->maybeFinishDragExport(batch);
+                }
+            };
+            SftpTransferJob *job = enqueueTransfer(false, local, entry.path, std::move(options));
             if (job == nullptr) {
                 batch->failed = true;
                 continue;
@@ -2106,26 +1932,134 @@ QCoro::Task<bool> SftpBrowserWidget::ensureRemoteDirectory(const QString path) {
 
 bool SftpBrowserWidget::followSymlinks() const { return m_symlinks != nullptr && m_symlinks->currentData().toBool(); }
 
+QList<QUrl> SftpBrowserWidget::davUrls(const QVector<SftpDropEntry> &entries) const {
+    const QString scheme = davScheme();
+    if (m_davServer == nullptr || m_session == nullptr || scheme.isEmpty()) {
+        return {};
+    }
+    const bool follow = followSymlinks();
+    QVector<SftpDavEntry> roots;
+    roots.reserve(entries.size());
+    for (const SftpDropEntry &entry : entries) {
+        if (entry.isSymlink && !follow) {
+            continue;
+        }
+        roots.append(SftpDavEntry{
+            .name = QFileInfo(entry.path).fileName(),
+            .remotePath = entry.path,
+            .size = entry.size,
+            .modified = entry.modified,
+            .isDir = entry.isDir,
+            .isSymlink = entry.isSymlink,
+            .permissions = entry.permissions,
+        });
+    }
+    return m_davServer->registerDrag(roots, follow, scheme);
+}
+
+QString SftpBrowserWidget::davStagingRoot() {
+    if (m_davStaging.isEmpty()) {
+        const QDir parent(
+            QDir(QStandardPaths::writableLocation(QStandardPaths::CacheLocation)).filePath(QStringLiteral("sftp-dav")));
+        // Roots left behind by a crash; live ones are touched by every download.
+        const QDateTime cutoff = QDateTime::currentDateTime().addDays(-kDragCacheCleanupDays);
+        for (const QFileInfoList old = parent.entryInfoList(QDir::Dirs | QDir::NoDotAndDotDot);
+             const QFileInfo &entry : old) {
+            if (entry.lastModified() < cutoff) {
+                QDir(entry.absoluteFilePath()).removeRecursively();
+            }
+        }
+        m_davStaging = parent.filePath(QUuid::createUuid().toString(QUuid::Id128));
+    }
+    return m_davStaging;
+}
+
+std::shared_ptr<SftpDavDownload> SftpBrowserWidget::startDavDownload(const QString &remotePath) {
+    if (m_session == nullptr) {
+        return nullptr;
+    }
+    // One folder per response so the row shows the real file name.
+    const QString directory = QDir(davStagingRoot()).filePath(QString::number(m_nextDavFile++));
+    if (!QDir().mkpath(directory)) {
+        return nullptr;
+    }
+    auto download = std::make_shared<SftpDavDownload>();
+    download->localPath = QDir(directory).filePath(QFileInfo(remotePath).fileName());
+    const std::weak_ptr<SftpDavDownload> weak = download;
+    SftpTransferOptions options;
+    options.label = QStringLiteral("↓ File manager");
+    options.destination = QStringLiteral("file manager");
+    options.refreshPanes = false;
+    options.onProgress = [weak](const TransferStatus &status) {
+        const std::shared_ptr<SftpDavDownload> locked = weak.lock();
+        if (locked == nullptr) {
+            return;
+        }
+        if (status.total > 0) {
+            locked->total = static_cast<qint64>(status.total);
+        }
+        locked->notify();
+    };
+    options.onFinished = [weak, directory](const bool ok, const bool cancelled) {
+        const std::shared_ptr<SftpDavDownload> locked = weak.lock();
+        if (locked == nullptr || locked->released) {
+            QDir(directory).removeRecursively();
+            return;
+        }
+        locked->finished = true;
+        locked->ok = ok;
+        locked->userCancelled = cancelled;
+        locked->notify();
+    };
+    SftpTransferJob *job = enqueueTransfer(false, download->localPath, remotePath, std::move(options));
+    if (job == nullptr) {
+        QDir(directory).removeRecursively();
+        return nullptr;
+    }
+    const QPointer<SftpBrowserWidget> self(this);
+    download->release = [self, job, weak, directory] {
+        const std::shared_ptr<SftpDavDownload> locked = weak.lock();
+        if (locked == nullptr || self.isNull()) {
+            return;
+        }
+        locked->released = true;
+        if (locked->finished) {
+            QDir(directory).removeRecursively();
+        } else {
+            self->cancelJob(job);
+        }
+    };
+    return download;
+}
+
 SftpTransferJob *SftpBrowserWidget::enqueueTransfer(const bool upload, const QString &local, const QString &remote,
-                                                    const bool openWhenDone, const QString &publishPath,
-                                                    std::function<void(bool)> onFinished) {
+                                                    SftpTransferOptions options) {
     if (m_session == nullptr) {
         return nullptr;
     }
     auto *job = new SftpTransferJob;
     job->id = m_nextJob++;
     job->upload = upload;
-    job->openWhenDone = openWhenDone;
+    job->openWhenDone = options.openWhenDone;
+    job->refreshPanes = options.refreshPanes;
     job->local = local;
     job->remote = remote;
-    job->publishPath = publishPath;
-    job->onFinished = std::move(onFinished);
+    job->publishPath = std::move(options.publishPath);
+    job->onProgress = std::move(options.onProgress);
+    job->onFinished = std::move(options.onFinished);
     job->row = m_transferTable->rowCount();
     m_transferTable->insertRow(job->row);
-    m_transferTable->setItem(job->row, 0,
-                             new QTableWidgetItem(upload ? QStringLiteral("↑ Upload") : QStringLiteral("↓ Download")));
+    QString direction = options.label;
+    if (direction.isEmpty()) {
+        direction = upload ? QStringLiteral("↑ Upload") : QStringLiteral("↓ Download");
+    }
+    m_transferTable->setItem(job->row, 0, new QTableWidgetItem(direction));
+    const QString &publishPath = job->publishPath;
     auto *nameItem = new QTableWidgetItem(QFileInfo(publishPath.isEmpty() ? local : publishPath).fileName());
-    const QString displayLocal = publishPath.isEmpty() ? local : publishPath;
+    QString displayLocal = options.destination;
+    if (displayLocal.isEmpty()) {
+        displayLocal = publishPath.isEmpty() ? local : publishPath;
+    }
     nameItem->setToolTip(upload ? QStringLiteral("%1 → %2").arg(local, remote)
                                 : QStringLiteral("%1 → %2").arg(remote, displayLocal));
     m_transferTable->setItem(job->row, 1, nameItem);
@@ -2223,6 +2157,9 @@ void SftpBrowserWidget::pollTransfers() {
         if (status.cancelled && !status.done) {
             job->statusItem->setText(QStringLiteral("Annullamento…"));
         }
+        if (job->onProgress != nullptr) {
+            job->onProgress(status);
+        }
     }
 }
 
@@ -2274,7 +2211,10 @@ void SftpBrowserWidget::finishTransfer(SftpTransferJob *job, const TransferStatu
     }
     updateQueueLabel();
     startNextTransfers();
-    if (m_pending.isEmpty() && m_active.isEmpty()) {
+    // Only rows that wrote into a visible folder refresh the panes.
+    m_refreshWhenIdle = m_refreshWhenIdle || job->refreshPanes;
+    if (m_refreshWhenIdle && m_pending.isEmpty() && m_active.isEmpty()) {
+        m_refreshWhenIdle = false;
         loadRemote(m_remote.directory);
         loadLocal(m_local.directory);
     }
@@ -2287,15 +2227,11 @@ void SftpBrowserWidget::notifyJobFinished(SftpTransferJob *job, const bool ok) {
     }
     auto callback = std::move(job->onFinished);
     job->onFinished = nullptr;
-    QTimer::singleShot(0, this, [callback = std::move(callback), ok] { callback(ok); });
+    QTimer::singleShot(0, this,
+                       [callback = std::move(callback), ok, cancelled = job->cancelled] { callback(ok, cancelled); });
 }
 
-void SftpBrowserWidget::cancelSelectedTransfer() {
-    const int row = m_transferTable->currentRow();
-    SftpTransferJob *job = jobForRow(row);
-    if (job == nullptr) {
-        return;
-    }
+void SftpBrowserWidget::cancelJob(SftpTransferJob *job) {
     job->cancelled = true;
     if (m_pending.removeAll(job) > 0) {
         job->statusItem->setText(QStringLiteral("Annullato"));
@@ -2310,24 +2246,21 @@ void SftpBrowserWidget::cancelSelectedTransfer() {
     updateQueueLabel();
 }
 
+void SftpBrowserWidget::cancelSelectedTransfer() {
+    if (SftpTransferJob *job = jobForRow(m_transferTable->currentRow()); job != nullptr) {
+        cancelJob(job);
+    }
+}
+
 void SftpBrowserWidget::cancelAllTransfers() {
-    for (SftpTransferJob *job : std::as_const(m_pending)) {
-        job->cancelled = true;
-        job->statusItem->setText(QStringLiteral("Annullato"));
-        stampTime(job->endedItem);
-        job->progress->setRange(0, 100);
-        job->progress->setValue(0);
-        notifyJobFinished(job, false);
+    // cancelJob() takes pending jobs out of m_pending.
+    const QVector<SftpTransferJob *> pending = m_pending;
+    for (SftpTransferJob *job : pending) {
+        cancelJob(job);
     }
-    m_pending.clear();
     for (SftpTransferJob *job : std::as_const(m_active)) {
-        job->cancelled = true;
-        job->statusItem->setText(QStringLiteral("Annullamento…"));
-        if (job->transfer != nullptr) {
-            cancelSftpTransfer(job->transfer);
-        }
+        cancelJob(job);
     }
-    updateQueueLabel();
 }
 
 void SftpBrowserWidget::updateTransferUi() const {

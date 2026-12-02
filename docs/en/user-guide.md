@@ -229,11 +229,12 @@ supports:
 - drag from the OS file manager into the remote pane to upload local files and
   folders
 - drag from the local pane to the OS file manager to copy local files; drag from
-  the remote pane to copy remote files. Cached remote files carry real `file://`
-  URLs. On the first cold drag Scampi starts a background export and serves the
-  cache over a loopback HTTP URL: the file manager shows **Download Here** and
-  receives the complete file when the export finishes. If the target never asks
-  for the file, the exported paths are left on the clipboard for `Ctrl+V`
+  the remote pane to copy remote files and folders. Cached remote files carry
+  real `file://` URLs. Otherwise Scampi offers the selection as a read-only
+  WebDAV folder on `127.0.0.1`: the file manager copies it with its own
+  progress while each file downloads as a «↓ File manager» row in the transfer
+  queue. Cancelling the copy in the file manager stops the download; cancelling
+  a «↓ File manager» row stops the whole copy in the file manager
 - a transfer queue with progress, start/end times, and cancellation
 - clipboard-paste upload
 - filename validation before the request reaches the server

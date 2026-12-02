@@ -131,14 +131,19 @@ assoluti e nomi vuoti prima di raggiungere la UI.
 Il drag and drop SFTP usa solo URL: nessun MIME binario privato raggiunge altre
 applicazioni. I drop interni si riconoscono da `QDropEvent::source()` e dagli
 elementi correnti del pannello sorgente. I trascinamenti locali e quelli remoti
-già in cache portano URL `file://`. Un trascinamento remoto a freddo registra un
-token monouso su un `QTcpServer` in loopback su `127.0.0.1` ed espone URL
-`http://127.0.0.1:<port>/drag/<token>/<index>/<name>`: il `DropJob` di KIO
-interpreta gli URL HTTP come «Download Here» e li copia, quindi il drop arriva
-subito mentre l'esportazione SFTP procede nella coda trasferimenti. Le
-esportazioni scaricano su percorsi `.part` e pubblicano atomicamente nella cache
-di drag. I trascinamenti di cartelle usano il fallback a promessa URI-list. Qt
-Network è linkato solo per questo server.
+già in cache portano URL `file://`. Un trascinamento remoto a freddo (file e
+cartelle) registra un token monouso su `SftpDavServer`, un server WebDAV in sola
+lettura su `127.0.0.1`, e porta URL `webdav://` (KIO) o `dav://` (GVfs) sotto
+`/<token>/`. Il file manager elenca le cartelle con `PROPFIND` e ricrea l'albero
+da sé; ogni `GET` avvia un trasferimento SFTP verso un file di staging privato e
+la risposta trasmette quel file mentre cresce, con il `Content-Length` preso dal
+trasferimento. Chiudere una risposta prima dell'ultimo byte annulla il suo
+trasferimento; annullare una riga del trascinamento nella coda interrompe tutte
+le risposte aperte di quel trascinamento e risponde `410 Gone` alle successive.
+Un corpo incompleto termina sempre con una connessione interrotta, mai con una
+chiusura pulita. I symlink seguiti si classificano provando a elencarli e i cicli
+appaiono come cartelle vuote. Le altre piattaforme mantengono la promessa
+URI-list. Qt Network è linkato solo per questo server.
 
 I tunnel creano un listener locale e un canale direct-tcpip per ogni connessione
 locale accettata. I contatori di byte sono aggiornati a ogni blocco. Fermare un

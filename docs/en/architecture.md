@@ -132,13 +132,18 @@ directories first, then by name ignoring case.
 SFTP drag and drop uses URL payloads only; no private binary MIME reaches other
 applications. In-process drops are identified from `QDropEvent::source()` and
 the source tree's current entries. Local and cached remote drags carry `file://`
-URLs. A cold remote file drag registers a one-time token with a loopback
-`QTcpServer` on `127.0.0.1` and exposes
-`http://127.0.0.1:<port>/drag/<token>/<index>/<name>` URLs. KIO's `DropJob`
-maps HTTP URLs to «Download Here» and copies them, so the drop lands immediately
-while the SFTP export runs through the transfer queue. Exports download to
-`.part` paths and publish atomically into the drag cache. Directory drags use the
-lazy URI-list promise fallback. Qt Network is linked only for this server.
+URLs. A cold remote drag (files and folders) registers a one-time token with
+`SftpDavServer`, a read-only WebDAV server on `127.0.0.1`, and carries
+`webdav://` (KIO) or `dav://` (GVfs) URLs below `/<token>/`. The file manager
+lists folders with `PROPFIND` and recreates the tree itself; every `GET` starts
+one SFTP transfer into a private staging file and the response streams that
+file while it grows, with the `Content-Length` taken from the transfer. Closing
+a response before its last byte cancels its transfer; cancelling a drag row in
+the transfer table aborts every open response of that drag and answers the next
+requests with `410 Gone`. An incomplete body always ends with an aborted
+connection, never a clean close. Followed symlinks are classified by listing
+them and cycles show as empty folders. Other platforms keep the lazy URI-list
+promise. Qt Network is linked only for this server.
 
 Tunnels create a local listener and one direct-tcpip channel per accepted local
 connection. Byte counters are updated per chunk. Stopping a tunnel aborts its
