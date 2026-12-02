@@ -140,13 +140,13 @@ private:
     QCoro::Task<> uploadEntries(QVector<SftpDropEntry> entries, QString remoteDirectory);
     QCoro::Task<> downloadEntries(QVector<SftpDropEntry> entries, QString localDirectory);
     [[nodiscard]] bool lookupDragCache(const QVector<SftpDropEntry> &entries, QStringList *paths) const;
-    void beginDragExport(QVector<SftpDropEntry> entries, std::function<bool(const QStringList &)> done,
+    void beginDragExport(const QVector<SftpDropEntry> &entries, std::function<bool(const QStringList &)> done,
                          bool clipboardFallback = true);
-    [[nodiscard]] QStringList exportForDragBlocking(QVector<SftpDropEntry> entries);
+    [[nodiscard]] QStringList exportForDragBlocking(const QVector<SftpDropEntry> &entries);
     QCoro::Task<> enqueueExportDirectory(QString remoteDir, QString staging, std::shared_ptr<DragExport> batch);
     QCoro::Task<> exportDirectoryRecursive(QString remoteDir, QString staging, QSet<QString> visited,
                                            std::shared_ptr<DragExport> batch);
-    void maybeFinishDragExport(std::shared_ptr<DragExport> batch);
+    void maybeFinishDragExport(const std::shared_ptr<DragExport> &batch);
     // WebDAV URLs for a remote drag to the system file manager; empty when
     // the platform has no WebDAV-capable file manager integration.
     [[nodiscard]] QList<QUrl> davUrls(const QVector<SftpDropEntry> &entries) const;

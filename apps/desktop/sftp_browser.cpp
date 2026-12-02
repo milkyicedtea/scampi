@@ -238,12 +238,12 @@ protected:
             m_ready = true;
         }
         if (mimeType == QStringLiteral("text/plain")) {
-            return QVariant(m_paths.join(QLatin1Char('\n')).toUtf8());
+            return {m_paths.join(QLatin1Char('\n')).toUtf8()};
         }
         QMimeData urlsMime;
         QList<QUrl> urls;
         urls.reserve(m_paths.size());
-        for (const QString &path : m_paths) {
+        for (const QString &path : std::as_const(m_paths)) {
             urls.append(QUrl::fromLocalFile(path));
         }
         urlsMime.setUrls(urls);
@@ -287,7 +287,8 @@ QVector<SftpDropEntry> externalDropEntries(const QMimeData *mime) {
     if (mime == nullptr || !mime->hasUrls()) {
         return entries;
     }
-    for (const QUrl &url : mime->urls()) {
+    const QList<QUrl> urls = mime->urls();
+    for (const QUrl &url : urls) {
         if (!url.isLocalFile()) {
             continue;
         }
@@ -1614,21 +1615,22 @@ bool SftpBrowserWidget::lookupDragCache(const QVector<SftpDropEntry> &entries, Q
     if (m_session == nullptr) {
         return false;
     }
-    const QDateTime cutoff = QDateTime::currentDateTime().addSecs(-kDragCacheMinutes * 60);
-    for (const SftpDropEntry &entry : entries) {
-        if (entry.isSymlink && !followSymlinks()) {
-            continue;
+    const QDateTime cutoff = QDateTime::currentDateTime().addSecs(-qint64{kDragCacheMinutes} * 60);
+    const bool follow = followSymlinks();
+    return std::ranges::all_of(entries, [this, paths, &cutoff, follow](const SftpDropEntry &entry) {
+        if (entry.isSymlink && !follow) {
+            return true;
         }
         const QFileInfo cached(dragCachePath(m_session, entry.path));
         if (!cached.exists() || cached.lastModified() < cutoff) {
             return false;
         }
         paths->append(cached.absoluteFilePath());
-    }
-    return true;
+        return true;
+    });
 }
 
-void SftpBrowserWidget::beginDragExport(const QVector<SftpDropEntry> entries,
+void SftpBrowserWidget::beginDragExport(const QVector<SftpDropEntry> &entries,
                                         std::function<bool(const QStringList &)> done, const bool clipboardFallback) {
     if (m_session == nullptr || entries.isEmpty()) {
         done({});
@@ -1642,7 +1644,7 @@ void SftpBrowserWidget::beginDragExport(const QVector<SftpDropEntry> entries,
 
     const QDir root(dragCacheRoot());
     QDir().mkpath(root.absolutePath());
-    const QDateTime cutoff = QDateTime::currentDateTime().addSecs(-kDragCacheMinutes * 60);
+    const QDateTime cutoff = QDateTime::currentDateTime().addSecs(-qint64{kDragCacheMinutes} * 60);
     const QDateTime cleanupCutoff = QDateTime::currentDateTime().addDays(-kDragCacheCleanupDays);
     for (const QFileInfoList old = root.entryInfoList(QDir::Dirs | QDir::NoDotAndDotDot);
          const QFileInfo &entry : old) {
@@ -1710,7 +1712,7 @@ void SftpBrowserWidget::beginDragExport(const QVector<SftpDropEntry> entries,
     maybeFinishDragExport(batch);
 }
 
-QStringList SftpBrowserWidget::exportForDragBlocking(const QVector<SftpDropEntry> entries) {
+QStringList SftpBrowserWidget::exportForDragBlocking(const QVector<SftpDropEntry> &entries) {
     QStringList cached;
     if (lookupDragCache(entries, &cached)) {
         return cached;
@@ -1807,7 +1809,7 @@ QCoro::Task<> SftpBrowserWidget::exportDirectoryRecursive(const QString remoteDi
     }
 }
 
-void SftpBrowserWidget::maybeFinishDragExport(const std::shared_ptr<DragExport> batch) {
+void SftpBrowserWidget::maybeFinishDragExport(const std::shared_ptr<DragExport> &batch) {
     if (m_dragExport != batch || batch->building || batch->jobs > 0 || batch->listings > 0) {
         return;
     }
