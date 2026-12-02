@@ -196,6 +196,7 @@ private slots:
     void sideBarCollapseAndSelection();
     void dashboardDeduplicatesCardsAndWiresActions();
     void dashboardClickSurvivesRebuild();
+    void dashboardErrorCardShowsWholeMessage();
     void dashboardDoesNotRebuildOnSessionRefresh();
     void dashboardShowsNetworkChipsAndTailscaleAction();
     void sftpBrowserSupportsDragAndDrop();
@@ -601,6 +602,39 @@ void UiTests::dashboardClickSurvivesRebuild() {
 
     QTRY_COMPARE(activated.count(), 1);
     QCOMPARE(activated.at(0).at(0).toLongLong(), 1);
+}
+
+void UiTests::dashboardErrorCardShowsWholeMessage() {
+    Snapshot snapshot;
+    ConnectionRecord shortError = makeConnection(1, QStringLiteral("Desk"),
+                                                 QStringLiteral("rdp"));
+    shortError.lastError = QStringLiteral("xfreerdp: errore sconosciuto");
+    ConnectionRecord longError = makeConnection(2, QStringLiteral("Box"),
+                                                QStringLiteral("ssh"));
+    longError.lastError = QStringLiteral("connessione rifiutata ").repeated(8).trimmed();
+    snapshot.connections = {shortError, longError};
+
+    DashboardWidget dashboard;
+    dashboard.setSnapshot(snapshot);
+    QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+
+    QHash<qint64, QLabel *> errors;
+    for (QFrame *card : dashboard.findChildren<QFrame *>(QStringLiteral("connCard"))) {
+        errors.insert(card->property("connectionId").toLongLong(),
+                      card->findChild<QLabel *>(QStringLiteral("cardError")));
+    }
+    QVERIFY(errors.value(1) != nullptr);
+    QVERIFY(errors.value(2) != nullptr);
+
+    QLabel *shortLabel = errors.value(1);
+    QCOMPARE(shortLabel->text().replace(QLatin1Char('\n'), QLatin1Char(' ')),
+             shortError.lastError);
+    QCOMPARE(shortLabel->toolTip(), shortError.lastError);
+
+    QLabel *longLabel = errors.value(2);
+    QVERIFY(longLabel->text().count(QLatin1Char('\n')) <= 1);
+    QVERIFY(longLabel->text().endsWith(QChar(0x2026)));
+    QCOMPARE(longLabel->toolTip(), longError.lastError);
 }
 
 void UiTests::dashboardDoesNotRebuildOnSessionRefresh() {
