@@ -30,6 +30,10 @@ void installCrashReporter();
 // MainWindow::applyTheme; affects the environment inherited by the dialog.
 void setCrashReporterTheme(UiTheme theme);
 
+// Executable that starts a new Scampi: the AppImage file when running from one
+// (its mount disappears with the process that mounted it), otherwise this binary.
+QString relaunchExecutable();
+
 // Directory where this run's crash report is written
 // (`<GenericDataLocation>/Scampi/crashes`, matching the Rust core).
 QString crashReportDirectory();
