@@ -17,6 +17,7 @@
 #include <QPushButton>
 #include <QScreen>
 #include <QScrollArea>
+#include <QTextLayout>
 #include <QTimer>
 #include <QToolButton>
 #include <QVBoxLayout>
@@ -123,6 +124,34 @@ QString formatDuration(qint64 milliseconds) {
         return QStringLiteral("%1 h %2 min").arg(hours).arg(minutes, 2, 10, QLatin1Char('0'));
     }
     return QStringLiteral("%1 min").arg(minutes);
+}
+
+// Wraps `text` into at most `maxLines` lines of `width` px and elides the last
+// one; a plain QLabel inside a fixed-size card clips instead.
+QString elideToLines(const QString &text, const QFont &font, int width, int maxLines) {
+    QTextLayout layout(text, font);
+    QTextOption option;
+    option.setWrapMode(QTextOption::WrapAtWordBoundaryOrAnywhere);
+    layout.setTextOption(option);
+    QStringList lines;
+    int lastStart = 0;
+    int consumed = 0;
+    layout.beginLayout();
+    while (lines.size() < maxLines) {
+        QTextLine line = layout.createLine();
+        if (!line.isValid()) {
+            break;
+        }
+        line.setLineWidth(width);
+        lastStart = line.textStart();
+        consumed = lastStart + line.textLength();
+        lines.append(text.mid(lastStart, line.textLength()).trimmed());
+    }
+    layout.endLayout();
+    if (consumed < text.size() && !lines.isEmpty()) {
+        lines.last() = QFontMetrics(font).elidedText(text.mid(lastStart).trimmed(), Qt::ElideRight, width);
+    }
+    return lines.join(QLatin1Char('\n'));
 }
 
 // Chip of the "Stato rete" strip (Remmona `_make_chip`): single line, never
@@ -248,14 +277,14 @@ public:
                                 .arg(palette.overlay0));
         textColumn->addWidget(host);
 
-        if (!subtitle.isEmpty()) {
+        if (!subtitle.isEmpty() && !danger) {
             auto *sub = new QLabel(subtitle, this);
             m_subtitle = sub;
             sub->setStyleSheet(QStringLiteral("color: %1; font-family: 'JetBrains Mono'; "
                                               "font-size: 10px;")
                                    .arg(subtitleColor));
             textColumn->addWidget(sub);
-        } else if (!connection.username.isEmpty()) {
+        } else if (subtitle.isEmpty() && !connection.username.isEmpty()) {
             auto *user = new QLabel(connection.username, this);
             user->setStyleSheet(QStringLiteral("color: %1; font-family: 'JetBrains Mono'; "
                                                "font-size: 10px;")
@@ -307,6 +336,23 @@ public:
         right->addStretch();
         top->addLayout(right);
         outer->addLayout(top, 1);
+
+        // Errors get the full card width: the text column beside the avatar
+        // and chips fits only ~17 characters.
+        if (danger && !subtitle.isEmpty()) {
+            QFont errorFont(QStringLiteral("JetBrains Mono"));
+            errorFont.setPixelSize(10);
+            const QMargins margins = outer->contentsMargins();
+            const int errorWidth = width() - margins.left() - margins.right();
+            auto *error = new QLabel(elideToLines(subtitle.simplified(), errorFont, errorWidth, 2), this);
+            error->setObjectName(QStringLiteral("cardError"));
+            error->setTextFormat(Qt::PlainText);
+            error->setToolTip(subtitle);
+            error->setStyleSheet(QStringLiteral("color: %1; font-family: 'JetBrains Mono'; "
+                                                "font-size: 10px;")
+                                     .arg(subtitleColor));
+            outer->addWidget(error);
+        }
 
         if (!groupName.isEmpty()) {
             QFont groupFont(QStringLiteral("JetBrains Mono"));
