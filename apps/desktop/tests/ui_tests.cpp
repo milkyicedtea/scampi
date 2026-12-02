@@ -13,6 +13,7 @@
 #include <QEvent>
 #include <QFile>
 #include <QElapsedTimer>
+#include <QHostAddress>
 #include <QFileInfo>
 #include <QFontDatabase>
 #include <QFrame>
@@ -26,11 +27,13 @@
 #include <QMenuBar>
 #include <QPlainTextEdit>
 #include <QPointer>
+#include <QPromise>
 #include <QPushButton>
 #include <QRawFont>
 #include <QSet>
 #include <QSignalSpy>
 #include <QStatusBar>
+#include <QTcpSocket>
 #include <QTemporaryDir>
 #include <QTextEdit>
 #include <QTreeWidget>
@@ -48,6 +51,7 @@
 #include "connection_list.hpp"
 #include "dashboard.hpp"
 #include "sftp_browser.hpp"
+#include "sftp_dav_server.hpp"
 #include "terminal_scheme_dialog.hpp"
 #include "terminal_schemes.hpp"
 #include "terminal_tab.hpp"
@@ -139,6 +143,44 @@ QCoro::Task<> exerciseGroupMutations(const QString databasePath) {
     QCORO_VERIFY(!missing.value.result);
 }
 
+BridgeRequest<SftpListing> readyListing(const Result<SftpListing> &result) {
+    QPromise<Result<SftpListing>> promise;
+    promise.start();
+    promise.addResult(result);
+    promise.finish();
+    return BridgeRequest<SftpListing>(promise.future());
+}
+
+// Everything a client reads from `socket` so far, accumulated into `received`.
+const QByteArray &readInto(QTcpSocket &socket, QByteArray &received) {
+    received += socket.readAll();
+    return received;
+}
+
+// One request on a fresh connection; the answer up to the server's close.
+QByteArray davExchange(const quint16 port, const QByteArray &request) {
+    QTcpSocket socket;
+    socket.connectToHost(QHostAddress::LocalHost, port);
+    if (!socket.waitForConnected(3000)) {
+        return {};
+    }
+    socket.write(request);
+    QByteArray response;
+    QElapsedTimer timer;
+    timer.start();
+    while (socket.state() != QAbstractSocket::UnconnectedState && timer.elapsed() < 5000) {
+        QCoreApplication::processEvents(QEventLoop::AllEvents, 10);
+        readInto(socket, response);
+    }
+    return readInto(socket, response);
+}
+
+void appendFile(const QString &path, const QByteArray &data) {
+    QFile file(path);
+    QVERIFY(file.open(QIODevice::WriteOnly | QIODevice::Append));
+    file.write(data);
+}
+
 } // namespace
 
 class UiTests : public QObject {
@@ -158,6 +200,7 @@ private slots:
     void dashboardShowsNetworkChipsAndTailscaleAction();
     void sftpBrowserSupportsDragAndDrop();
     void sftpBrowserPanesFilterAndKeyboard();
+    void sftpDavServerStreamsAndCancels();
     void bitwardenDialogLoadsSavedSettings();
     void bitwardenDialogSyncDoesNotBlock();
     void menuAndStatusIconsLoad();
@@ -763,6 +806,166 @@ void UiTests::sftpBrowserPanesFilterAndKeyboard() {
     alpha->setSelected(true);
     QTest::keyClick(local, Qt::Key_Return);
     QCOMPARE(localPath->text(), QDir(home.filePath(QStringLiteral("alpha"))).absolutePath());
+}
+
+void UiTests::sftpDavServerStreamsAndCancels() {
+    QTemporaryDir staging;
+    QVERIFY(staging.isValid());
+    const auto record = [](const QString &name, const bool isDir, const bool isSymlink) {
+        SftpEntryRecord entry;
+        entry.name = name;
+        entry.path = QStringLiteral("/r/docs/") + name;
+        entry.size = isDir ? 0 : 5;
+        entry.isDir = isDir;
+        entry.isSymlink = isSymlink;
+        entry.permissions = isDir ? QStringLiteral("drwxr-xr-x") : QStringLiteral("-rwxr--r--");
+        entry.modified = 1700000000;
+        return entry;
+    };
+    // /r/docs holds a file, an empty folder and a link back to itself.
+    const SftpDavServer::Lister lister = [record](const QString &path) {
+        Result<SftpListing> result;
+        result.ok = true;
+        if (path == QStringLiteral("/r/docs") || path == QStringLiteral("/r/docs/loop")) {
+            result.value.path = QStringLiteral("/r/docs");
+            result.value.entries = {record(QStringLiteral("a b.txt"), false, false),
+                                    record(QStringLiteral("sub"), true, false),
+                                    record(QStringLiteral("loop"), false, true)};
+        } else if (path == QStringLiteral("/r/docs/sub")) {
+            result.value.path = path;
+        } else {
+            result.ok = false;
+            result.error = QStringLiteral("not a directory");
+        }
+        return readyListing(result);
+    };
+    std::shared_ptr<SftpDavDownload> current;
+    int downloads = 0;
+    int releases = 0;
+    const SftpDavServer::Downloader downloader = [&](const QString &remotePath) {
+        current = std::make_shared<SftpDavDownload>();
+        current->localPath = staging.filePath(QString::number(++downloads) + QFileInfo(remotePath).fileName());
+        current->release = [&releases] { ++releases; };
+        return current;
+    };
+
+    SftpDavServer server(lister, downloader);
+    QVERIFY(server.isListening());
+    SftpDavEntry docsRoot;
+    docsRoot.name = QStringLiteral("docs");
+    docsRoot.remotePath = QStringLiteral("/r/docs");
+    docsRoot.isDir = true;
+    SftpDavEntry fileRoot;
+    fileRoot.name = QStringLiteral("f.bin");
+    fileRoot.remotePath = QStringLiteral("/r/f.bin");
+    fileRoot.size = 10;
+    const QList<QUrl> urls = server.registerDrag({docsRoot, fileRoot}, true, QStringLiteral("webdav"));
+    QCOMPARE(urls.size(), 2);
+    QCOMPARE(urls.at(0).scheme(), QStringLiteral("webdav"));
+    QCOMPARE(urls.at(0).host(), QStringLiteral("127.0.0.1"));
+    const QByteArray docs = urls.at(0).path(QUrl::FullyEncoded).toLatin1();
+    const QByteArray file = urls.at(1).path(QUrl::FullyEncoded).toLatin1();
+    QVERIFY(docs.endsWith("/docs/"));
+    const quint16 port = server.port();
+
+    const QByteArray options = davExchange(port, "OPTIONS " + docs + " HTTP/1.1\r\nHost: x\r\n\r\n");
+    QVERIFY2(options.startsWith("HTTP/1.1 200") && options.contains("DAV: 1"), options.constData());
+
+    const QByteArray listing =
+        davExchange(port, "PROPFIND " + docs + " HTTP/1.1\r\nHost: x\r\nDepth: 1\r\nContent-Length: 0\r\n\r\n");
+    QVERIFY2(listing.startsWith("HTTP/1.1 207"), listing.constData());
+    QVERIFY2(listing.contains("<href>" + docs + "a%20b.txt</href>"), listing.constData());
+    QVERIFY(listing.contains("<href>" + docs + "sub/</href>"));
+    QVERIFY2(listing.contains("<href>" + docs + "loop/</href>"), "a followed link to a folder is a collection");
+    QVERIFY(listing.contains("<getcontentlength>5</getcontentlength>"));
+    QVERIFY(listing.contains("<executable>T</executable>"));
+
+    const QByteArray loop = davExchange(
+        port, "PROPFIND " + docs + "loop/ HTTP/1.1\r\nHost: x\r\nDepth: 1\r\nContent-Length: 0\r\n\r\n");
+    QVERIFY2(loop.startsWith("HTTP/1.1 207"), loop.constData());
+    QVERIFY2(loop.count("<response>") == 1, "a symlink cycle lists as an empty folder");
+
+    QVERIFY(davExchange(port, "DELETE " + file + " HTTP/1.1\r\nHost: x\r\n\r\n").startsWith("HTTP/1.1 405"));
+    QVERIFY(davExchange(port, "GET /nope/f.bin HTTP/1.1\r\nHost: x\r\n\r\n").startsWith("HTTP/1.1 404"));
+
+    const QByteArray get = "GET " + file + " HTTP/1.1\r\nHost: x\r\n\r\n";
+    const auto startGet = [&](QTcpSocket &client) {
+        current.reset();
+        client.connectToHost(QHostAddress::LocalHost, port);
+        if (!client.waitForConnected(3000)) {
+            return false;
+        }
+        client.write(get);
+        QElapsedTimer timer;
+        timer.start();
+        while (current == nullptr && timer.elapsed() < 5000) {
+            QCoreApplication::processEvents(QEventLoop::AllEvents, 10);
+        }
+        return current != nullptr;
+    };
+
+    // The file manager gives up mid-body: the transfer is released unfinished.
+    {
+        QTcpSocket client;
+        QVERIFY(startGet(client));
+        appendFile(current->localPath, "abcd");
+        current->total = 10;
+        current->notify();
+        QByteArray received;
+        QTRY_VERIFY(readInto(client, received).endsWith("\r\n\r\nabcd"));
+        QVERIFY2(received.contains("Content-Length: 10"), received.constData());
+        client.abort();
+        QTRY_COMPARE(releases, 1);
+        QVERIFY(!current->finished);
+    }
+
+    // Streamed while it grows, complete once the transfer ends.
+    {
+        QTcpSocket client;
+        QVERIFY(startGet(client));
+        appendFile(current->localPath, "01234");
+        current->total = 10;
+        current->notify();
+        QByteArray received;
+        QTRY_VERIFY(readInto(client, received).endsWith("01234"));
+        appendFile(current->localPath, "56789");
+        current->finished = true;
+        current->ok = true;
+        current->notify();
+        QTRY_COMPARE(client.state(), QAbstractSocket::UnconnectedState);
+        QVERIFY2(readInto(client, received).endsWith("\r\n\r\n0123456789"), received.constData());
+        QCOMPARE(releases, 2);
+    }
+
+    // A file shorter than announced never ends like a complete body.
+    {
+        QTcpSocket client;
+        QVERIFY(startGet(client));
+        appendFile(current->localPath, "0123");
+        current->total = 10;
+        current->finished = true;
+        current->ok = true;
+        current->notify();
+        QByteArray received;
+        QTRY_COMPARE(client.state(), QAbstractSocket::UnconnectedState);
+        readInto(client, received);
+        QVERIFY2(received.size() - received.indexOf("\r\n\r\n") - 4 < 10, received.constData());
+        QCOMPARE(releases, 3);
+    }
+
+    // Cancelled in Scampi: this response fails and the whole drag is gone.
+    {
+        QTcpSocket client;
+        QVERIFY(startGet(client));
+        current->finished = true;
+        current->userCancelled = true;
+        current->notify();
+        QByteArray received;
+        QTRY_COMPARE(client.state(), QAbstractSocket::UnconnectedState);
+        QVERIFY2(readInto(client, received).startsWith("HTTP/1.1 410"), received.constData());
+    }
+    QVERIFY(davExchange(port, "PROPFIND " + docs + " HTTP/1.1\r\nHost: x\r\nDepth: 0\r\nContent-Length: 0\r\n\r\n")
+                .startsWith("HTTP/1.1 410"));
 }
 
 void UiTests::bitwardenDialogLoadsSavedSettings() {

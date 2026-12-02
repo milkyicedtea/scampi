@@ -63,6 +63,8 @@ add_executable(scampi
     crash_reporter.hpp
     sftp_browser.cpp
     sftp_browser.hpp
+    sftp_dav_server.cpp
+    sftp_dav_server.hpp
     tunnel_dialog.cpp
     tunnel_dialog.hpp
     rdp_widget.cpp
@@ -171,6 +173,8 @@ if(BUILD_TESTING)
         rdp_widget.hpp
         sftp_browser.cpp
         sftp_browser.hpp
+        sftp_dav_server.cpp
+        sftp_dav_server.hpp
         tunnel_dialog.cpp
         tunnel_dialog.hpp
         connection_dialog.cpp
