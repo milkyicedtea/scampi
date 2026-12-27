@@ -22,7 +22,9 @@ Percorsi predefiniti:
 | Windows | `%LOCALAPPDATA%\Remmona\` | `%LOCALAPPDATA%\Remmona\` (impostazioni nel registry) |
 
 Su Linux vengono usate le directory minuscole `remmona` di prima di aprile 2026
-quando quelle con l'iniziale maiuscola non esistono.
+quando quelle con l'iniziale maiuscola non esistono. Le directory di Scampi
+`~/.local/share/Scampi` e `~/.config/Scampi` vengono rinominate in `scampi`
+minuscolo al primo avvio.
 
 ## Esegui la migrazione
 
@@ -44,8 +46,8 @@ L'output indica:
 scampi-cli migrate \
   --legacy-data-dir /backup/Remmona \
   --legacy-config-dir /backup/Remmona-config \
-  --target-data-dir ~/.local/share/Scampi \
-  --target-config-dir ~/.config/Scampi
+  --target-data-dir ~/.local/share/scampi \
+  --target-config-dir ~/.config/scampi
 ```
 
 Usa percorsi assoluti. Le directory di destinazione vengono create se mancanti.
@@ -59,7 +61,7 @@ scrivere qualunque cosa.
 
 Il `remmona.db` legacy viene aperto in sola lettura. Scampi ne scrive prima una
 copia consistente accanto a `scampi.db` (ad esempio
-`~/.local/share/Scampi/remmona.db.bak-20261109-183000`), poi importa:
+`~/.local/share/scampi/remmona.db.bak-20261109-183000`), poi importa:
 
 - gruppi, inclusi parent ID e colori
 - tag e collegamenti connessione-tag

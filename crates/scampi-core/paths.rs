@@ -1,8 +1,9 @@
 //! Cross-platform application paths.
 //!
-//! New Scampi data uses XDG/`APPDATA` under `Scampi`. Legacy Python paths use
-//! `Remmona` and are resolved separately so migration never assumes the two
-//! trees are the same.
+//! New Scampi data uses XDG/`APPDATA` under `scampi` on Unix and `Scampi` on
+//! Windows. Legacy Python paths use `Remmona` and are resolved separately so
+//! migration never assumes the two trees are the same. Existing Unix `Scampi`
+//! directories are renamed to `scampi` on first resolution.
 
 use std::ffi::OsString;
 use std::fs;
@@ -13,7 +14,10 @@ use serde::{Deserialize, Serialize};
 
 use crate::error::{CoreError, Result};
 
+#[cfg(windows)]
 pub const APP_DIR: &str = "Scampi";
+#[cfg(not(windows))]
+pub const APP_DIR: &str = "scampi";
 pub const LEGACY_APP_DIR: &str = "Remmona";
 pub const LEGACY_DB_FILE: &str = "remmona.db";
 pub const LEGACY_SETTINGS_FILE: &str = "Remmona.conf";
@@ -71,8 +75,8 @@ impl AppPaths {
         let config_base =
             absolute_var(&mut var, "XDG_CONFIG_HOME").unwrap_or_else(|| home.join(".config"));
         Ok(Self::with_legacy(
-            data_base.join(APP_DIR),
-            config_base.join(APP_DIR),
+            migrate_app_dir(&data_base)?,
+            migrate_app_dir(&config_base)?,
             legacy_dir(&data_base),
             legacy_dir(&config_base),
         ))
@@ -149,6 +153,30 @@ where
     }
     let path = PathBuf::from(value);
     path.is_absolute().then_some(path)
+}
+
+/// Current Unix app directory, renaming a pre-lowercase `Scampi` directory once.
+///
+/// Two processes may resolve paths at the same time; if the destination
+/// appeared first, the rename error is treated as success.
+#[cfg(not(windows))]
+fn migrate_app_dir(base: &Path) -> Result<PathBuf> {
+    let current = base.join(APP_DIR);
+    let old = base.join("Scampi");
+    if !current.exists() && old.is_dir() {
+        match fs::rename(&old, &current) {
+            Ok(()) => {}
+            Err(_) if current.exists() => {}
+            Err(error) => return Err(error.into()),
+        }
+    }
+    Ok(current)
+}
+
+/// On Windows the app directory has always been `Scampi`; no rename is needed.
+#[cfg(windows)]
+fn migrate_app_dir(base: &Path) -> Result<PathBuf> {
+    Ok(base.join(APP_DIR))
 }
 
 /// `Remmona`, or the lowercase `remmona` used before April 2026 when only that

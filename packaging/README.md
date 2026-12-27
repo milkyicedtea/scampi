@@ -112,5 +112,5 @@ scampi
 ```
 
 First run reads the Python Remmona data only through the explicit `scampi-cli
-migrate` command; the desktop app itself uses `~/.local/share/Scampi/scampi.db`.
+migrate` command; the desktop app itself uses `~/.local/share/scampi/scampi.db`.
 The installed CLI is `scampi-cli`; the GUI is `scampi`.

@@ -57,14 +57,16 @@ Long-lived Rust work runs outside the UI thread:
 
 | Purpose | Path |
 |---|---|
-| Database | `~/.local/share/Scampi/scampi.db` |
-| Settings | `~/.config/Scampi/config.toml` |
-| Logs | `~/.local/share/Scampi/logs/` |
-| Last session | `~/.config/Scampi/last_session.json` |
+| Database | `~/.local/share/scampi/scampi.db` |
+| Settings | `~/.config/scampi/config.toml` |
+| Logs | `~/.local/share/scampi/logs/` |
+| Last session | `~/.config/scampi/last_session.json` |
 | Legacy database | `~/.local/share/Remmona/remmona.db` |
 | Legacy QSettings | `~/.config/Remmona/Remmona.conf` |
 
-`XDG_DATA_HOME` and `XDG_CONFIG_HOME` are honoured when absolute.
+`XDG_DATA_HOME` and `XDG_CONFIG_HOME` are honoured when absolute. Existing
+`Scampi` data and config directories are renamed to lowercase `scampi` on first
+start.
 
 ### Windows
 
