@@ -8,8 +8,11 @@
 
 class QCheckBox;
 class QComboBox;
+class QDialogButtonBox;
+class QFormLayout;
 class QGroupBox;
 class QLineEdit;
+class QScrollArea;
 class QSpinBox;
 class QJsonArray;
 class QLabel;
@@ -36,6 +39,12 @@ private:
     void validateAndAccept();
     void browseKey();
     void showReviewMarks(const QJsonArray &marks);
+    void fitToScreen();
+
+    QScrollArea *m_scroll = nullptr;
+    QDialogButtonBox *m_buttons = nullptr;
+    QFormLayout *m_destForm = nullptr;
+    QFormLayout *m_credForm = nullptr;
 
     QComboBox *m_type = nullptr;
     QLineEdit *m_name = nullptr;

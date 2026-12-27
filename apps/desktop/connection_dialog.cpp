@@ -15,6 +15,9 @@
 #include <QLineEdit>
 #include <QMessageBox>
 #include <QPushButton>
+#include <QScreen>
+#include <QScrollArea>
+#include <QScrollBar>
 #include <QSpinBox>
 #include <QTextEdit>
 #include <QVBoxLayout>
@@ -47,13 +50,27 @@ ConnectionDialog::ConnectionDialog(const QVector<GroupRecord> &groups, const QVe
     m_savePassword->setChecked(!password.isEmpty());
     m_savePassphrase->setChecked(passphraseStored || !passphrase.isEmpty());
     updateVisibility();
+    fitToScreen();
 }
 
 void ConnectionDialog::setupUi(const QVector<GroupRecord> &groups, const QVector<ConnectionRecord> &connections,
                                qint64 editingId) {
-    auto *layout = new QVBoxLayout(this);
-    layout->setContentsMargins(16, 16, 16, 16);
+    auto *outer = new QVBoxLayout(this);
+    outer->setContentsMargins(16, 16, 16, 16);
+    outer->setSpacing(10);
+
+    // The form is taller than small screens: it scrolls instead of letting
+    // the layout squeeze every field below its size hint.
+    m_scroll = new QScrollArea(this);
+    m_scroll->setWidgetResizable(true);
+    m_scroll->setFrameShape(QFrame::NoFrame);
+    m_scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    auto *content = new QWidget(m_scroll);
+    auto *layout = new QVBoxLayout(content);
+    layout->setContentsMargins(0, 0, 4, 0);
     layout->setSpacing(10);
+    m_scroll->setWidget(content);
+    outer->addWidget(m_scroll, 1);
 
     m_review = new QLabel(this);
     m_review->setObjectName(QStringLiteral("reviewBanner"));
@@ -66,7 +83,8 @@ void ConnectionDialog::setupUi(const QVector<GroupRecord> &groups, const QVector
     layout->addWidget(m_review);
 
     auto *destination = new QGroupBox(QStringLiteral("Destinazione"), this);
-    auto *destForm = new QFormLayout(destination);
+    m_destForm = new QFormLayout(destination);
+    auto *destForm = m_destForm;
     m_type = new QComboBox(destination);
     m_type->addItem(QStringLiteral("SSH"), QStringLiteral("ssh"));
     m_type->addItem(QStringLiteral("RDP"), QStringLiteral("rdp"));
@@ -115,7 +133,8 @@ void ConnectionDialog::setupUi(const QVector<GroupRecord> &groups, const QVector
     layout->addWidget(destination);
 
     auto *credentials = new QGroupBox(QStringLiteral("Credenziali"), this);
-    auto *credForm = new QFormLayout(credentials);
+    m_credForm = new QFormLayout(credentials);
+    auto *credForm = m_credForm;
     m_username = new QLineEdit(credentials);
     m_username->setPlaceholderText(QStringLiteral("utente"));
     credForm->addRow(QStringLiteral("Utente *:"), m_username);
@@ -131,6 +150,7 @@ void ConnectionDialog::setupUi(const QVector<GroupRecord> &groups, const QVector
     m_passwordGroup = new QGroupBox(QStringLiteral("Password"), this);
     auto *passwordForm = new QFormLayout(m_passwordGroup);
     m_password = new QLineEdit(m_passwordGroup);
+    m_password->setObjectName(QStringLiteral("passwordEdit"));
     m_password->setEchoMode(QLineEdit::Password);
     m_password->setPlaceholderText(QStringLiteral("(vuota = chiedi alla connessione)"));
     passwordForm->addRow(QStringLiteral("Password:"), m_password);
@@ -217,10 +237,10 @@ void ConnectionDialog::setupUi(const QVector<GroupRecord> &groups, const QVector
     layout->addWidget(new QLabel(QStringLiteral("Descrizione:"), this));
     layout->addWidget(m_description);
 
-    auto *buttons = new QDialogButtonBox(QDialogButtonBox::Save | QDialogButtonBox::Cancel, this);
-    buttons->button(QDialogButtonBox::Save)->setText(QStringLiteral("Salva"));
-    buttons->button(QDialogButtonBox::Cancel)->setText(QStringLiteral("Annulla"));
-    layout->addWidget(buttons);
+    m_buttons = new QDialogButtonBox(QDialogButtonBox::Save | QDialogButtonBox::Cancel, this);
+    m_buttons->button(QDialogButtonBox::Save)->setText(QStringLiteral("Salva"));
+    m_buttons->button(QDialogButtonBox::Cancel)->setText(QStringLiteral("Annulla"));
+    outer->addWidget(m_buttons);
 
     connect(m_type, &QComboBox::currentIndexChanged, this, [this](int) { updateVisibility(); });
     connect(m_auth, &QComboBox::currentIndexChanged, this, [this](int) { updateVisibility(); });
@@ -229,8 +249,8 @@ void ConnectionDialog::setupUi(const QVector<GroupRecord> &groups, const QVector
         m_rdpWidth->setEnabled(!checked);
         m_rdpHeight->setEnabled(!checked);
     });
-    connect(buttons, &QDialogButtonBox::accepted, this, &ConnectionDialog::validateAndAccept);
-    connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
+    connect(m_buttons, &QDialogButtonBox::accepted, this, &ConnectionDialog::validateAndAccept);
+    connect(m_buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
 }
 
 void ConnectionDialog::populate(const QJsonObject &data) {
@@ -351,8 +371,8 @@ void ConnectionDialog::updateVisibility() {
         m_port->setValue(22);
     }
     m_rdpGroup->setVisible(rdp);
-    m_auth->setVisible(!rdp);
-    m_jumpHost->setVisible(!rdp);
+    m_credForm->setRowVisible(m_auth, !rdp);
+    m_destForm->setRowVisible(m_jumpHost, !rdp);
     bool password = false;
     bool key = false;
     bool agent = false;
@@ -368,9 +388,23 @@ void ConnectionDialog::updateVisibility() {
         agent = true;
         break;
     }
-    m_passwordGroup->setVisible(!rdp && password);
+    // RDP always authenticates with a password (auth_type is forced in data()).
+    m_passwordGroup->setVisible(rdp || password);
     m_keyGroup->setVisible(!rdp && key);
     m_agentGroup->setVisible(!rdp && agent);
+}
+
+void ConnectionDialog::fitToScreen() {
+    // QScrollArea caps its size hint at 24 text lines, so the height comes
+    // from the content itself, capped to the screen the dialog opens on.
+    const QWidget *anchor = parentWidget() != nullptr ? parentWidget() : this;
+    const int available = anchor->screen()->availableGeometry().height() * 9 / 10;
+    const QMargins margins = layout()->contentsMargins();
+    const int wanted = margins.top() + m_scroll->widget()->sizeHint().height() + layout()->spacing() +
+        m_buttons->sizeHint().height() + margins.bottom();
+    const int fitted = qMin(wanted, available);
+    const int scrollBar = wanted > fitted ? m_scroll->verticalScrollBar()->sizeHint().width() : 0;
+    resize(qMax(minimumWidth(), sizeHint().width() + scrollBar), fitted);
 }
 
 void ConnectionDialog::browseKey() {
