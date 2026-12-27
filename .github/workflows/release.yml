@@ -142,8 +142,12 @@ jobs:
           apt-get install -y ./dist/scampi-*.deb
           scampi-cli --help
 
+  appimage:
+    needs: verify
+    uses: ./.github/workflows/appimage.yml
+
   release:
-    needs: [tarball, arch, deb-install]
+    needs: [tarball, arch, deb-install, appimage]
     runs-on: ubuntu-latest
     permissions:
       contents: write

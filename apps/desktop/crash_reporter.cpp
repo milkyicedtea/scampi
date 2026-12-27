@@ -465,6 +465,19 @@ QString crashReportDirectory() {
 
 void setCrashReporterTheme(UiTheme theme) { qputenv("SCAMPI_CRASH_THEME", themeId(theme).toUtf8()); }
 
+QString relaunchExecutable() {
+    const QString path = QCoreApplication::applicationFilePath();
+    // APPIMAGE alone can be inherited from an unrelated AppImage (a terminal
+    // started from one); only this executable living under APPDIR proves it is ours.
+    const QString appDir = qEnvironmentVariable("APPDIR");
+    QString appImage = qEnvironmentVariable("APPIMAGE");
+    if (!appDir.isEmpty() && !appImage.isEmpty() && path.startsWith(appDir + QLatin1Char('/'))) {
+        return appImage;
+    }
+    const QString canonical = QFileInfo(path).canonicalFilePath();
+    return canonical.isEmpty() ? path : canonical;
+}
+
 void installCrashReporter() {
     if (g_installed) {
         return;
@@ -472,10 +485,7 @@ void installCrashReporter() {
     g_installed = true;
     g_showDialog = qEnvironmentVariableIntValue("SCAMPI_NO_CRASH_DIALOG") == 0 && !runningUnderDebugger();
 
-    QString executable = QFileInfo(QCoreApplication::applicationFilePath()).canonicalFilePath();
-    if (executable.isEmpty()) {
-        executable = QCoreApplication::applicationFilePath();
-    }
+    const QString executable = relaunchExecutable();
     assignBuffer(g_exePathBytes, g_exePathC, executable.toUtf8());
 
     const QString directory = crashReportDirectory();

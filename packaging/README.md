@@ -74,6 +74,37 @@ Build on the release you install on: library dependencies come from the build
 host. The package lands in `dist/`; `DEB_REVISION` sets the Debian revision
 (default `1`).
 
+## AppImage
+
+`scampi-<version>-x86_64.AppImage` runs on x86_64 distributions with glibc 2.28
+or newer (Debian 10, Ubuntu 20.04, RHEL 8 and later). It bundles Qt 6.8 with the
+xcb and Wayland platform plugins. glibc, libstdc++, OpenGL/EGL, X11, the Wayland
+client library, fontconfig and freetype come from the system.
+
+```bash
+chmod +x scampi-*-x86_64.AppImage
+./scampi-*-x86_64.AppImage
+ln -s "$PWD/scampi-<version>-x86_64.AppImage" ~/.local/bin/scampi-cli   # the CLI
+```
+
+Started through a link named `scampi-cli`, the AppImage runs the CLI. It
+carries GitHub release update information, so AppImageUpdate or Gear Lever can
+update it in place; a menu entry needs one of those or AppImageLauncher. The
+optional tools (`xfreerdp`, `tmux`, `bw`, `tailscale`) still come from the
+system.
+
+The build host's glibc is the floor, so it builds in an AlmaLinux 8 container
+(Docker works the same):
+
+```bash
+podman run --rm -v "$PWD":/src -v scampi-appimage-target:/src/target -w /src \
+    almalinux:8 bash -c 'packaging/appimage/deps.sh && packaging/appimage/build.sh'
+```
+
+The `target` volume keeps the container's Rust build out of the host's
+`target/`. The AppImage and its `.zsync` land in `dist/`; the build fails if a
+bundled binary needs a newer glibc or libstdc++ than AlmaLinux 8 provides.
+
 ## Run
 
 ```bash

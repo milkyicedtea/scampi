@@ -1,7 +1,7 @@
 #include "crash_dialog.hpp"
+#include "crash_reporter.hpp"
 
 #include <QClipboard>
-#include <QCoreApplication>
 #include <QDesktopServices>
 #include <QDir>
 #include <QFile>
@@ -131,7 +131,7 @@ void CrashDialog::copyReport() {
 }
 
 void CrashDialog::restartApplication() {
-    if (!QProcess::startDetached(QCoreApplication::applicationFilePath(), m_restartArgs, QDir::currentPath())) {
+    if (!QProcess::startDetached(relaunchExecutable(), m_restartArgs, QDir::currentPath())) {
         QMessageBox::warning(this, QStringLiteral("Riavvio"),
                              QStringLiteral("Impossibile riavviare Scampi. Avvialo manualmente."));
         return;

@@ -1,5 +1,6 @@
 #include <QtTest>
 
+#include <QAbstractSpinBox>
 #include <QCheckBox>
 #include <QDragEnterEvent>
 #include <QDragMoveEvent>
@@ -28,6 +29,7 @@
 #include <QPlainTextEdit>
 #include <QPointer>
 #include <QPromise>
+#include <QScreen>
 #include <QPushButton>
 #include <QRawFont>
 #include <QSet>
@@ -189,6 +191,7 @@ class UiTests : public QObject {
 private slots:
     void dialogRoundTripsSshData();
     void dialogRoundTripsRdpDataAndDefaults();
+    void dialogShowsRdpPasswordAndFitsScreen();
     void dialogShowsReviewMarks();
     void dialogTracksPassphraseSaveChoice();
     void passphraseDialogReturnsEnteredSecret();
@@ -308,6 +311,32 @@ void UiTests::dialogRoundTripsRdpDataAndDefaults() {
              QStringLiteral("password"));
     QVERIFY(defaultOutput.value(QStringLiteral("group")).isNull());
     QVERIFY(defaultOutput.value(QStringLiteral("jump_host_id")).isNull());
+}
+
+void UiTests::dialogShowsRdpPasswordAndFitsScreen() {
+    QJsonObject data;
+    data.insert(QStringLiteral("connection_type"), QStringLiteral("rdp"));
+    data.insert(QStringLiteral("name"), QStringLiteral("windows"));
+    data.insert(QStringLiteral("host"), QStringLiteral("win.example"));
+
+    ConnectionDialog dialog({}, {}, data, QStringLiteral("pw"), {}, 0);
+    auto *password = dialog.findChild<QLineEdit *>(QStringLiteral("passwordEdit"));
+    QVERIFY(password != nullptr);
+    QVERIFY(password->isVisibleTo(&dialog));
+    QCOMPARE(dialog.password(), QStringLiteral("pw"));
+    QVERIFY(dialog.savePassword());
+
+    // The RDP form is the tallest one: on a small screen it must scroll
+    // rather than squeeze the fields below their size hint.
+    dialog.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&dialog));
+    QVERIFY(dialog.height() <= dialog.screen()->availableGeometry().height());
+    for (QLineEdit *edit : dialog.findChildren<QLineEdit *>()) {
+        // Spin boxes size their inner editor themselves.
+        if (edit->isVisible() && qobject_cast<QAbstractSpinBox *>(edit->parentWidget()) == nullptr) {
+            QVERIFY2(edit->height() >= edit->sizeHint().height(), qPrintable(edit->placeholderText()));
+        }
+    }
 }
 
 void UiTests::dialogTracksPassphraseSaveChoice() {
