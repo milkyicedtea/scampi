@@ -11,6 +11,7 @@
 #include <QDir>
 #include <QDrag>
 #include <QDragMoveEvent>
+#include <QElapsedTimer>
 #include <QEventLoop>
 #include <QFile>
 #include <QFileInfo>
@@ -74,6 +75,17 @@ constexpr int kOpenCacheDays = 7;
 constexpr int kDragCacheMinutes = 30;
 constexpr int kDragCacheCleanupDays = 1;
 
+enum TransferColumn {
+    TransferDirection = 0,
+    TransferFile,
+    TransferProgress,
+    TransferSpeed,
+    TransferState,
+    TransferStarted,
+    TransferEnded,
+    TransferColumnCount,
+};
+
 // Owner, group, other read/write/execute, in `ls -l` order; bit i is octal 0400 >> i.
 constexpr std::array<QFileDevice::Permission, 9> kPermissionBits{
     QFileDevice::ReadOwner, QFileDevice::WriteOwner, QFileDevice::ExeOwner,
@@ -107,6 +119,13 @@ QString formatSize(const qint64 size) {
         return QStringLiteral("%1 MB").arg(size / 1024.0 / 1024.0, 0, 'f', 1);
     }
     return QStringLiteral("%1 GB").arg(size / 1024.0 / 1024.0 / 1024.0, 0, 'f', 1);
+}
+
+QString formatSpeed(const qint64 bytesPerSecond) {
+    if (bytesPerSecond <= 0) {
+        return QStringLiteral("—");
+    }
+    return formatSize(bytesPerSecond) + QStringLiteral("/s");
 }
 
 QString localPermissionString(const QFileInfo &info) {
@@ -666,11 +685,25 @@ struct SftpTransferJob {
     ScampiTransfer *transfer = nullptr;
     std::shared_ptr<BridgeRequest<TransferStatus>> request;
     QProgressBar *progress = nullptr;
+    QTableWidgetItem *speedItem = nullptr;
     QTableWidgetItem *statusItem = nullptr;
     QTableWidgetItem *startedItem = nullptr;
     QTableWidgetItem *endedItem = nullptr;
+    QElapsedTimer speedTimer;
     bool cancelled = false;
 };
+
+void updateTransferSpeed(const SftpTransferJob *job, const quint64 transferred) {
+    if (job->speedItem == nullptr || transferred == 0 || !job->speedTimer.isValid()) {
+        return;
+    }
+    const qint64 elapsed = job->speedTimer.elapsed();
+    if (elapsed <= 0) {
+        return;
+    }
+    const double rate = static_cast<double>(transferred) * 1000.0 / static_cast<double>(elapsed);
+    job->speedItem->setText(formatSpeed(static_cast<qint64>(rate)));
+}
 
 struct SftpBrowserWidget::DragExport {
     bool building = true;
@@ -824,12 +857,13 @@ void SftpBrowserWidget::setupUi(const QString &title) {
     m_mirrorSearch->setCheckable(true);
 
     auto *splitter = new QSplitter(Qt::Horizontal, this);
+    splitter->setObjectName(QStringLiteral("sftpPanesSplitter"));
     splitter->addWidget(buildPane(SftpPane::Local, splitter));
     splitter->addWidget(buildPane(SftpPane::Remote, splitter));
     splitter->setSizes({500, 500});
-    layout->addWidget(splitter, 1);
 
     m_transferPanel = new QWidget(this);
+    m_transferPanel->setObjectName(QStringLiteral("sftpTransferPanel"));
     auto *transferLayout = new QVBoxLayout(m_transferPanel);
     transferLayout->setContentsMargins(8, 4, 8, 4);
     transferLayout->setSpacing(4);
@@ -845,12 +879,13 @@ void SftpBrowserWidget::setupUi(const QString &title) {
     transferHeader->addWidget(m_cancelAll);
     transferLayout->addLayout(transferHeader);
 
-    m_transferTable = new QTableWidget(0, 6, m_transferPanel);
+    m_transferTable = new QTableWidget(0, TransferColumnCount, m_transferPanel);
     m_transferTable->setObjectName(QStringLiteral("sftpTransferTable"));
     m_transferTable->setHorizontalHeaderLabels({
         QStringLiteral("Direzione"),
         QStringLiteral("File"),
         QStringLiteral("Progresso"),
+        QStringLiteral("Velocità"),
         QStringLiteral("Stato"),
         QStringLiteral("Inizio"),
         QStringLiteral("Fine"),
@@ -860,16 +895,28 @@ void SftpBrowserWidget::setupUi(const QString &title) {
     m_transferTable->setEditTriggers(QAbstractItemView::NoEditTriggers);
     m_transferTable->verticalHeader()->setVisible(false);
     QHeaderView *transferHeaderView = m_transferTable->horizontalHeader();
-    transferHeaderView->setSectionResizeMode(0, QHeaderView::ResizeToContents);
-    transferHeaderView->setSectionResizeMode(3, QHeaderView::Stretch);
-    transferHeaderView->setSectionResizeMode(4, QHeaderView::ResizeToContents);
-    transferHeaderView->setSectionResizeMode(5, QHeaderView::ResizeToContents);
-    m_transferTable->setColumnWidth(1, 220);
-    m_transferTable->setColumnWidth(2, 170);
-    m_transferTable->setMaximumHeight(128);
+    transferHeaderView->setSectionResizeMode(QHeaderView::Interactive);
+    transferHeaderView->setStretchLastSection(false);
+    m_transferTable->setColumnWidth(TransferDirection, 90);
+    m_transferTable->setColumnWidth(TransferFile, 220);
+    m_transferTable->setColumnWidth(TransferProgress, 170);
+    m_transferTable->setColumnWidth(TransferSpeed, 90);
+    m_transferTable->setColumnWidth(TransferState, 140);
+    m_transferTable->setColumnWidth(TransferStarted, 80);
+    m_transferTable->setColumnWidth(TransferEnded, 80);
     transferLayout->addWidget(m_transferTable);
+
+    m_splitter = new QSplitter(Qt::Vertical, this);
+    m_splitter->setObjectName(QStringLiteral("sftpTransferSplitter"));
+    m_splitter->addWidget(splitter);
+    m_splitter->addWidget(m_transferPanel);
+    m_splitter->setStretchFactor(0, 1);
+    m_splitter->setStretchFactor(1, 0);
+    m_splitter->setCollapsible(0, false);
+    m_splitter->setCollapsible(1, false);
+    m_splitter->setSizes({500, 180});
     m_transferPanel->hide();
-    layout->addWidget(m_transferPanel);
+    layout->addWidget(m_splitter, 1);
 
     m_status = new QLabel(QStringLiteral("Pronto"), this);
     m_status->setStyleSheet(QStringLiteral("padding: 4px 8px;"));
@@ -2055,7 +2102,7 @@ SftpTransferJob *SftpBrowserWidget::enqueueTransfer(const bool upload, const QSt
     if (direction.isEmpty()) {
         direction = upload ? QStringLiteral("↑ Upload") : QStringLiteral("↓ Download");
     }
-    m_transferTable->setItem(job->row, 0, new QTableWidgetItem(direction));
+    m_transferTable->setItem(job->row, TransferDirection, new QTableWidgetItem(direction));
     const QString &publishPath = job->publishPath;
     auto *nameItem = new QTableWidgetItem(QFileInfo(publishPath.isEmpty() ? local : publishPath).fileName());
     QString displayLocal = options.destination;
@@ -2064,7 +2111,7 @@ SftpTransferJob *SftpBrowserWidget::enqueueTransfer(const bool upload, const QSt
     }
     nameItem->setToolTip(upload ? QStringLiteral("%1 → %2").arg(local, remote)
                                 : QStringLiteral("%1 → %2").arg(remote, displayLocal));
-    m_transferTable->setItem(job->row, 1, nameItem);
+    m_transferTable->setItem(job->row, TransferFile, nameItem);
     auto *progressCell = new QWidget(m_transferTable);
     auto *progressLayout = new QVBoxLayout(progressCell);
     progressLayout->setContentsMargins(0, 0, 0, 0);
@@ -2075,16 +2122,24 @@ SftpTransferJob *SftpBrowserWidget::enqueueTransfer(const bool upload, const QSt
     progressLayout->addStretch(1);
     progressLayout->addWidget(job->progress);
     progressLayout->addStretch(1);
-    m_transferTable->setCellWidget(job->row, 2, progressCell);
+    m_transferTable->setCellWidget(job->row, TransferProgress, progressCell);
+    job->speedItem = new QTableWidgetItem(formatSpeed(0));
+    m_transferTable->setItem(job->row, TransferSpeed, job->speedItem);
     job->statusItem = new QTableWidgetItem(QStringLiteral("In coda"));
-    m_transferTable->setItem(job->row, 3, job->statusItem);
+    m_transferTable->setItem(job->row, TransferState, job->statusItem);
     job->startedItem = new QTableWidgetItem;
-    m_transferTable->setItem(job->row, 4, job->startedItem);
+    m_transferTable->setItem(job->row, TransferStarted, job->startedItem);
     job->endedItem = new QTableWidgetItem;
-    m_transferTable->setItem(job->row, 5, job->endedItem);
+    m_transferTable->setItem(job->row, TransferEnded, job->endedItem);
     m_jobs.append(job);
     m_pending.append(job);
+    const bool wasVisible = m_transferPanel->isVisible();
     m_transferPanel->show();
+    if (!wasVisible && m_splitter->height() > 0) {
+        const int total = m_splitter->height();
+        const int panelHeight = std::min(180, total / 2);
+        m_splitter->setSizes({total - panelHeight, panelHeight});
+    }
     m_transferTable->scrollToBottom();
     updateQueueLabel();
     startNextTransfers();
@@ -2100,6 +2155,8 @@ void SftpBrowserWidget::startNextTransfers() {
         job->slot = nextFreeSlot();
         job->transfer = newSftpTransfer();
         job->statusItem->setText(QStringLiteral("Avvio…"));
+        job->speedItem->setText(formatSpeed(0));
+        job->speedTimer.start();
         stampTime(job->startedItem);
         m_active.append(job);
         // Enqueued on the shared runtime: opening the pool client happens
@@ -2159,6 +2216,7 @@ void SftpBrowserWidget::pollTransfers() {
         if (status.cancelled && !status.done) {
             job->statusItem->setText(QStringLiteral("Annullamento…"));
         }
+        updateTransferSpeed(job, status.transferred);
         if (job->onProgress != nullptr) {
             job->onProgress(status);
         }
@@ -2173,6 +2231,7 @@ void SftpBrowserWidget::finishTransfer(SftpTransferJob *job, const TransferStatu
         job->transfer = nullptr;
     }
     stampTime(job->endedItem);
+    updateTransferSpeed(job, status.transferred);
     const bool cancelled = status.cancelled || job->cancelled;
     bool ok = !cancelled && status.error.isEmpty();
     if (ok && !job->publishPath.isEmpty()) {

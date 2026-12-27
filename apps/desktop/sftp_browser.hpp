@@ -20,6 +20,7 @@ class QLineEdit;
 class QMenu;
 class QProgressBar;
 class QPushButton;
+class QSplitter;
 class QTableWidget;
 class QTableWidgetItem;
 class QTimer;
@@ -184,6 +185,7 @@ private:
     SftpPane m_activePane = SftpPane::Remote;
     QAction *m_mirrorSearch = nullptr;
     QLabel *m_status = nullptr;
+    QSplitter *m_splitter = nullptr;
     QWidget *m_transferPanel = nullptr;
     QTableWidget *m_transferTable = nullptr;
     QLabel *m_transferSummary = nullptr;

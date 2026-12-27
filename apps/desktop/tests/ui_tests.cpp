@@ -19,6 +19,7 @@
 #include <QFontDatabase>
 #include <QFrame>
 #include <QGraphicsEffect>
+#include <QHeaderView>
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QLabel>
@@ -34,7 +35,9 @@
 #include <QRawFont>
 #include <QSet>
 #include <QSignalSpy>
+#include <QSplitter>
 #include <QStatusBar>
+#include <QTableWidget>
 #include <QTcpSocket>
 #include <QTemporaryDir>
 #include <QTextEdit>
@@ -204,6 +207,7 @@ private slots:
     void dashboardShowsNetworkChipsAndTailscaleAction();
     void sftpBrowserSupportsDragAndDrop();
     void sftpBrowserPanesFilterAndKeyboard();
+    void sftpTransferPanelResizableAndColumns();
     void sftpDavServerStreamsAndCancels();
     void bitwardenDialogLoadsSavedSettings();
     void bitwardenDialogSyncDoesNotBlock();
@@ -869,6 +873,37 @@ void UiTests::sftpBrowserPanesFilterAndKeyboard() {
     alpha->setSelected(true);
     QTest::keyClick(local, Qt::Key_Return);
     QCOMPARE(localPath->text(), QDir(home.filePath(QStringLiteral("alpha"))).absolutePath());
+}
+
+void UiTests::sftpTransferPanelResizableAndColumns() {
+    SftpBrowserWidget browser(nullptr, QStringLiteral("Test"));
+    browser.resize(1000, 700);
+    browser.show();
+    QCoreApplication::processEvents();
+
+    auto *table = browser.findChild<QTableWidget *>(QStringLiteral("sftpTransferTable"));
+    QVERIFY(table != nullptr);
+    QCOMPARE(table->columnCount(), 7);
+    QCOMPARE(table->horizontalHeaderItem(3)->text(), QStringLiteral("Velocità"));
+    QHeaderView *header = table->horizontalHeader();
+    for (int column = 0; column < table->columnCount(); ++column) {
+        QCOMPARE(header->sectionResizeMode(column), QHeaderView::Interactive);
+    }
+    header->resizeSection(1, 333);
+    QCOMPARE(header->sectionSize(1), 333);
+    QVERIFY(table->maximumHeight() > 128);
+
+    auto *splitter = browser.findChild<QSplitter *>(QStringLiteral("sftpTransferSplitter"));
+    auto *panel = browser.findChild<QWidget *>(QStringLiteral("sftpTransferPanel"));
+    QVERIFY(splitter != nullptr);
+    QVERIFY(panel != nullptr);
+    QCOMPARE(splitter->orientation(), Qt::Vertical);
+    QCOMPARE(splitter->widget(1), panel);
+    panel->show();
+    QCoreApplication::processEvents();
+    splitter->setSizes({400, 220});
+    QCoreApplication::processEvents();
+    QVERIFY(panel->height() > 128);
 }
 
 void UiTests::sftpDavServerStreamsAndCancels() {
