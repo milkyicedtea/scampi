@@ -400,6 +400,7 @@ void TerminalWidget::start() {
     resizeTerminal();
     m_status = QStringLiteral("Connessione a %1…").arg(m_connection.host);
     m_lastError.clear();
+    m_failed = false;
     const SettingsRecord settings = loadSettings();
 
     const auto authJson = [](const ConnectionRecord &connection, const QString &password, const QString &passphrase) {
@@ -454,9 +455,8 @@ void TerminalWidget::start() {
     }
     m_ssh = sshConnect(config, &TerminalWidget::notifySession, this);
     if (m_ssh == nullptr) {
-        m_status = QStringLiteral("Impossibile avviare la sessione SSH.");
         m_running = false;
-        update();
+        markConnectionFailed(QStringLiteral("Impossibile avviare la sessione SSH."));
         return;
     }
     m_running = true;
@@ -468,6 +468,7 @@ void TerminalWidget::startShell(ScampiSsh *parent, const QString &directory) {
     resizeTerminal();
     m_status = QStringLiteral("Apertura terminale su %1…").arg(m_connection.host);
     m_lastError.clear();
+    m_failed = false;
     m_unreachableReported = false;
     if (m_ssh != nullptr) {
         scampi_ssh_free(m_ssh);
@@ -476,9 +477,8 @@ void TerminalWidget::startShell(ScampiSsh *parent, const QString &directory) {
     m_ssh = sshOpenShell(parent, m_terminalSize.width(), m_terminalSize.height(), directory,
                          &TerminalWidget::notifySession, this);
     if (m_ssh == nullptr) {
-        m_status = QStringLiteral("Impossibile aprire il terminale sulla sessione SSH.");
         m_running = false;
-        update();
+        markConnectionFailed(QStringLiteral("Impossibile aprire il terminale sulla sessione SSH."));
         return;
     }
     m_running = true;
@@ -499,6 +499,7 @@ void TerminalWidget::drainSession() {
 
     switch (static_cast<ScampiSshStatus>(scampi_ssh_status(m_ssh))) {
     case ScampiSshConnected: {
+        m_failed = false;
         if (!m_connected) {
             m_connected = true;
             m_sessionStartedAt = QDateTime::currentMSecsSinceEpoch();
@@ -553,6 +554,7 @@ void TerminalWidget::drainSession() {
                 return;
             }
         }
+        markConnectionFailed(error);
         emit connectionFailed(m_connection.id, error);
         emit sessionEnded(error);
         break;
@@ -706,10 +708,18 @@ void TerminalWidget::retryWithPassphrase(const QString &passphrase, const bool j
 
 void TerminalWidget::cancelPassphrasePrompt() {
     const QString error = m_lastError.isEmpty() ? m_status : m_lastError;
-    m_status = error;
-    update();
+    markConnectionFailed(error);
     emit connectionFailed(m_connection.id, error);
     emit sessionEnded(error);
+}
+
+void TerminalWidget::markConnectionFailed(const QString &error) {
+    m_lastError = error.isEmpty() ? QStringLiteral("Errore SSH") : error;
+    m_failed = true;
+    const QString prompt = m_childShell ? QStringLiteral("Premi Invio per chiudere")
+                                        : QStringLiteral("Premi R per riprovare o Invio per chiudere");
+    m_status = QStringLiteral("%1\n%2").arg(m_lastError, prompt);
+    update();
 }
 
 QString TerminalWidget::failedPassphraseKeyPath(const QString &error, bool *jumpHost) const {
@@ -790,8 +800,7 @@ QCoro::Task<> TerminalWidget::trustPendingHostKey() {
         co_return;
     }
     if (!trusted.ok || !trusted.value) {
-        m_status = QStringLiteral("Impossibile salvare la host key in known_hosts.");
-        update();
+        markConnectionFailed(QStringLiteral("Impossibile salvare la host key in known_hosts."));
         co_return;
     }
     if (m_ssh == session) {
@@ -1142,6 +1151,18 @@ void TerminalWidget::keyPressEvent(QKeyEvent *event) {
         pasteClipboard();
         event->accept();
         return;
+    }
+    if (m_failed && (modifiers & ~(Qt::ShiftModifier | Qt::KeypadModifier)) == Qt::NoModifier) {
+        if (event->key() == Qt::Key_Return || event->key() == Qt::Key_Enter) {
+            emit closeRequested();
+            event->accept();
+            return;
+        }
+        if (!m_childShell && event->key() == Qt::Key_R) {
+            start();
+            event->accept();
+            return;
+        }
     }
     if (m_ssh != nullptr && m_running) {
         if (const QByteArray bytes = encodeKey(event); !bytes.isEmpty()) {

@@ -52,6 +52,7 @@ public:
 
 signals:
     void sessionEnded(const QString &reason);
+    void closeRequested();
     void connectionStateChanged(bool connected);
     void connectionFailed(qint64 id, const QString &message);
     void connectionUnreachable(qint64 id);

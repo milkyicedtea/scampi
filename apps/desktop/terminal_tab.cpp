@@ -500,6 +500,7 @@ TerminalTab::TerminalTab(const ConnectionRecord &connection, const QString &pass
     connect(m_usersTimer, &QTimer::timeout, this, [this] { fetchUsers(); });
 
     connect(m_terminal, &TerminalWidget::sessionEnded, this, &TerminalTab::sessionEnded);
+    connect(m_terminal, &TerminalWidget::closeRequested, this, &TerminalTab::closeRequested);
     connect(m_terminal, &TerminalWidget::connectionFailed, this, &TerminalTab::connectionFailed);
     connect(m_terminal, &TerminalWidget::connectionUnreachable, this, &TerminalTab::connectionUnreachable);
     connect(m_terminal, &TerminalWidget::notification, this, &TerminalTab::notification);

@@ -58,6 +58,7 @@ public:
 
 signals:
     void sessionEnded(const QString &reason);
+    void closeRequested();
     void connectionStateChanged(bool connected);
     void connectionFailed(qint64 id, const QString &message);
     // Transport-level failure: the host did not answer (refused, timeout,
@@ -100,6 +101,7 @@ private:
     void refreshFrame();
     void resizeTerminal();
     bool maybeTrustHostKey(const QString &error);
+    void markConnectionFailed(const QString &error);
     QString failedPassphraseKeyPath(const QString &error, bool *jumpHost) const;
     [[nodiscard]] QSize terminalSize() const;
     QByteArray encodeKey(const QKeyEvent *event) const;
@@ -155,6 +157,7 @@ private:
     QString m_imePreedit;
     QString m_lastStatus;
     QString m_lastError;
+    bool m_failed = false;
     QTimer *m_cursorBlinkTimer = nullptr;
     QHash<quint64, QPixmap> m_glyphCache;
 };

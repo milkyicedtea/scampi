@@ -218,6 +218,7 @@ private slots:
     void mainWindowNetworkRefreshDoesNotBlock();
     void terminalStartsDisconnected();
     void terminalReportsUnreachableTransport();
+    void terminalFailureHintRetriesAndCloses();
     void terminalKeepsTabForTheShell();
     void toastSitsAboveStatusBarOnOneLine();
     void crashDialogShowsReportAndCopies();
@@ -1377,6 +1378,34 @@ void UiTests::terminalReportsUnreachableTransport() {
     QTRY_VERIFY_WITH_TIMEOUT(!failed.isEmpty(), 5000);
     QCOMPARE(unreachable.count(), 1);
     QCOMPARE(unreachable.first().first().toLongLong(), 44);
+}
+
+void UiTests::terminalFailureHintRetriesAndCloses() {
+    ConnectionRecord connection = makeConnection(45, QStringLiteral("refused"), QStringLiteral("ssh"));
+    connection.host = QStringLiteral("127.0.0.1");
+    connection.port = 1;
+    QWidget window;
+    auto *layout = new QVBoxLayout(&window);
+    auto *terminal = new TerminalWidget(connection, QStringLiteral("secret"), {}, {}, mochaPalette(), &window);
+    layout->addWidget(terminal);
+    window.resize(400, 300);
+    window.show();
+    window.activateWindow();
+    QVERIFY(QTest::qWaitForWindowExposed(&window));
+    terminal->setFocus();
+    QTRY_VERIFY(terminal->hasFocus());
+
+    QSignalSpy failed(terminal, &TerminalWidget::connectionFailed);
+    QSignalSpy closed(terminal, &TerminalWidget::closeRequested);
+    terminal->start();
+    QTRY_VERIFY_WITH_TIMEOUT(!failed.isEmpty(), 5000);
+
+    QTest::keyClick(terminal, Qt::Key_Return);
+    QCOMPARE(closed.count(), 1);
+
+    const int attempts = failed.count();
+    QTest::keyClick(terminal, Qt::Key_R);
+    QTRY_VERIFY_WITH_TIMEOUT(failed.count() > attempts, 5000);
 }
 
 void UiTests::terminalKeepsTabForTheShell() {

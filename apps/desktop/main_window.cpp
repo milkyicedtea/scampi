@@ -851,6 +851,12 @@ QCoro::Task<> MainWindow::rememberPassword(const qint64 id, const QString passwo
 void MainWindow::attachTerminalHandlers(TerminalTab *terminal, qint64 id) {
     connect(terminal, &TerminalTab::sessionEnded, this,
             [this](const QString &reason) { m_statusLabel->setText(reason); });
+    connect(terminal, &TerminalTab::closeRequested, this, [this, terminal] {
+        const int index = m_tabs->indexOf(terminal);
+        if (index >= 0) {
+            closeTab(index);
+        }
+    });
     connect(terminal, &TerminalTab::connectionFailed, this,
             [this](const qint64 failedId, const QString &message) { recordLastError(failedId, message); });
     connect(terminal, &TerminalTab::connectionUnreachable, this,
@@ -883,6 +889,12 @@ void MainWindow::attachTerminalHandlers(TerminalTab *terminal, qint64 id) {
 void MainWindow::attachChildTerminalHandlers(TerminalTab *terminal, const qint64 id) {
     connect(terminal, &TerminalTab::notification, this, [this](const QString &message, const bool error) {
         showToast(message, error ? ToastKind::Error : ToastKind::Info);
+    });
+    connect(terminal, &TerminalTab::closeRequested, this, [this, terminal] {
+        const int index = m_tabs->indexOf(terminal);
+        if (index >= 0) {
+            closeTab(index);
+        }
     });
     // A child shell failing says nothing about the connection: no last-error
     // badge, no host-key or passphrase flow.
