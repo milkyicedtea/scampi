@@ -13,7 +13,7 @@ dnf install -y dnf-plugins-core epel-release
 dnf config-manager --set-enabled powertools
 # Build tools, headers Qt's CMake packages look for, and the runtime libraries
 # of the Qt plugins that linuxdeploy bundles (xcb, Wayland).
-dnf install -y git curl gcc-toolset-14-gcc-c++ python3.11-pip pkgconf-pkg-config \
+dnf install -y git curl file gcc-toolset-14-gcc-c++ python3.11-pip pkgconf-pkg-config \
     dbus-devel mesa-libGL-devel mesa-libEGL-devel libxkbcommon-devel \
     libxkbcommon-x11 xcb-util-wm xcb-util-image xcb-util-keysyms \
     xcb-util-renderutil xcb-util-cursor libwayland-client libwayland-cursor \
