@@ -33,8 +33,9 @@ vengono rilevati a runtime.
 
 ## Primo avvio e migrazione
 
-Scampi usa directory dati e configurazione proprie (`Scampi`) e non modifica
-l'installazione Python Remmona.
+Scampi usa directory dati e configurazione proprie (`scampi`, oppure `Scampi` su
+Windows); le directory Linux `Scampi` esistenti vengono rinominate in `scampi`
+automaticamente al primo avvio. Non modifica l'installazione Python Remmona.
 
 Per importare database e impostazioni:
 
@@ -189,6 +190,8 @@ Comportamento supportato:
   Nerd Font, i separatori Powerline e i glifi Material Design funzionano subito
   grazie al fallback JetBrainsMono Nerd Font Mono incluso nell'app (nessun font
   da installare)
+- quando una connessione fallisce, l'errore mostra «Premi R per riprovare o Invio
+  per chiudere»: R riprova, Invio chiude la scheda
 
 Il motore terminale è nativo (`alacritty_terminal`), non un browser incorporato.
 
@@ -233,7 +236,8 @@ supporta:
   «↓ File manager» nella coda trasferimenti. Annullare la copia nel file manager
   ferma il download; annullare una riga «↓ File manager» ferma l'intera copia
   nel file manager
-- coda trasferimenti con progresso, orari di inizio/fine e annullamento
+- coda trasferimenti ridimensionabile con progresso, velocità, orari di
+  inizio/fine, colonne ridimensionabili e annullamento
 - upload da appunti
 - validazione del nome prima della richiesta al server
 
@@ -319,7 +323,7 @@ I log sono nella directory dati Scampi. I segreti non vengono mai registrati.
 
 Se Scampi si blocca, una seconda istanza mostra una finestra con il report e i
 pulsanti «Copia errore», «Riavvia Scampi» e «Apri cartella». I report restano in
-`<dati>/Scampi/crashes` (vengono conservati gli ultimi 20). Con un debugger
+`<dati>/scampi/crashes` (vengono conservati gli ultimi 20). Con un debugger
 collegato la finestra non compare, ma il report viene scritto comunque.
 
 All'avvio Scampi ripristina l'elenco delle sessioni SSH precedenti da

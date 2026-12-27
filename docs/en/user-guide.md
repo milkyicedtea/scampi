@@ -33,8 +33,9 @@ and `tailscale` tools are detected at runtime.
 
 ## First start and migration
 
-Scampi uses its own `Scampi` data and config directories. It does not modify the
-Python Remmona installation.
+Scampi uses its own `scampi` data and config directories (`Scampi` on Windows).
+Existing Linux `Scampi` directories are renamed to `scampi` automatically on
+first start. It does not modify the Python Remmona installation.
 
 To import the old database and settings:
 
@@ -191,6 +192,8 @@ Supported terminal behaviour includes:
   Powerline separators and Material Design glyphs render out of the box through
   the bundled JetBrainsMono Nerd Font Mono fallback (no font installation
   needed)
+- when a connection fails, the error shows «Premi R per riprovare o Invio per
+  chiudere»: press R to retry or Enter to close the tab
 
 The terminal engine is native (`alacritty_terminal`), not an embedded browser.
 
@@ -235,7 +238,8 @@ supports:
   progress while each file downloads as a «↓ File manager» row in the transfer
   queue. Cancelling the copy in the file manager stops the download; cancelling
   a «↓ File manager» row stops the whole copy in the file manager
-- a transfer queue with progress, start/end times, and cancellation
+- a resizable transfer queue with progress, speed, start/end times, and resizable
+  columns, plus cancellation
 - clipboard-paste upload
 - filename validation before the request reaches the server
 
@@ -322,7 +326,7 @@ Logs are written under the Scampi data directory. Secrets are never logged.
 
 If Scampi crashes, a second instance shows a window with the report and the
 “Copy error”, “Restart Scampi”, and “Open folder” actions. Reports stay in
-`<data>/Scampi/crashes` (the last 20 are kept). With a debugger attached the
+`<data>/scampi/crashes` (the last 20 are kept). With a debugger attached the
 window is suppressed, but the report is still written.
 
 On startup, Scampi restores the previous SSH session list from
