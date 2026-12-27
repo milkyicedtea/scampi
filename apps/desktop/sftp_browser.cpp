@@ -74,6 +74,9 @@ constexpr qreal kInactivePaneOpacity = 0.55;
 constexpr int kOpenCacheDays = 7;
 constexpr int kDragCacheMinutes = 30;
 constexpr int kDragCacheCleanupDays = 1;
+// Transfer progress wake-ups from the runtime would otherwise repaint the
+// queue on every 64 KiB chunk; coalesce them to a readable ~20 fps.
+constexpr int kTransferProgressIntervalMs = 50;
 
 enum TransferColumn {
     TransferDirection = 0,
@@ -905,6 +908,11 @@ void SftpBrowserWidget::setupUi(const QString &title) {
     m_transferTable->setColumnWidth(TransferStarted, 80);
     m_transferTable->setColumnWidth(TransferEnded, 80);
     transferLayout->addWidget(m_transferTable);
+
+    m_transferPollTimer = new QTimer(this);
+    m_transferPollTimer->setSingleShot(true);
+    m_transferPollTimer->setInterval(kTransferProgressIntervalMs);
+    connect(m_transferPollTimer, &QTimer::timeout, this, &SftpBrowserWidget::pollTransfers);
 
     m_splitter = new QSplitter(Qt::Vertical, this);
     m_splitter->setObjectName(QStringLiteral("sftpTransferSplitter"));
@@ -2172,7 +2180,13 @@ void SftpBrowserWidget::startNextTransfers() {
 
 void SftpBrowserWidget::notifyTransferProgress(void *ctx) {
     auto *widget = static_cast<SftpBrowserWidget *>(ctx);
-    QTimer::singleShot(0, widget, [widget] { widget->pollTransfers(); });
+    // Runtime thread: post to the GUI thread, then let one timer coalesce
+    // every wake-up until the next poll acknowledges the Rust pending flag.
+    QTimer::singleShot(0, widget, [widget] {
+        if (widget != nullptr && widget->m_transferPollTimer != nullptr && !widget->m_transferPollTimer->isActive()) {
+            widget->m_transferPollTimer->start();
+        }
+    });
 }
 
 QCoro::Task<> SftpBrowserWidget::runTransfer(SftpTransferJob *job) {

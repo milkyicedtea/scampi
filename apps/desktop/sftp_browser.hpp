@@ -186,6 +186,7 @@ private:
     QAction *m_mirrorSearch = nullptr;
     QLabel *m_status = nullptr;
     QSplitter *m_splitter = nullptr;
+    QTimer *m_transferPollTimer = nullptr;
     QWidget *m_transferPanel = nullptr;
     QTableWidget *m_transferTable = nullptr;
     QLabel *m_transferSummary = nullptr;
