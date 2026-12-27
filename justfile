@@ -1,6 +1,6 @@
 # Scampi developer tasks (Rust workspace + Qt desktop).
 #
-# `just` lists the recipes: fmt, lint, test, build, run, everything, loc,
+# `just` lists the recipes: fmt, lint, test, build, run, everything, bump, loc,
 # duplicates.
 
 set shell := ["bash", "-euo", "pipefail", "-c"]
@@ -55,6 +55,10 @@ run: build
 
 # Format, lint and test: the gate to run before committing.
 everything: fmt lint test
+
+# Set the release version in every pinned file: `just bump patch|minor|major|X.Y.Z`.
+bump level:
+    scripts/bump-version.sh {{quote(level)}}
 
 # Lines of code per file, Rust and C++.
 loc:
