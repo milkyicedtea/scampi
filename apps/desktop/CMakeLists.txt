@@ -61,8 +61,14 @@ add_executable(scampi
     crash_dialog.hpp
     crash_reporter.cpp
     crash_reporter.hpp
-    sftp_browser.cpp
-    sftp_browser.hpp
+    explorer_format.hpp
+    explorer_rsync.cpp
+    explorer_rsync.hpp
+    explorer_sftp.cpp
+    explorer_transfer.cpp
+    explorer_ui.cpp
+    explorer_widget.cpp
+    explorer_widget.hpp
     sftp_dav_server.cpp
     sftp_dav_server.hpp
     tunnel_dialog.cpp
@@ -171,8 +177,14 @@ if(BUILD_TESTING)
         key_manager_dialog.hpp
         rdp_widget.cpp
         rdp_widget.hpp
-        sftp_browser.cpp
-        sftp_browser.hpp
+        explorer_format.hpp
+        explorer_rsync.cpp
+        explorer_rsync.hpp
+        explorer_sftp.cpp
+        explorer_transfer.cpp
+        explorer_ui.cpp
+        explorer_widget.cpp
+        explorer_widget.hpp
         sftp_dav_server.cpp
         sftp_dav_server.hpp
         tunnel_dialog.cpp

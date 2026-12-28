@@ -383,6 +383,14 @@ bool TerminalWidget::isConnected() const { return m_connected; }
 
 ScampiSsh *TerminalWidget::sshHandle() const { return m_ssh; }
 
+const ConnectionRecord &TerminalWidget::connectionRecord() const { return m_connection; }
+
+const QString &TerminalWidget::password() const { return m_password; }
+
+const QString &TerminalWidget::passphrase() const { return m_passphrase; }
+
+const JumpHostRecord &TerminalWidget::jumpHost() const { return m_jump; }
+
 qint64 TerminalWidget::sessionStartedAt() const { return m_sessionStartedAt; }
 
 bool TerminalWidget::usesTmux() const { return m_ssh != nullptr && scampi_ssh_uses_tmux(m_ssh) != 0; }

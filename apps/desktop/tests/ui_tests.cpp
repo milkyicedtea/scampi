@@ -8,6 +8,7 @@
 #include <QIODevice>
 #include <QMimeData>
 #include <QClipboard>
+#include <QComboBox>
 #include <QCoreApplication>
 #include <QCoroTask>
 #include <QCoroTest>
@@ -55,7 +56,8 @@
 #include "passphrase_dialog.hpp"
 #include "connection_list.hpp"
 #include "dashboard.hpp"
-#include "sftp_browser.hpp"
+#include "explorer_rsync.hpp"
+#include "explorer_widget.hpp"
 #include "sftp_dav_server.hpp"
 #include "terminal_scheme_dialog.hpp"
 #include "terminal_schemes.hpp"
@@ -208,6 +210,7 @@ private slots:
     void sftpBrowserSupportsDragAndDrop();
     void sftpBrowserPanesFilterAndKeyboard();
     void sftpTransferPanelResizableAndColumns();
+    void explorerProtocolOptionsAndRsyncArgs();
     void sftpDavServerStreamsAndCancels();
     void bitwardenDialogLoadsSavedSettings();
     void bitwardenDialogSyncDoesNotBlock();
@@ -745,7 +748,7 @@ void UiTests::sftpBrowserSupportsDragAndDrop() {
     localFile.write("x");
     localFile.close();
 
-    SftpBrowserWidget browser(nullptr, QStringLiteral("Test"));
+    ExplorerWidget browser(nullptr, QStringLiteral("Test"));
     browser.resize(1000, 700);
     browser.show();
     QCoreApplication::processEvents();
@@ -810,7 +813,7 @@ void UiTests::sftpBrowserPanesFilterAndKeyboard() {
         QVERIFY(file.open(QIODevice::WriteOnly));
     }
 
-    SftpBrowserWidget browser(nullptr, QStringLiteral("Test"));
+    ExplorerWidget browser(nullptr, QStringLiteral("Test"));
     browser.resize(1000, 700);
     browser.show();
     QCoreApplication::processEvents();
@@ -877,7 +880,7 @@ void UiTests::sftpBrowserPanesFilterAndKeyboard() {
 }
 
 void UiTests::sftpTransferPanelResizableAndColumns() {
-    SftpBrowserWidget browser(nullptr, QStringLiteral("Test"));
+    ExplorerWidget browser(nullptr, QStringLiteral("Test"));
     browser.resize(1000, 700);
     browser.show();
     QCoreApplication::processEvents();
@@ -905,6 +908,80 @@ void UiTests::sftpTransferPanelResizableAndColumns() {
     splitter->setSizes({400, 220});
     QCoreApplication::processEvents();
     QVERIFY(panel->height() > 128);
+}
+
+void UiTests::explorerProtocolOptionsAndRsyncArgs() {
+    ExplorerWidget browser(nullptr, QStringLiteral("Test"));
+    browser.resize(1000, 700);
+    browser.show();
+    QCoreApplication::processEvents();
+
+    auto *protocol = browser.findChild<QComboBox *>(QStringLiteral("explorerProtocol"));
+    auto *sftpOptions = browser.findChild<QWidget *>(QStringLiteral("explorerSftpOptions"));
+    auto *rsyncOptions = browser.findChild<QWidget *>(QStringLiteral("explorerRsyncOptions"));
+    QVERIFY(protocol != nullptr);
+    QVERIFY(sftpOptions != nullptr);
+    QVERIFY(rsyncOptions != nullptr);
+    QCOMPARE(protocol->currentText(), QStringLiteral("SFTP"));
+    QVERIFY(!sftpOptions->isHidden());
+    QVERIFY(rsyncOptions->isHidden());
+
+    protocol->setCurrentIndex(1);
+    QCOMPARE(protocol->currentData().toInt(), static_cast<int>(ExplorerTransferProtocol::Rsync));
+    QVERIFY(sftpOptions->isHidden());
+    QVERIFY(!rsyncOptions->isHidden());
+
+    auto *archive = browser.findChild<QCheckBox *>(QStringLiteral("explorerRsyncArchive"));
+    auto *compress = browser.findChild<QCheckBox *>(QStringLiteral("explorerRsyncCompress"));
+    auto *removeExtras = browser.findChild<QCheckBox *>(QStringLiteral("explorerRsyncDelete"));
+    QVERIFY(archive != nullptr);
+    QVERIFY(compress != nullptr);
+    QVERIFY(removeExtras != nullptr);
+    archive->setChecked(false);
+    compress->setChecked(true);
+    removeExtras->setChecked(true);
+    QVERIFY(!archive->isChecked());
+    QVERIFY(compress->isChecked());
+    QVERIFY(removeExtras->isChecked());
+
+    protocol->setCurrentIndex(0);
+    QVERIFY(!sftpOptions->isHidden());
+    QVERIFY(rsyncOptions->isHidden());
+
+    ExplorerConnection connection;
+    connection.connection.host = QStringLiteral("example.org");
+    connection.connection.port = 2222;
+    connection.connection.username = QStringLiteral("alice");
+    connection.connection.authType = AuthType::Password;
+    connection.password = QStringLiteral("secret");
+    const QString ssh = explorerRsyncSshCommand(connection, QStringLiteral("askpass"));
+    QVERIFY(ssh.contains(QStringLiteral("-p 2222")));
+    QVERIFY(ssh.contains(QStringLiteral("-l 'alice'")));
+    QVERIFY(ssh.contains(QStringLiteral("StrictHostKeyChecking=accept-new")));
+    QVERIFY(!ssh.contains(QStringLiteral("BatchMode=yes")));
+
+    ExplorerRsyncOptions rsync;
+    rsync.archive = true;
+    rsync.compress = true;
+    rsync.deleteExtras = true;
+    const QStringList dirArgs =
+        explorerRsyncArguments(connection, true, true, QStringLiteral("/tmp/source"), QStringLiteral("/remote/dest"),
+                               rsync, false, ssh);
+    QVERIFY(dirArgs.contains(QStringLiteral("--archive")));
+    QVERIFY(dirArgs.contains(QStringLiteral("--compress")));
+    QVERIFY(dirArgs.contains(QStringLiteral("--delete")));
+    QVERIFY(dirArgs.contains(QStringLiteral("--links")));
+    QCOMPARE(dirArgs.at(dirArgs.size() - 2), QStringLiteral("/tmp/source/"));
+    QCOMPARE(dirArgs.last(), QStringLiteral("example.org:/remote/dest/"));
+
+    const QStringList fileArgs =
+        explorerRsyncArguments(connection, false, false, QStringLiteral("/tmp/dest"), QStringLiteral("/remote/file"),
+                               rsync, true, ssh);
+    QVERIFY(!fileArgs.contains(QStringLiteral("--delete")));
+    QVERIFY(fileArgs.contains(QStringLiteral("--copy-links")));
+    QCOMPARE(fileArgs.at(fileArgs.size() - 2), QStringLiteral("example.org:/remote/file"));
+    QCOMPARE(fileArgs.last(), QStringLiteral("/tmp/dest"));
+    QVERIFY(explorerRsyncAskpassScript().contains(QStringLiteral("SCAMPI_EXPLORER_PASSWORD")));
 }
 
 void UiTests::sftpDavServerStreamsAndCancels() {
@@ -1290,7 +1367,7 @@ void UiTests::mainWindowMenuActionsHaveIcons() {
         QStringLiteral("Nuovo gruppo"),
         QStringLiteral("Connetti"),
         QStringLiteral("Disconnetti"),
-        QStringLiteral("Apri browser SFTP"),
+        QStringLiteral("Apri Explorer"),
         QStringLiteral("Gestione tunnel"),
         QStringLiteral("Chiavi SSH…"),
         QStringLiteral("Mostra/nascondi barra laterale"),

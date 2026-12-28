@@ -47,6 +47,10 @@ public:
     void setTmuxRequested(bool requested);
     [[nodiscard]] bool tmuxRequested() const;
     [[nodiscard]] ScampiSsh *sshHandle() const;
+    [[nodiscard]] const ConnectionRecord &connectionRecord() const;
+    [[nodiscard]] const QString &password() const;
+    [[nodiscard]] const QString &passphrase() const;
+    [[nodiscard]] const JumpHostRecord &jumpHost() const;
     void setTerminalOptions(const TerminalOptions &options);
     void setTerminalFont(const QFont &font);
     void setColorSource(TerminalColorSource source, const QString &scheme = {});

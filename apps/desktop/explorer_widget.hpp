@@ -1,6 +1,8 @@
 #pragma once
 
 #include <QCoro/QCoroTask>
+#include <QByteArray>
+#include <QElapsedTimer>
 #include <QPointer>
 #include <QStringList>
 #include <QUrl>
@@ -13,11 +15,13 @@
 #include "theme.hpp"
 
 class QAction;
+class QCheckBox;
 class QComboBox;
 class QGraphicsOpacityEffect;
 class QLabel;
 class QLineEdit;
 class QMenu;
+class QProcess;
 class QProgressBar;
 class QPushButton;
 class QSplitter;
@@ -27,6 +31,35 @@ class QTimer;
 class QToolButton;
 class QTreeWidget;
 class QTreeWidgetItem;
+
+struct ExplorerConnection {
+    ConnectionRecord connection;
+    QString password;
+    QString passphrase;
+    JumpHostRecord jump;
+};
+
+enum class ExplorerTransferProtocol : quint8 {
+    Sftp,
+    Rsync,
+};
+
+struct ExplorerRsyncOptions {
+    bool archive = true;
+    bool compress = false;
+    bool deleteExtras = false;
+};
+
+enum TransferColumn {
+    TransferDirection = 0,
+    TransferFile,
+    TransferProgress,
+    TransferSpeed,
+    TransferState,
+    TransferStarted,
+    TransferEnded,
+    TransferColumnCount,
+};
 
 struct SftpDropEntry {
     QString path;
@@ -48,13 +81,51 @@ struct SftpTransferOptions {
     QString destination;
     // Reload both panes once the queue is idle.
     bool refreshPanes = true;
+    // Directory sync (trailing slash semantics for rsync; recursion for SFTP).
+    bool directory = false;
     std::function<void(const TransferStatus &)> onProgress;
     // `cancelled`: cancelled from the transfer table (or by the code that
     // started the job), not failed.
     std::function<void(bool ok, bool cancelled)> onFinished;
 };
 
-struct SftpTransferJob;
+struct SftpTransferJob {
+    quint64 id = 0;
+    bool upload = false;
+    bool openWhenDone = false;
+    bool refreshPanes = true;
+    bool directory = false;
+    bool followSymlinks = false;
+    ExplorerTransferProtocol protocol = ExplorerTransferProtocol::Sftp;
+    ExplorerRsyncOptions rsyncOptions;
+    QString local;
+    QString remote;
+    // Drag exports download to a .part path, then publish it here on success.
+    QString publishPath;
+    std::function<void(const TransferStatus &)> onProgress;
+    std::function<void(bool, bool)> onFinished;
+    int slot = -1;
+    int row = -1;
+    ScampiTransfer *transfer = nullptr;
+    std::shared_ptr<BridgeRequest<TransferStatus>> request;
+    QProcess *rsyncProcess = nullptr;
+    QByteArray rsyncStdout;
+    QByteArray rsyncStderr;
+    qint64 rsyncPercent = -1;
+    qint64 rsyncSpeed = 0;
+    qint64 rsyncBytes = 0;
+    QString rsyncError;
+    bool rsyncDone = false;
+    QProgressBar *progress = nullptr;
+    QTableWidgetItem *speedItem = nullptr;
+    QTableWidgetItem *statusItem = nullptr;
+    QTableWidgetItem *startedItem = nullptr;
+    QTableWidgetItem *endedItem = nullptr;
+    QElapsedTimer speedTimer;
+    bool cancelled = false;
+};
+
+void updateTransferSpeed(const SftpTransferJob *job, quint64 transferred);
 
 enum class SftpPane : quint8 {
     Local,
@@ -70,12 +141,13 @@ enum class SftpNewKind : quint8 {
 class SftpDavServer;
 struct SftpDavDownload;
 
-class SftpBrowserWidget : public QWidget {
+class ExplorerWidget : public QWidget {
     Q_OBJECT
 
 public:
-    SftpBrowserWidget(ScampiSsh *session, const QString &title, QWidget *parent = nullptr);
-    ~SftpBrowserWidget() override;
+    ExplorerWidget(ScampiSsh *session, const QString &title, QWidget *parent = nullptr,
+                   ExplorerConnection connection = {});
+    ~ExplorerWidget() override;
 
     [[nodiscard]] ScampiSsh *sshHandle() const;
     [[nodiscard]] QString currentRemotePath() const;
@@ -157,11 +229,28 @@ private:
     QCoro::Task<> downloadDirectoryRecursive(QString remoteDir, QString localDir, QSet<QString> visited);
     QCoro::Task<bool> ensureRemoteDirectory(QString path);
     [[nodiscard]] bool followSymlinks() const;
+    [[nodiscard]] ExplorerRsyncOptions rsyncOptions() const;
+    [[nodiscard]] ExplorerTransferProtocol transferProtocol() const;
+    void setTransferProtocol(ExplorerTransferProtocol protocol);
+    void updateProtocolOptions();
     SftpTransferJob *enqueueTransfer(bool upload, const QString &local, const QString &remote,
                                      SftpTransferOptions options = {});
     void startNextTransfers();
-    QCoro::Task<> runTransfer(SftpTransferJob *job);
+    // SFTP protocol engine (explorer_sftp.cpp).
+    void startSftpJob(SftpTransferJob *job);
+    QCoro::Task<> runSftpTransfer(SftpTransferJob *job);
+    static void pollSftpJob(SftpTransferJob *job);
+    void cancelSftpJob(SftpTransferJob *job);
+    // rsync protocol engine (explorer_rsync.cpp).
+    void startRsyncJob(SftpTransferJob *job);
+    static void pollRsyncJob(SftpTransferJob *job);
+    void handleRsyncOutput(SftpTransferJob *job);
+    void finishRsyncJob(SftpTransferJob *job, int exitCode, bool normalExit);
+    void cancelRsyncJob(SftpTransferJob *job);
+    void freeRsyncJob(SftpTransferJob *job);
+    [[nodiscard]] QString ensureRsyncAskpassScript();
     static void notifyTransferProgress(void *ctx);
+    void scheduleTransferPoll();
     void pollTransfers();
     void finishTransfer(SftpTransferJob *job, const TransferStatus &status);
     void notifyJobFinished(SftpTransferJob *job, bool ok);
@@ -177,6 +266,8 @@ private:
     void showError(const QString &message);
 
     ScampiSsh *m_session = nullptr;
+    ExplorerConnection m_connection;
+    ExplorerTransferProtocol m_protocol = ExplorerTransferProtocol::Sftp;
     PaneUi m_local;
     PaneUi m_remote;
     Palette m_palette = darkPalette();
@@ -190,8 +281,15 @@ private:
     QWidget *m_transferPanel = nullptr;
     QTableWidget *m_transferTable = nullptr;
     QLabel *m_transferSummary = nullptr;
+    QComboBox *m_protocolCombo = nullptr;
+    QWidget *m_sftpOptions = nullptr;
+    QWidget *m_rsyncOptions = nullptr;
+    QCheckBox *m_rsyncArchive = nullptr;
+    QCheckBox *m_rsyncCompress = nullptr;
+    QCheckBox *m_rsyncDelete = nullptr;
     QComboBox *m_policy = nullptr;
     QComboBox *m_symlinks = nullptr;
+    QString m_rsyncAskpassPath;
     QPushButton *m_cancelSelected = nullptr;
     QPushButton *m_cancelAll = nullptr;
     QVector<SftpTransferJob *> m_pending;

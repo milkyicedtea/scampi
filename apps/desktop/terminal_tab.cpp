@@ -549,6 +549,14 @@ bool TerminalTab::tmuxRequested() const { return m_terminal->tmuxRequested(); }
 
 ScampiSsh *TerminalTab::sshHandle() const { return m_terminal->sshHandle(); }
 
+ConnectionRecord TerminalTab::connectionRecord() const { return m_terminal->connectionRecord(); }
+
+QString TerminalTab::password() const { return m_terminal->password(); }
+
+QString TerminalTab::passphrase() const { return m_terminal->passphrase(); }
+
+JumpHostRecord TerminalTab::jumpHost() const { return m_terminal->jumpHost(); }
+
 bool TerminalTab::isChildShell() const { return m_childShell; }
 
 ScampiSsh *TerminalTab::parentSession() const { return m_parentSession; }
