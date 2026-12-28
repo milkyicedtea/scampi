@@ -33,8 +33,9 @@ and `tailscale` tools are detected at runtime.
 
 ## First start and migration
 
-Scampi uses its own `Scampi` data and config directories. It does not modify the
-Python Remmona installation.
+Scampi uses its own `scampi` data and config directories (`Scampi` on Windows).
+Existing Linux `Scampi` directories are renamed to `scampi` automatically on
+first start. It does not modify the Python Remmona installation.
 
 To import the old database and settings:
 
@@ -88,7 +89,7 @@ are not imported; the dialog lists them before importing.
 ## Connections
 
 The sidebar groups connections by group and shows reachability state. The
-toolbar and context menu provide new, edit, duplicate, pin, delete, SFTP, tunnel,
+toolbar and context menu provide new, edit, duplicate, pin, delete, Explorer, tunnel,
 and connection actions.
 
 Reachability badges:
@@ -114,7 +115,7 @@ Keyboard shortcuts:
 |---|---|
 | `Ctrl+Return` | Connect selected connection |
 | `Ctrl+D` | Disconnect/close current tab |
-| `Ctrl+F` | Open SFTP for selected connection |
+| `Ctrl+F` | Open Explorer for selected connection |
 | `Ctrl+B` | Show/hide sidebar |
 | `Ctrl+K` | Command palette |
 | `Ctrl+T` | Tunnel manager |
@@ -164,8 +165,8 @@ replaced. Resolve the change manually before reconnecting.
 
 Each SSH connection opens a terminal tab. Tabs show connection state and session
 statistics. Closing a terminal tab with its X only hides the terminal: while an
-SFTP browser uses the same session it stays alive, and it ends with the last
-SFTP tab. Ctrl+D ("Disconnetti") ends the session and closes its SFTP tabs.
+Explorer tab uses the same session it stays alive, and it ends with the last
+Explorer tab. Ctrl+D ("Disconnetti") ends the session and closes its Explorer tabs.
 
 Supported terminal behaviour includes:
 
@@ -177,7 +178,7 @@ Supported terminal behaviour includes:
   system clipboard via OSC 52. In copy-mode keys go to tmux: press `q`/Esc or
   scroll back to the bottom to type in the shell again. Hold Shift for a local
   selection of the visible screen
-- drag-and-drop upload to the current SFTP directory, with the configured size
+- drag-and-drop upload to the current remote Explorer directory, with the configured size
   and filename limits
 - tmux session creation and reconnect, on by default; turn it off with
   View > «Usa tmux per le sessioni SSH». The sidebar context menu of an SSH
@@ -191,17 +192,18 @@ Supported terminal behaviour includes:
   Powerline separators and Material Design glyphs render out of the box through
   the bundled JetBrainsMono Nerd Font Mono fallback (no font installation
   needed)
+- when a connection fails, the error shows «Premi R per riprovare o Invio per
+  chiudere»: press R to retry or Enter to close the tab
 
 The terminal engine is native (`alacritty_terminal`), not an embedded browser.
 
-## SFTP
+## Explorer
 
-Open SFTP from the sidebar, the Connection menu, or a connected SSH tab. When
+Open Explorer from the sidebar, the Connection menu, or a connected SSH tab. When
 the connection has no terminal session, Scampi opens one in the background for
-the browser and closes it together with the last SFTP tab for that session.
+Explorer and closes it together with the last Explorer tab for that session.
 Opening a terminal for the same connection reuses that background session —
-the shell already exists — instead of authenticating twice. The browser
-supports:
+the shell already exists — instead of authenticating twice. Explorer supports:
 
 - directory navigation; next to each path: parent directory (↰), refresh (⟳),
   **+ Nuovo** (folder, empty file, or symbolic link), search (🔍), and open in
@@ -219,7 +221,7 @@ supports:
   right-clicked file
 - search filters the current folder by name in the pane where you typed; the
   search button's menu enables «Ricerca speculare» to filter both panes with
-  the same text (remembered across restarts and applied to every SFTP tab).
+  the same text (remembered across restarts and applied to every Explorer tab).
   Escape closes the search
 - open in terminal: on the remote pane a new terminal tab starts in that folder
   on the same SSH connection (no new login); on the local pane it launches
@@ -235,16 +237,26 @@ supports:
   progress while each file downloads as a «↓ File manager» row in the transfer
   queue. Cancelling the copy in the file manager stops the download; cancelling
   a «↓ File manager» row stops the whole copy in the file manager
-- a transfer queue with progress, start/end times, and cancellation
+- a resizable transfer queue with progress, speed, start/end times, and
+  resizable columns that always fill the panel, plus cancellation
+- a toolbar protocol selector: **SFTP** uses the native SFTP bridge (with
+  serial or two-way parallel transfers); **rsync** runs the system `rsync` over
+  `ssh` for uploads and downloads, including one-shot directory syncs, with
+  options for archive (`-a`), compression (`-z`), and deleting extra remote
+  files during directory sync (`--delete`). rsync uses the connection's SSH
+  credentials; it requires `rsync` and `ssh` on the local `PATH`. Remote
+  browsing, rename, delete, permissions, and new-entry actions still use SFTP.
+  The symlink policy applies to both protocols.
 - clipboard-paste upload
 - filename validation before the request reaches the server
 
-Terminals opened from the SFTP browser share the connection: closing the
+Terminals opened from Explorer share the connection: closing the
 original terminal tab keeps the connection alive in the background while they
 are open; disconnecting it (Ctrl+D) ends them too.
 
-SFTP uses a separate channel on the authenticated SSH session. It does not
-block terminal input or output.
+Remote browsing and file management use SFTP on a separate channel of the
+authenticated SSH session and do not block terminal input or output. rsync
+transfers use the system `ssh` client and the connection's saved credentials.
 
 ## Tunnels
 
@@ -322,7 +334,7 @@ Logs are written under the Scampi data directory. Secrets are never logged.
 
 If Scampi crashes, a second instance shows a window with the report and the
 “Copy error”, “Restart Scampi”, and “Open folder” actions. Reports stay in
-`<data>/Scampi/crashes` (the last 20 are kept). With a debugger attached the
+`<data>/scampi/crashes` (the last 20 are kept). With a debugger attached the
 window is suppressed, but the report is still written.
 
 On startup, Scampi restores the previous SSH session list from

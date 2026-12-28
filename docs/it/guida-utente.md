@@ -33,8 +33,9 @@ vengono rilevati a runtime.
 
 ## Primo avvio e migrazione
 
-Scampi usa directory dati e configurazione proprie (`Scampi`) e non modifica
-l'installazione Python Remmona.
+Scampi usa directory dati e configurazione proprie (`scampi`, oppure `Scampi` su
+Windows); le directory Linux `Scampi` esistenti vengono rinominate in `scampi`
+automaticamente al primo avvio. Non modifica l'installazione Python Remmona.
 
 Per importare database e impostazioni:
 
@@ -86,7 +87,7 @@ vengono importati; il dialogo li elenca prima dell'importazione.
 
 La sidebar raggruppa le connessioni e mostra lo stato di raggiungibilità. Toolbar
 e menu contestuale permettono creazione, modifica, duplicazione, pin, eliminazione,
-SFTP, tunnel e connessione.
+Explorer, tunnel e connessione.
 
 Badge di raggiungibilità:
 
@@ -112,7 +113,7 @@ Scorciatoie da tastiera:
 |---|---|
 | `Ctrl+Return` | Connetti la connessione selezionata |
 | `Ctrl+D` | Disconnetti/chiudi la scheda corrente |
-| `Ctrl+F` | Apri SFTP per la connessione selezionata |
+| `Ctrl+F` | Apri Explorer per la connessione selezionata |
 | `Ctrl+B` | Mostra/nascondi barra laterale |
 | `Ctrl+K` | Command palette |
 | `Ctrl+T` | Gestione tunnel |
@@ -162,9 +163,9 @@ silenzio. Risolvi il cambio manualmente prima di riconnetterti.
 
 Ogni connessione SSH apre una scheda terminale. Le schede mostrano stato e
 statistiche della sessione. Chiudere una scheda terminale con la X nasconde solo
-il terminale: finché un browser SFTP usa la stessa sessione, questa resta attiva
-e termina con l'ultima scheda SFTP. Ctrl+D ("Disconnetti") termina la sessione e
-chiude le sue schede SFTP.
+il terminale: finché una scheda Explorer usa la stessa sessione, questa resta attiva
+e termina con l'ultima scheda Explorer. Ctrl+D ("Disconnetti") termina la sessione e
+chiude le sue schede Explorer.
 
 Comportamento supportato:
 
@@ -176,7 +177,7 @@ Comportamento supportato:
   appunti di sistema via OSC 52. In copy-mode i tasti vanno a tmux: premi
   `q`/Esc o torna in fondo con la rotella per scrivere di nuovo nella shell.
   Tieni premuto Shift per una selezione locale dello schermo visibile
-- upload drag-and-drop nella directory SFTP corrente, con limiti di dimensione
+- upload drag-and-drop nella directory remota corrente di Explorer, con limiti di dimensione
   e nome
 - creazione e riconnessione a sessioni tmux, attive di default; si disattivano
   da Vista > «Usa tmux per le sessioni SSH». Il menu contestuale di una
@@ -189,17 +190,18 @@ Comportamento supportato:
   Nerd Font, i separatori Powerline e i glifi Material Design funzionano subito
   grazie al fallback JetBrainsMono Nerd Font Mono incluso nell'app (nessun font
   da installare)
+- quando una connessione fallisce, l'errore mostra «Premi R per riprovare o Invio
+  per chiudere»: R riprova, Invio chiude la scheda
 
 Il motore terminale è nativo (`alacritty_terminal`), non un browser incorporato.
 
-## SFTP
+## Explorer
 
-Apri SFTP dalla sidebar, dal menu Connessione o da una scheda SSH connessa. Se
+Apri Explorer dalla sidebar, dal menu Connessione o da una scheda SSH connessa. Se
 la connessione non ha una sessione terminale, Scampi ne apre una in background
-per il browser e la chiude insieme all'ultima scheda SFTP di quella sessione.
+per Explorer e la chiude insieme all'ultima scheda Explorer di quella sessione.
 Aprendo un terminale per la stessa connessione viene riusata quella sessione in
-background — la shell esiste già — senza autenticarsi due volte. Il browser
-supporta:
+background — la shell esiste già — senza autenticarsi due volte. Explorer supporta:
 
 - navigazione directory; accanto a ogni percorso: cartella superiore (↰),
   aggiorna (⟳), **+ Nuovo** (cartella, file vuoto o collegamento simbolico),
@@ -218,7 +220,7 @@ supporta:
 - la ricerca filtra per nome la cartella corrente nel pannello in cui scrivi; dal
   menu del pulsante ricerca, «Ricerca speculare» applica lo stesso testo a
   entrambi i pannelli (la scelta viene salvata e vale per tutte le schede
-  SFTP). Esc chiude la ricerca
+  Explorer). Esc chiude la ricerca
 - apri nel terminale: nel pannello remoto apre una nuova scheda terminale in
   quella cartella sulla stessa connessione SSH (senza nuovo login); nel pannello
   locale avvia `$TERMINAL` o il primo emulatore di terminale comune trovato
@@ -233,16 +235,28 @@ supporta:
   «↓ File manager» nella coda trasferimenti. Annullare la copia nel file manager
   ferma il download; annullare una riga «↓ File manager» ferma l'intera copia
   nel file manager
-- coda trasferimenti con progresso, orari di inizio/fine e annullamento
+- coda trasferimenti ridimensionabile con progresso, velocità, orari di
+  inizio/fine, colonne ridimensionabili che riempiono sempre il pannello e
+  annullamento
+- selettore di protocollo nella toolbar: **SFTP** usa il bridge SFTP nativo
+  (trasferimenti seriali o due paralleli); **rsync** esegue il comando `rsync`
+  di sistema su `ssh` per upload e download, con sincronizzazione di intere
+  cartelle in un colpo solo e opzioni archivio (`-a`), compressione (`-z`) ed
+  eliminazione dei file extra durante la sincronizzazione delle cartelle
+  (`--delete`). rsync usa le credenziali SSH della connessione e richiede
+  `rsync` e `ssh` nel `PATH` locale. Navigazione remota, rinomina, elimina,
+  permessi e creazione voci usano comunque SFTP. La policy sui symlink vale
+  per entrambi i protocolli.
 - upload da appunti
 - validazione del nome prima della richiesta al server
 
-I terminali aperti dal browser SFTP condividono la connessione: chiudendo la
+I terminali aperti da Explorer condividono la connessione: chiudendo la
 scheda terminale originale la connessione resta attiva in background finché
 sono aperti; disconnettendola (Ctrl+D) terminano anche loro.
 
-SFTP usa un canale separato sulla sessione SSH autenticata e non blocca il
-terminale.
+Navigazione e gestione file remote usano SFTP su un canale separato della
+sessione SSH autenticata e non bloccano il terminale. I trasferimenti rsync
+usano il client `ssh` di sistema e le credenziali salvate della connessione.
 
 ## Tunnel
 
@@ -319,7 +333,7 @@ I log sono nella directory dati Scampi. I segreti non vengono mai registrati.
 
 Se Scampi si blocca, una seconda istanza mostra una finestra con il report e i
 pulsanti «Copia errore», «Riavvia Scampi» e «Apri cartella». I report restano in
-`<dati>/Scampi/crashes` (vengono conservati gli ultimi 20). Con un debugger
+`<dati>/scampi/crashes` (vengono conservati gli ultimi 20). Con un debugger
 collegato la finestra non compare, ma il report viene scritto comunque.
 
 All'avvio Scampi ripristina l'elenco delle sessioni SSH precedenti da

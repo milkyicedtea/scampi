@@ -9,7 +9,7 @@
 #include "key_manager_dialog.hpp"
 #include "passphrase_dialog.hpp"
 #include "rdp_widget.hpp"
-#include "sftp_browser.hpp"
+#include "explorer_widget.hpp"
 #include "terminal_scheme_dialog.hpp"
 #include "terminal_schemes.hpp"
 #include "terminal_tab.hpp"
@@ -444,7 +444,7 @@ void MainWindow::setupUi() {
                                  QStringLiteral("Ctrl+K — Cerca connessioni\n"
                                                 "Ctrl+Return — Connetti\n"
                                                 "Ctrl+D — Disconnetti\n"
-                                                "Ctrl+F — Browser SFTP\n"
+                                                "Ctrl+F — Explorer\n"
                                                 "Ctrl+B — Barra laterale\n"
                                                 "Ctrl+N — Nuova connessione\n"
                                                 "Ctrl+Shift+N — Nuovo gruppo\n"
@@ -504,12 +504,12 @@ void MainWindow::setupMenus() {
     disconnectAction->setShortcut(QStringLiteral("Ctrl+D"));
     connect(disconnectAction, &QAction::triggered, this, &MainWindow::disconnectCurrent);
     connectionMenu->addSeparator();
-    QAction *sftp = connectionMenu->addAction(QStringLiteral("Apri browser &SFTP"));
+    QAction *sftp = connectionMenu->addAction(QStringLiteral("Apri &Explorer"));
     sftp->setShortcut(QStringLiteral("Ctrl+F"));
     connect(sftp, &QAction::triggered, this, [this] {
         const qint64 id = m_sidebar->selectedConnectionId();
         if (id < 0) {
-            showToast(QStringLiteral("Seleziona una connessione per aprire SFTP."), ToastKind::Error);
+            showToast(QStringLiteral("Seleziona una connessione per aprire Explorer."), ToastKind::Error);
             return;
         }
         openSftp(id);
@@ -851,6 +851,12 @@ QCoro::Task<> MainWindow::rememberPassword(const qint64 id, const QString passwo
 void MainWindow::attachTerminalHandlers(TerminalTab *terminal, qint64 id) {
     connect(terminal, &TerminalTab::sessionEnded, this,
             [this](const QString &reason) { m_statusLabel->setText(reason); });
+    connect(terminal, &TerminalTab::closeRequested, this, [this, terminal] {
+        const int index = m_tabs->indexOf(terminal);
+        if (index >= 0) {
+            closeTab(index);
+        }
+    });
     connect(terminal, &TerminalTab::connectionFailed, this,
             [this](const qint64 failedId, const QString &message) { recordLastError(failedId, message); });
     connect(terminal, &TerminalTab::connectionUnreachable, this,
@@ -883,6 +889,12 @@ void MainWindow::attachTerminalHandlers(TerminalTab *terminal, qint64 id) {
 void MainWindow::attachChildTerminalHandlers(TerminalTab *terminal, const qint64 id) {
     connect(terminal, &TerminalTab::notification, this, [this](const QString &message, const bool error) {
         showToast(message, error ? ToastKind::Error : ToastKind::Info);
+    });
+    connect(terminal, &TerminalTab::closeRequested, this, [this, terminal] {
+        const int index = m_tabs->indexOf(terminal);
+        if (index >= 0) {
+            closeTab(index);
+        }
     });
     // A child shell failing says nothing about the connection: no last-error
     // badge, no host-key or passphrase flow.
@@ -1077,7 +1089,7 @@ void MainWindow::closeTab(const int index) {
         closedConnection = terminal->connectionId();
         ownerSession = terminal->parentSession();
         endSessionDependents(terminal->sshHandle());
-    } else if (const auto *browser = qobject_cast<SftpBrowserWidget *>(widget)) {
+    } else if (const auto *browser = qobject_cast<ExplorerWidget *>(widget)) {
         ownerSession = browser->sshHandle();
     } else if (auto *rdp = qobject_cast<RDPWidget *>(widget)) {
         QObject::disconnect(rdp, nullptr, this, nullptr);
@@ -1541,26 +1553,32 @@ QCoro::Task<> MainWindow::exportJsonFile() {
     showToast(QStringLiteral("Esportato in %1.").arg(path));
 }
 
-void MainWindow::showSftpTab(ScampiSsh *session, const QString &name) {
+void MainWindow::showSftpTab(ScampiSsh *session, const QString &name, const TerminalTab *owner) {
     if (session == nullptr) {
         return;
     }
-    const QString title = QStringLiteral("SFTP: %1").arg(name);
-    auto *browser = new SftpBrowserWidget(session, title, m_tabs);
+    ExplorerConnection connection;
+    if (owner != nullptr) {
+        connection.connection = owner->connectionRecord();
+        connection.password = owner->password();
+        connection.passphrase = owner->passphrase();
+        connection.jump = owner->jumpHost();
+    }
+    const QString title = QStringLiteral("Explorer: %1").arg(name);
+    auto *browser = new ExplorerWidget(session, title, m_tabs, connection);
     browser->applyPalette(m_palette);
     browser->setMirrorSearch(m_settings.sftpMirrorSearch);
-    connect(browser, &SftpBrowserWidget::statusMessage, this, [this](const QString &message, const bool error) {
+    connect(browser, &ExplorerWidget::statusMessage, this, [this](const QString &message, const bool error) {
         showToast(message, error ? ToastKind::Error : ToastKind::Info);
     });
-    connect(browser, &SftpBrowserWidget::remoteTerminalRequested, this,
+    connect(browser, &ExplorerWidget::remoteTerminalRequested, this,
             [this, browser](const QString &remotePath) { openRemoteTerminal(browser->sshHandle(), remotePath); });
-    connect(browser, &SftpBrowserWidget::mirrorSearchChanged, this, [this, browser](const bool enabled) {
+    connect(browser, &ExplorerWidget::mirrorSearchChanged, this, [this, browser](const bool enabled) {
         m_settings.sftpMirrorSearch = enabled;
         persistSettings(QJsonObject{{QStringLiteral("sftp_mirror_search"), enabled}});
         // A setting, not per-tab state: keep every open browser in sync.
         for (int i = 1; i < m_tabs->count(); ++i) {
-            if (auto *other = qobject_cast<SftpBrowserWidget *>(m_tabs->widget(i));
-                other != nullptr && other != browser) {
+            if (auto *other = qobject_cast<ExplorerWidget *>(m_tabs->widget(i)); other != nullptr && other != browser) {
                 other->setMirrorSearch(enabled);
             }
         }
@@ -1639,7 +1657,7 @@ bool MainWindow::hasSessionDependents(const ScampiSsh *session) const {
         return false;
     }
     for (int i = 1; i < m_tabs->count(); ++i) {
-        if (const auto *browser = qobject_cast<SftpBrowserWidget *>(m_tabs->widget(i));
+        if (const auto *browser = qobject_cast<ExplorerWidget *>(m_tabs->widget(i));
             browser != nullptr && browser->sshHandle() == session) {
             return true;
         }
@@ -1708,7 +1726,7 @@ void MainWindow::attachSftpSessionHandlers(TerminalTab *terminal, qint64 id, con
                 markConnectionReachability(id, Reachability::Reachable);
                 m_sidebar->setConnectionStatus(id, true);
                 if (openBrowserOnConnect) {
-                    showSftpTab(terminal->sshHandle(), name);
+                    showSftpTab(terminal->sshHandle(), name, terminal);
                 }
                 syncDashboardReachability();
                 refreshDashboardSessions();
@@ -1736,7 +1754,7 @@ QCoro::Task<> MainWindow::openSftp(const qint64 id) {
     const ConnectionRecord connection = *found;
     const QString name = connection.name;
     if (connection.connectionType.compare(QStringLiteral("rdp"), Qt::CaseInsensitive) == 0) {
-        showToast(QStringLiteral("SFTP non è disponibile per le connessioni RDP."), ToastKind::Error);
+        showToast(QStringLiteral("Explorer non è disponibile per le connessioni RDP."), ToastKind::Error);
         co_return;
     }
 
@@ -1746,18 +1764,18 @@ QCoro::Task<> MainWindow::openSftp(const qint64 id) {
         if (const auto *terminal = qobject_cast<TerminalTab *>(m_tabs->widget(i)); terminal != nullptr &&
             !terminal->isChildShell() && terminal->connectionId() == id && terminal->sshHandle() != nullptr &&
             terminal->isConnected()) {
-            showSftpTab(terminal->sshHandle(), name);
+            showSftpTab(terminal->sshHandle(), name, terminal);
             co_return;
         }
     }
     for (const TerminalTab *terminal : std::as_const(m_sftpOnlySessions)) {
         if (terminal->connectionId() == id && terminal->sshHandle() != nullptr && terminal->isConnected()) {
-            showSftpTab(terminal->sshHandle(), name);
+            showSftpTab(terminal->sshHandle(), name, terminal);
             co_return;
         }
     }
     if (m_sftpConnecting.contains(id) || m_openingConnections.contains(id)) {
-        showToast(QStringLiteral("Connessione SFTP a '%1' in corso…").arg(name), ToastKind::Info);
+        showToast(QStringLiteral("Connessione Explorer a '%1' in corso…").arg(name), ToastKind::Info);
         co_return;
     }
 
@@ -1776,7 +1794,7 @@ QCoro::Task<> MainWindow::openSftp(const qint64 id) {
     m_sftpConnecting.insert(id, terminal);
     terminal->setTerminalOptions(terminalOptions(m_settings));
     attachSftpSessionHandlers(terminal, id, name, true);
-    m_statusLabel->setText(QStringLiteral("Connessione SFTP a %1…").arg(connection.host));
+    m_statusLabel->setText(QStringLiteral("Connessione Explorer a %1…").arg(connection.host));
     terminal->start();
 }
 
@@ -2046,7 +2064,7 @@ void MainWindow::endSessionDependents(const ScampiSsh *session) const {
             // The child's shell ends with the connection; its tab stays like
             // any ended session, but must not keep the freed handle.
             terminal->detachParentSession();
-        } else if (const auto *browser = qobject_cast<SftpBrowserWidget *>(widget);
+        } else if (const auto *browser = qobject_cast<ExplorerWidget *>(widget);
                    browser != nullptr && browser->sshHandle() == session) {
             m_tabs->removeTab(i);
             delete browser;
@@ -2192,7 +2210,7 @@ void MainWindow::applyTheme() {
     for (int i = 0; i < m_tabs->count(); ++i) {
         if (auto *tab = qobject_cast<TerminalTab *>(m_tabs->widget(i))) {
             tab->applyPalette(m_palette);
-        } else if (auto *browser = qobject_cast<SftpBrowserWidget *>(m_tabs->widget(i))) {
+        } else if (auto *browser = qobject_cast<ExplorerWidget *>(m_tabs->widget(i))) {
             browser->applyPalette(m_palette);
         }
     }

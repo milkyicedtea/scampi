@@ -986,7 +986,7 @@ void ConnectionListWidget::showContextMenu(const QPoint &position) {
                     [this, id, tmux] { emit connectionActivatedWithTmux(id, tmux); });
         }
         QAction *sftpAction = menu.addAction(themedIcon(QStringLiteral("folder"), m_palette.subtext0, 15),
-                                             QStringLiteral("Apri browser SFTP"));
+                                             QStringLiteral("Apri Explorer"));
         connect(sftpAction, &QAction::triggered, this, [this, id] { emit sftpRequested(id); });
         QAction *editAction =
             menu.addAction(themedIcon(QStringLiteral("pencil"), m_palette.subtext0, 15), QStringLiteral("Modifica"));

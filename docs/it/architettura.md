@@ -58,14 +58,17 @@ Il lavoro Rust di lunga durata non blocca il thread UI:
 
 | Scopo | Percorso |
 |---|---|
-| Database | `~/.local/share/Scampi/scampi.db` |
-| Impostazioni | `~/.config/Scampi/config.toml` |
-| Log | `~/.local/share/Scampi/logs/` |
-| Ultima sessione | `~/.config/Scampi/last_session.json` |
+| Database | `~/.local/share/scampi/scampi.db` |
+| Impostazioni | `~/.config/scampi/config.toml` |
+| Log | `~/.local/share/scampi/logs/` |
+| Ultima sessione | `~/.config/scampi/last_session.json` |
+| Cache di Explorer | `~/.cache/scampi/` |
 | Database legacy | `~/.local/share/Remmona/remmona.db` |
 | QSettings legacy | `~/.config/Remmona/Remmona.conf` |
 
-`XDG_DATA_HOME` e `XDG_CONFIG_HOME` vengono usati se assoluti.
+`XDG_DATA_HOME` e `XDG_CONFIG_HOME` vengono usati se assoluti. Le directory
+dati e config `Scampi` esistenti vengono rinominate in `scampi` minuscolo al
+primo avvio.
 
 ### Windows
 

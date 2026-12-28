@@ -37,6 +37,10 @@ public:
     void setTmuxRequested(bool requested) const;
     [[nodiscard]] bool tmuxRequested() const;
     [[nodiscard]] ScampiSsh *sshHandle() const;
+    [[nodiscard]] ConnectionRecord connectionRecord() const;
+    [[nodiscard]] QString password() const;
+    [[nodiscard]] QString passphrase() const;
+    [[nodiscard]] JumpHostRecord jumpHost() const;
     // True for tabs started with startShell().
     [[nodiscard]] bool isChildShell() const;
     // Handle of the connection a child shell runs on; null for regular tabs
@@ -52,6 +56,7 @@ public:
 
 signals:
     void sessionEnded(const QString &reason);
+    void closeRequested();
     void connectionStateChanged(bool connected);
     void connectionFailed(qint64 id, const QString &message);
     void connectionUnreachable(qint64 id);

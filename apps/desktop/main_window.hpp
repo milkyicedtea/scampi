@@ -99,7 +99,7 @@ private:
     // SFTP browsers and live child terminals keep a session's owner alive.
     bool hasSessionDependents(const ScampiSsh *session) const;
     bool demoteTerminalToSftp(TerminalTab *terminal);
-    void showSftpTab(ScampiSsh *session, const QString &name);
+    void showSftpTab(ScampiSsh *session, const QString &name, const TerminalTab *owner);
     void openRemoteTerminal(ScampiSsh *session, const QString &remotePath);
     void closeSftpOnlySession(TerminalTab *terminal);
     void closeUnusedSftpOwner(ScampiSsh *session);

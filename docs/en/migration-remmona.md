@@ -22,7 +22,9 @@ The default locations are:
 | Windows | `%LOCALAPPDATA%\Remmona\` | `%LOCALAPPDATA%\Remmona\` (settings in the registry) |
 
 On Linux, the lowercase `remmona` directories used before April 2026 are picked
-up when the capitalised ones do not exist.
+up when the capitalised ones do not exist. Scampi's own `~/.local/share/Scampi`
+and `~/.config/Scampi` directories are renamed to lowercase `scampi` on first
+start.
 
 ## Run the migration
 
@@ -44,8 +46,8 @@ Default output includes:
 scampi-cli migrate \
   --legacy-data-dir /backup/Remmona \
   --legacy-config-dir /backup/Remmona-config \
-  --target-data-dir ~/.local/share/Scampi \
-  --target-config-dir ~/.config/Scampi
+  --target-data-dir ~/.local/share/scampi \
+  --target-config-dir ~/.config/scampi
 ```
 
 Use absolute paths. The target directories are created if missing. Nothing is
@@ -58,7 +60,7 @@ or non-Remmona database is rejected before anything is written.
 
 The legacy `remmona.db` is opened read-only. Scampi first writes a consistent
 copy of it next to `scampi.db` (for example
-`~/.local/share/Scampi/remmona.db.bak-20261109-183000`). It then imports:
+`~/.local/share/scampi/remmona.db.bak-20261109-183000`). It then imports:
 
 - groups, including parent IDs and colors
 - tags and connection-tag links

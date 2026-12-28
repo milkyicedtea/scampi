@@ -6,6 +6,7 @@
         <file alias="icons/copy.svg">../../assets/icons/copy.svg</file>
         <file alias="icons/corner-left-up.svg">../../assets/icons/corner-left-up.svg</file>
         <file alias="icons/download.svg">../../assets/icons/download.svg</file>
+        <file alias="icons/ellipsis-vertical.svg">../../assets/icons/ellipsis-vertical.svg</file>
         <file alias="icons/external-link.svg">../../assets/icons/external-link.svg</file>
         <file alias="icons/file-plus.svg">../../assets/icons/file-plus.svg</file>
         <file alias="icons/folder-plus.svg">../../assets/icons/folder-plus.svg</file>

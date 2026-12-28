@@ -1,6 +1,7 @@
 #include <QtTest>
 
 #include <QAbstractSpinBox>
+#include <QAction>
 #include <QCheckBox>
 #include <QDragEnterEvent>
 #include <QDragMoveEvent>
@@ -8,6 +9,7 @@
 #include <QIODevice>
 #include <QMimeData>
 #include <QClipboard>
+#include <QComboBox>
 #include <QCoreApplication>
 #include <QCoroTask>
 #include <QCoroTest>
@@ -19,6 +21,7 @@
 #include <QFontDatabase>
 #include <QFrame>
 #include <QGraphicsEffect>
+#include <QHeaderView>
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QLabel>
@@ -34,7 +37,9 @@
 #include <QRawFont>
 #include <QSet>
 #include <QSignalSpy>
+#include <QSplitter>
 #include <QStatusBar>
+#include <QTableWidget>
 #include <QTcpSocket>
 #include <QTemporaryDir>
 #include <QTextEdit>
@@ -52,7 +57,9 @@
 #include "passphrase_dialog.hpp"
 #include "connection_list.hpp"
 #include "dashboard.hpp"
-#include "sftp_browser.hpp"
+#include "explorer_format.hpp"
+#include "explorer_rsync.hpp"
+#include "explorer_widget.hpp"
 #include "sftp_dav_server.hpp"
 #include "terminal_scheme_dialog.hpp"
 #include "terminal_schemes.hpp"
@@ -204,6 +211,13 @@ private slots:
     void dashboardShowsNetworkChipsAndTailscaleAction();
     void sftpBrowserSupportsDragAndDrop();
     void sftpBrowserPanesFilterAndKeyboard();
+    void sftpTransferPanelResizableAndColumns();
+    void sftpTransferColumnsFillWidth();
+    void explorerProtocolOptionsAndRsyncArgs();
+    void explorerRsyncProgressFormats_data();
+    void explorerRsyncProgressFormats();
+    void explorerRsyncProgressStream();
+    void explorerCacheDirectoryIsLowercase();
     void sftpDavServerStreamsAndCancels();
     void bitwardenDialogLoadsSavedSettings();
     void bitwardenDialogSyncDoesNotBlock();
@@ -214,6 +228,7 @@ private slots:
     void mainWindowNetworkRefreshDoesNotBlock();
     void terminalStartsDisconnected();
     void terminalReportsUnreachableTransport();
+    void terminalFailureHintRetriesAndCloses();
     void terminalKeepsTabForTheShell();
     void toastSitsAboveStatusBarOnOneLine();
     void crashDialogShowsReportAndCopies();
@@ -740,7 +755,7 @@ void UiTests::sftpBrowserSupportsDragAndDrop() {
     localFile.write("x");
     localFile.close();
 
-    SftpBrowserWidget browser(nullptr, QStringLiteral("Test"));
+    ExplorerWidget browser(nullptr, QStringLiteral("Test"));
     browser.resize(1000, 700);
     browser.show();
     QCoreApplication::processEvents();
@@ -805,7 +820,7 @@ void UiTests::sftpBrowserPanesFilterAndKeyboard() {
         QVERIFY(file.open(QIODevice::WriteOnly));
     }
 
-    SftpBrowserWidget browser(nullptr, QStringLiteral("Test"));
+    ExplorerWidget browser(nullptr, QStringLiteral("Test"));
     browser.resize(1000, 700);
     browser.show();
     QCoreApplication::processEvents();
@@ -869,6 +884,271 @@ void UiTests::sftpBrowserPanesFilterAndKeyboard() {
     alpha->setSelected(true);
     QTest::keyClick(local, Qt::Key_Return);
     QCOMPARE(localPath->text(), QDir(home.filePath(QStringLiteral("alpha"))).absolutePath());
+}
+
+void UiTests::sftpTransferPanelResizableAndColumns() {
+    ExplorerWidget browser(nullptr, QStringLiteral("Test"));
+    browser.resize(1000, 700);
+    browser.show();
+    QCoreApplication::processEvents();
+
+    auto *table = browser.findChild<QTableWidget *>(QStringLiteral("sftpTransferTable"));
+    QVERIFY(table != nullptr);
+    QCOMPARE(table->columnCount(), 7);
+    QCOMPARE(table->horizontalHeaderItem(3)->text(), QStringLiteral("Velocità"));
+    QHeaderView *header = table->horizontalHeader();
+    for (int column = 0; column < table->columnCount(); ++column) {
+        QCOMPARE(header->sectionResizeMode(column), QHeaderView::Interactive);
+    }
+    QVERIFY(table->maximumHeight() > 128);
+
+    auto *splitter = browser.findChild<QSplitter *>(QStringLiteral("sftpTransferSplitter"));
+    auto *panel = browser.findChild<QWidget *>(QStringLiteral("sftpTransferPanel"));
+    QVERIFY(splitter != nullptr);
+    QVERIFY(panel != nullptr);
+    QCOMPARE(splitter->orientation(), Qt::Vertical);
+    QCOMPARE(splitter->widget(1), panel);
+    panel->show();
+    QCoreApplication::processEvents();
+    splitter->setSizes({400, 220});
+    QCoreApplication::processEvents();
+    QVERIFY(panel->height() > 128);
+}
+
+void UiTests::sftpTransferColumnsFillWidth() {
+    ExplorerWidget browser(nullptr, QStringLiteral("Test"));
+    browser.resize(1000, 700);
+    browser.show();
+    auto *table = browser.findChild<QTableWidget *>(QStringLiteral("sftpTransferTable"));
+    auto *panel = browser.findChild<QWidget *>(QStringLiteral("sftpTransferPanel"));
+    QVERIFY(table != nullptr);
+    QVERIFY(panel != nullptr);
+    panel->show();
+    QCoreApplication::processEvents();
+    QHeaderView *header = table->horizontalHeader();
+    const int last = table->columnCount() - 1;
+
+    for (const int width : {1000, 1920, 777, 2560, 1000}) {
+        browser.resize(width, 700);
+        QCoreApplication::processEvents();
+        QCOMPARE(header->length(), table->viewport()->width());
+        QVERIFY(qAbs(header->sectionSize(TransferFile) - table->viewport()->width() * 0.25) <= 2);
+    }
+
+    // The vertical scroll bar takes its width from the columns.
+    const int withoutScrollBar = table->viewport()->width();
+    table->setRowCount(50);
+    QTRY_VERIFY(table->viewport()->width() < withoutScrollBar);
+    QCOMPARE(header->length(), table->viewport()->width());
+    table->setRowCount(0);
+    QTRY_COMPARE(table->viewport()->width(), withoutScrollBar);
+    QCOMPARE(header->length(), withoutScrollBar);
+
+    // Columns to the right absorb a resize; the ones to the left stay put.
+    const int direction = header->sectionSize(TransferDirection);
+    header->resizeSection(TransferFile, 333);
+    QCOMPARE(header->sectionSize(TransferFile), 333);
+    QCOMPARE(header->sectionSize(TransferDirection), direction);
+    QCOMPARE(header->length(), table->viewport()->width());
+
+    // The chosen proportion survives a window resize and back.
+    browser.resize(1920, 700);
+    QCoreApplication::processEvents();
+    QVERIFY(header->sectionSize(TransferFile) > 600);
+    QCOMPARE(header->length(), table->viewport()->width());
+    browser.resize(1000, 700);
+    QCoreApplication::processEvents();
+    QVERIFY(qAbs(header->sectionSize(TransferFile) - 333) <= 1);
+
+    // An oversized drag stops at the others' minimum, and undoing it restores them.
+    const int state = header->sectionSize(TransferState);
+    header->resizeSection(TransferFile, 5000);
+    QCOMPARE(header->length(), table->viewport()->width());
+    QCOMPARE(header->sectionSize(last), header->minimumSectionSize());
+    header->resizeSection(TransferFile, 333);
+    QVERIFY(qAbs(header->sectionSize(TransferState) - state) <= 2);
+
+    // The last column has nothing to its right, so it keeps filling the edge.
+    header->resizeSection(last, 400);
+    QCOMPARE(header->length(), table->viewport()->width());
+
+    // Too narrow for the minimum widths: scroll sideways instead of squashing.
+    table->setMinimumWidth(0);
+    table->setParent(nullptr);
+    table->resize(300, 200);
+    table->show();
+    QCoreApplication::processEvents();
+    for (int column = 0; column <= last; ++column) {
+        QCOMPARE(header->sectionSize(column), header->minimumSectionSize());
+    }
+    table->setParent(panel);
+}
+
+void UiTests::explorerProtocolOptionsAndRsyncArgs() {
+    ExplorerWidget browser(nullptr, QStringLiteral("Test"));
+    browser.resize(1000, 700);
+    browser.show();
+    QCoreApplication::processEvents();
+
+    auto *protocol = browser.findChild<QComboBox *>(QStringLiteral("explorerProtocol"));
+    auto *sftpOptions = browser.findChild<QWidget *>(QStringLiteral("explorerSftpOptions"));
+    auto *rsyncOptions = browser.findChild<QToolButton *>(QStringLiteral("explorerRsyncOptions"));
+    QVERIFY(protocol != nullptr);
+    QVERIFY(sftpOptions != nullptr);
+    QVERIFY(rsyncOptions != nullptr);
+    QVERIFY(rsyncOptions->menu() != nullptr);
+    QCOMPARE(rsyncOptions->menu()->actions().size(), 3);
+    QCOMPARE(protocol->currentText(), QStringLiteral("SFTP"));
+    QVERIFY(!sftpOptions->isHidden());
+    QVERIFY(rsyncOptions->isHidden());
+
+    protocol->setCurrentIndex(1);
+    QCOMPARE(protocol->currentData().toInt(), static_cast<int>(ExplorerTransferProtocol::Rsync));
+    QVERIFY(sftpOptions->isHidden());
+    QVERIFY(!rsyncOptions->isHidden());
+
+    auto *archive = browser.findChild<QAction *>(QStringLiteral("explorerRsyncArchive"));
+    auto *compress = browser.findChild<QAction *>(QStringLiteral("explorerRsyncCompress"));
+    auto *removeExtras = browser.findChild<QAction *>(QStringLiteral("explorerRsyncDelete"));
+    QVERIFY(archive != nullptr);
+    QVERIFY(compress != nullptr);
+    QVERIFY(removeExtras != nullptr);
+    QVERIFY(archive->isCheckable());
+    QVERIFY(compress->isCheckable());
+    QVERIFY(removeExtras->isCheckable());
+    QVERIFY(archive->isChecked());
+    archive->setChecked(false);
+    compress->setChecked(true);
+    removeExtras->setChecked(true);
+    QVERIFY(!archive->isChecked());
+    QVERIFY(compress->isChecked());
+    QVERIFY(removeExtras->isChecked());
+
+    protocol->setCurrentIndex(0);
+    QVERIFY(!sftpOptions->isHidden());
+    QVERIFY(rsyncOptions->isHidden());
+
+    ExplorerConnection connection;
+    connection.connection.host = QStringLiteral("example.org");
+    connection.connection.port = 2222;
+    connection.connection.username = QStringLiteral("alice");
+    connection.connection.authType = AuthType::Password;
+    connection.password = QStringLiteral("secret");
+    const QString ssh = explorerRsyncSshCommand(connection, QStringLiteral("askpass"));
+    QVERIFY(ssh.contains(QStringLiteral("-p 2222")));
+    QVERIFY(ssh.contains(QStringLiteral("-l 'alice'")));
+    QVERIFY(ssh.contains(QStringLiteral("StrictHostKeyChecking=accept-new")));
+    QVERIFY(!ssh.contains(QStringLiteral("BatchMode=yes")));
+
+    ExplorerRsyncOptions rsync;
+    rsync.archive = true;
+    rsync.compress = true;
+    rsync.deleteExtras = true;
+    const QStringList dirArgs =
+        explorerRsyncArguments(connection, true, true, QStringLiteral("/tmp/source"), QStringLiteral("/remote/dest"),
+                               rsync, false, ssh);
+    QVERIFY(dirArgs.contains(QStringLiteral("--archive")));
+    QVERIFY(dirArgs.contains(QStringLiteral("--compress")));
+    QVERIFY(dirArgs.contains(QStringLiteral("--delete")));
+    QVERIFY(dirArgs.contains(QStringLiteral("--links")));
+    QVERIFY(dirArgs.contains(QStringLiteral("--no-human-readable")));
+    QCOMPARE(dirArgs.at(dirArgs.size() - 2), QStringLiteral("/tmp/source/"));
+    QCOMPARE(dirArgs.last(), QStringLiteral("example.org:/remote/dest/"));
+
+    const QStringList fileArgs =
+        explorerRsyncArguments(connection, false, false, QStringLiteral("/tmp/dest"), QStringLiteral("/remote/file"),
+                               rsync, true, ssh);
+    QVERIFY(!fileArgs.contains(QStringLiteral("--delete")));
+    QVERIFY(fileArgs.contains(QStringLiteral("--copy-links")));
+    QCOMPARE(fileArgs.at(fileArgs.size() - 2), QStringLiteral("example.org:/remote/file"));
+    QCOMPARE(fileArgs.last(), QStringLiteral("/tmp/dest"));
+    QVERIFY(explorerRsyncAskpassScript().contains(QStringLiteral("SCAMPI_EXPLORER_PASSWORD")));
+}
+
+void UiTests::explorerRsyncProgressFormats_data() {
+    QTest::addColumn<QByteArray>("line");
+    QTest::addColumn<qint64>("bytes");
+    QTest::addColumn<int>("percent");
+    QTest::addColumn<QString>("speed");
+
+    const auto row = [](const char *line, const qint64 bytes, const int percent, const char *speed) {
+        QTest::newRow(line) << QByteArray(line) << bytes << percent << QString::fromUtf8(speed);
+    };
+    // Released rsync, with and without digit grouping, in both locale styles.
+    row("     12,345,678  45%  512.00kB/s    0:00:10  ", 12345678, 45, "512.0 KB/s");
+    row("     12.345.678  45%  512,00kB/s    0:00:10  ", 12345678, 45, "512.0 KB/s");
+    row("       12345678  45%   11,20MB/s    0:00:10  ", 12345678, 45, "11.2 MB/s");
+    row("         12,345   3%    1.50GB/s    0:00:10  ", 12345, 3, "1.5 GB/s");
+    row("         12.345   3%    1,50GB/s    0:00:10  ", 12345, 3, "1.5 GB/s");
+    row("      4,732,294 100%    4.41GB/s    0:00:00 (xfr#1062, to-chk=0/1068)", 4732294, 100, "4.4 GB/s");
+    row("              0   0%    0.00kB/s    0:00:00  ", 0, 0, "—");
+    // Unit letters in any case and size.
+    row("  100  1%  2.00KB/s  0:00:01", 100, 1, "2.0 KB/s");
+    row("  100  1%  2.00mB/s  0:00:01", 100, 1, "2.0 MB/s");
+    row("  100  1%  2.00gb/s  0:00:01", 100, 1, "2.0 GB/s");
+    row("  100  1%  2.00TB/s  0:00:01", 100, 1, "2.0 TB/s");
+    row("  100  1%  2.00PB/s  0:00:01", 100, 1, "2048.0 TB/s");
+    row("  100  1%  2.00MiB/s  0:00:01", 100, 1, "2.0 MB/s");
+    row("  100  1%  1.234MB/s  0:00:01", 100, 1, "1.2 MB/s");
+    row("  100  1%  1,234.56kB/s  0:00:01", 100, 1, "1.2 MB/s");
+    row("  100  1%  1.234,56kB/s  0:00:01", 100, 1, "1.2 MB/s");
+    // rsync's development branch: `B` after the count, plain bytes per second.
+    row("       12345678B  45%  524288B/s     0:00:10  ", 12345678, 45, "512.0 KB/s");
+    // Scaled counts, and a rate that is not a number.
+    row("  1.50M  45%  1.00MB/s  0:00:10", 1572864, 45, "1.0 MB/s");
+    row("  100  45%  >MAX B/s  0:00:10", 100, 45, "");
+}
+
+void UiTests::explorerRsyncProgressFormats() {
+    QFETCH(QByteArray, line);
+    QFETCH(qint64, bytes);
+    QFETCH(int, percent);
+    QFETCH(QString, speed);
+    const auto progress = explorerTakeRsyncProgress(line);
+    QVERIFY(progress.has_value());
+    QCOMPARE(progress->bytes, bytes);
+    QCOMPARE(progress->percent, percent);
+    QCOMPARE(progress->speed.has_value() ? explorerFormatSpeed(*progress->speed) : QString(), speed);
+}
+
+void UiTests::explorerRsyncProgressStream() {
+    // The first update is readable before the next '\r' arrives.
+    QByteArray buffer("\r      1000  10%  100.00kB/s    0:00:09  ");
+    auto progress = explorerTakeRsyncProgress(buffer);
+    QVERIFY(progress.has_value());
+    QCOMPARE(progress->percent, 10);
+
+    // An update split across reads is completed by the next one.
+    buffer.append("\r      20");
+    progress = explorerTakeRsyncProgress(buffer);
+    QVERIFY(progress.has_value());
+    QCOMPARE(progress->percent, 10);
+    QCOMPARE(buffer, QByteArray("      20"));
+    buffer.append("00  20%  200.");
+    progress = explorerTakeRsyncProgress(buffer);
+    QVERIFY(progress.has_value());
+    QCOMPARE(progress->bytes, 2000);
+    QVERIFY(!progress->speed.has_value());
+    buffer.append("00kB/s    0:00:08  \r      3000  30%  300.00kB/s    0:00:07  \n");
+    progress = explorerTakeRsyncProgress(buffer);
+    QVERIFY(progress.has_value());
+    QCOMPARE(progress->percent, 30);
+    QCOMPARE(progress->speed.value_or(0), 300 * 1024);
+    QVERIFY(buffer.isEmpty());
+
+    buffer = "skipping non-regular file \"socket\"\n";
+    QVERIFY(!explorerTakeRsyncProgress(buffer).has_value());
+    QVERIFY(buffer.isEmpty());
+}
+
+void UiTests::explorerCacheDirectoryIsLowercase() {
+#ifdef Q_OS_WIN
+    QSKIP("Windows keeps its own cache layout");
+#endif
+    const QTemporaryDir cache;
+    const ScopedEnv env("XDG_CACHE_HOME", cache.path().toUtf8());
+    QCOMPARE(explorerCacheDirectory(QStringLiteral("sftp-open")),
+             cache.filePath(QStringLiteral("scampi/sftp-open")));
 }
 
 void UiTests::sftpDavServerStreamsAndCancels() {
@@ -1254,7 +1534,7 @@ void UiTests::mainWindowMenuActionsHaveIcons() {
         QStringLiteral("Nuovo gruppo"),
         QStringLiteral("Connetti"),
         QStringLiteral("Disconnetti"),
-        QStringLiteral("Apri browser SFTP"),
+        QStringLiteral("Apri Explorer"),
         QStringLiteral("Gestione tunnel"),
         QStringLiteral("Chiavi SSH…"),
         QStringLiteral("Mostra/nascondi barra laterale"),
@@ -1342,6 +1622,34 @@ void UiTests::terminalReportsUnreachableTransport() {
     QTRY_VERIFY_WITH_TIMEOUT(!failed.isEmpty(), 5000);
     QCOMPARE(unreachable.count(), 1);
     QCOMPARE(unreachable.first().first().toLongLong(), 44);
+}
+
+void UiTests::terminalFailureHintRetriesAndCloses() {
+    ConnectionRecord connection = makeConnection(45, QStringLiteral("refused"), QStringLiteral("ssh"));
+    connection.host = QStringLiteral("127.0.0.1");
+    connection.port = 1;
+    QWidget window;
+    auto *layout = new QVBoxLayout(&window);
+    auto *terminal = new TerminalWidget(connection, QStringLiteral("secret"), {}, {}, mochaPalette(), &window);
+    layout->addWidget(terminal);
+    window.resize(400, 300);
+    window.show();
+    window.activateWindow();
+    QVERIFY(QTest::qWaitForWindowExposed(&window));
+    terminal->setFocus();
+    QTRY_VERIFY(terminal->hasFocus());
+
+    QSignalSpy failed(terminal, &TerminalWidget::connectionFailed);
+    QSignalSpy closed(terminal, &TerminalWidget::closeRequested);
+    terminal->start();
+    QTRY_VERIFY_WITH_TIMEOUT(!failed.isEmpty(), 5000);
+
+    QTest::keyClick(terminal, Qt::Key_Return);
+    QCOMPARE(closed.count(), 1);
+
+    const int attempts = failed.count();
+    QTest::keyClick(terminal, Qt::Key_R);
+    QTRY_VERIFY_WITH_TIMEOUT(failed.count() > attempts, 5000);
 }
 
 void UiTests::terminalKeepsTabForTheShell() {

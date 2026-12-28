@@ -35,5 +35,6 @@ void setCrashReporterTheme(UiTheme theme);
 QString relaunchExecutable();
 
 // Directory where this run's crash report is written
-// (`<GenericDataLocation>/Scampi/crashes`, matching the Rust core).
+// (`<GenericDataLocation>/scampi/crashes` on Unix, `Scampi/crashes` on Windows,
+// matching the Rust core).
 QString crashReportDirectory();

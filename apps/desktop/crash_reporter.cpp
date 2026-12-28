@@ -460,7 +460,11 @@ QString crashReportDirectory() {
     if (base.isEmpty()) {
         base = QDir::tempPath();
     }
+#ifdef Q_OS_WIN
     return QDir(base).filePath(QStringLiteral("Scampi/crashes"));
+#else
+    return QDir(base).filePath(QStringLiteral("scampi/crashes"));
+#endif
 }
 
 void setCrashReporterTheme(UiTheme theme) { qputenv("SCAMPI_CRASH_THEME", themeId(theme).toUtf8()); }
