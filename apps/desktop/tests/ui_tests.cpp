@@ -57,6 +57,7 @@
 #include "passphrase_dialog.hpp"
 #include "connection_list.hpp"
 #include "dashboard.hpp"
+#include "explorer_format.hpp"
 #include "explorer_rsync.hpp"
 #include "explorer_widget.hpp"
 #include "sftp_dav_server.hpp"
@@ -212,6 +213,9 @@ private slots:
     void sftpBrowserPanesFilterAndKeyboard();
     void sftpTransferPanelResizableAndColumns();
     void explorerProtocolOptionsAndRsyncArgs();
+    void explorerRsyncProgressFormats_data();
+    void explorerRsyncProgressFormats();
+    void explorerRsyncProgressStream();
     void sftpDavServerStreamsAndCancels();
     void bitwardenDialogLoadsSavedSettings();
     void bitwardenDialogSyncDoesNotBlock();
@@ -978,6 +982,7 @@ void UiTests::explorerProtocolOptionsAndRsyncArgs() {
     QVERIFY(dirArgs.contains(QStringLiteral("--compress")));
     QVERIFY(dirArgs.contains(QStringLiteral("--delete")));
     QVERIFY(dirArgs.contains(QStringLiteral("--links")));
+    QVERIFY(dirArgs.contains(QStringLiteral("--no-human-readable")));
     QCOMPARE(dirArgs.at(dirArgs.size() - 2), QStringLiteral("/tmp/source/"));
     QCOMPARE(dirArgs.last(), QStringLiteral("example.org:/remote/dest/"));
 
@@ -989,6 +994,82 @@ void UiTests::explorerProtocolOptionsAndRsyncArgs() {
     QCOMPARE(fileArgs.at(fileArgs.size() - 2), QStringLiteral("example.org:/remote/file"));
     QCOMPARE(fileArgs.last(), QStringLiteral("/tmp/dest"));
     QVERIFY(explorerRsyncAskpassScript().contains(QStringLiteral("SCAMPI_EXPLORER_PASSWORD")));
+}
+
+void UiTests::explorerRsyncProgressFormats_data() {
+    QTest::addColumn<QByteArray>("line");
+    QTest::addColumn<qint64>("bytes");
+    QTest::addColumn<int>("percent");
+    QTest::addColumn<QString>("speed");
+
+    const auto row = [](const char *line, const qint64 bytes, const int percent, const char *speed) {
+        QTest::newRow(line) << QByteArray(line) << bytes << percent << QString::fromUtf8(speed);
+    };
+    // Released rsync, with and without digit grouping, in both locale styles.
+    row("     12,345,678  45%  512.00kB/s    0:00:10  ", 12345678, 45, "512.0 KB/s");
+    row("     12.345.678  45%  512,00kB/s    0:00:10  ", 12345678, 45, "512.0 KB/s");
+    row("       12345678  45%   11,20MB/s    0:00:10  ", 12345678, 45, "11.2 MB/s");
+    row("         12,345   3%    1.50GB/s    0:00:10  ", 12345, 3, "1.5 GB/s");
+    row("         12.345   3%    1,50GB/s    0:00:10  ", 12345, 3, "1.5 GB/s");
+    row("      4,732,294 100%    4.41GB/s    0:00:00 (xfr#1062, to-chk=0/1068)", 4732294, 100, "4.4 GB/s");
+    row("              0   0%    0.00kB/s    0:00:00  ", 0, 0, "—");
+    // Unit letters in any case and size.
+    row("  100  1%  2.00KB/s  0:00:01", 100, 1, "2.0 KB/s");
+    row("  100  1%  2.00mB/s  0:00:01", 100, 1, "2.0 MB/s");
+    row("  100  1%  2.00gb/s  0:00:01", 100, 1, "2.0 GB/s");
+    row("  100  1%  2.00TB/s  0:00:01", 100, 1, "2.0 TB/s");
+    row("  100  1%  2.00PB/s  0:00:01", 100, 1, "2048.0 TB/s");
+    row("  100  1%  2.00MiB/s  0:00:01", 100, 1, "2.0 MB/s");
+    row("  100  1%  1.234MB/s  0:00:01", 100, 1, "1.2 MB/s");
+    row("  100  1%  1,234.56kB/s  0:00:01", 100, 1, "1.2 MB/s");
+    row("  100  1%  1.234,56kB/s  0:00:01", 100, 1, "1.2 MB/s");
+    // rsync's development branch: `B` after the count, plain bytes per second.
+    row("       12345678B  45%  524288B/s     0:00:10  ", 12345678, 45, "512.0 KB/s");
+    // Scaled counts, and a rate that is not a number.
+    row("  1.50M  45%  1.00MB/s  0:00:10", 1572864, 45, "1.0 MB/s");
+    row("  100  45%  >MAX B/s  0:00:10", 100, 45, "");
+}
+
+void UiTests::explorerRsyncProgressFormats() {
+    QFETCH(QByteArray, line);
+    QFETCH(qint64, bytes);
+    QFETCH(int, percent);
+    QFETCH(QString, speed);
+    const auto progress = explorerTakeRsyncProgress(line);
+    QVERIFY(progress.has_value());
+    QCOMPARE(progress->bytes, bytes);
+    QCOMPARE(progress->percent, percent);
+    QCOMPARE(progress->speed.has_value() ? explorerFormatSpeed(*progress->speed) : QString(), speed);
+}
+
+void UiTests::explorerRsyncProgressStream() {
+    // The first update is readable before the next '\r' arrives.
+    QByteArray buffer("\r      1000  10%  100.00kB/s    0:00:09  ");
+    auto progress = explorerTakeRsyncProgress(buffer);
+    QVERIFY(progress.has_value());
+    QCOMPARE(progress->percent, 10);
+
+    // An update split across reads is completed by the next one.
+    buffer.append("\r      20");
+    progress = explorerTakeRsyncProgress(buffer);
+    QVERIFY(progress.has_value());
+    QCOMPARE(progress->percent, 10);
+    QCOMPARE(buffer, QByteArray("      20"));
+    buffer.append("00  20%  200.");
+    progress = explorerTakeRsyncProgress(buffer);
+    QVERIFY(progress.has_value());
+    QCOMPARE(progress->bytes, 2000);
+    QVERIFY(!progress->speed.has_value());
+    buffer.append("00kB/s    0:00:08  \r      3000  30%  300.00kB/s    0:00:07  \n");
+    progress = explorerTakeRsyncProgress(buffer);
+    QVERIFY(progress.has_value());
+    QCOMPARE(progress->percent, 30);
+    QCOMPARE(progress->speed.value_or(0), 300 * 1024);
+    QVERIFY(buffer.isEmpty());
+
+    buffer = "skipping non-regular file \"socket\"\n";
+    QVERIFY(!explorerTakeRsyncProgress(buffer).has_value());
+    QVERIFY(buffer.isEmpty());
 }
 
 void UiTests::sftpDavServerStreamsAndCancels() {

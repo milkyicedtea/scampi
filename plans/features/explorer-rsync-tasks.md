@@ -34,3 +34,9 @@ per-protocol files.
       - `explorer_format.hpp`: shared size/speed formatting.
 - [x] Update EN/IT user guides and add UI tests for protocol options and rsync
       argument generation.
+
+## Task #23 — rsync status stuck on «Avvio…»
+
+- [x] Parse progress lines with any unit (B/s to PB/s, any case) and either
+      locale's digit grouping and decimal point; request plain byte counts.
+- [x] Read each update as it arrives and leave «Avvio…» on the first output.

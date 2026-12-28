@@ -4,6 +4,7 @@
 
 #include <QDir>
 #include <QFile>
+#include <QFileInfo>
 #include <QProcess>
 #include <QProcessEnvironment>
 #include <QProgressBar>
@@ -53,36 +54,77 @@ QString jumpSpec(const JumpHostRecord &jump) {
     return target;
 }
 
-void parseRsyncProgress(SftpTransferJob *job, const QString &line) {
-    static const QRegularExpression progress(QStringLiteral(R"(^\s*([\d,]+)\s+(\d+)%\s+([\d.,]+)\s*([KMGT]?B)/s)"));
-    const QRegularExpressionMatch match = progress.match(line);
+// rsync groups digits with ',' or '.' depending on the locale and uses the
+// other one as decimal point. A lone separator before exactly three digits is
+// grouping, unless the number is scaled by a unit prefix ("1.234M").
+double parseRsyncNumber(QString text, const bool scaled) {
+    const qsizetype last = std::max(text.lastIndexOf(QLatin1Char(',')), text.lastIndexOf(QLatin1Char('.')));
+    QString fraction;
+    if (last >= 0) {
+        const QChar separator = text.at(last);
+        const QChar other = separator == QLatin1Char(',') ? QLatin1Char('.') : QLatin1Char(',');
+        const bool grouping =
+            text.count(separator) > 1 || (!scaled && !text.contains(other) && text.size() - last - 1 == 3);
+        if (!grouping) {
+            fraction = QLatin1Char('.') + text.mid(last + 1);
+            text.truncate(last);
+        }
+        text.remove(QLatin1Char(',')).remove(QLatin1Char('.'));
+    }
+    return (text + fraction).toDouble();
+}
+
+// rsync's rate units are powers of 1024, whatever the case of the prefix.
+qint64 parseRsyncBytes(const QString &number, const QString &prefix) {
+    const int exponent =
+        prefix.isEmpty() ? 0 : static_cast<int>(QStringLiteral("KMGTP").indexOf(prefix, 0, Qt::CaseInsensitive)) + 1;
+    return static_cast<qint64>(std::ldexp(parseRsyncNumber(number, exponent > 0), 10 * exponent));
+}
+
+std::optional<ExplorerRsyncProgress> parseRsyncProgress(const QString &line) {
+    static const QRegularExpression pattern(
+        QStringLiteral(R"(^\s*(\d[\d.,]*)\s*([KMGTP]?)i?B?\s+(\d+)%(?:\s+(\d[\d.,]*)\s*([KMGTP]?)i?B/s)?)"),
+        QRegularExpression::CaseInsensitiveOption);
+    const QRegularExpressionMatch match = pattern.match(line);
     if (!match.hasMatch()) {
-        return;
+        return std::nullopt;
     }
-    bool ok = false;
-    const QString bytesText = match.captured(1).remove(QLatin1Char(','));
-    const qint64 bytes = bytesText.toLongLong(&ok);
-    const int percent = match.captured(2).toInt();
-    const double rateValue = match.captured(3).replace(QLatin1Char(','), QLatin1Char('.')).toDouble();
-    const QString unit = match.captured(4);
-    qint64 multiplier = 1;
-    if (unit.startsWith(QLatin1Char('K'), Qt::CaseInsensitive)) {
-        multiplier = 1024;
-    } else if (unit.startsWith(QLatin1Char('M'), Qt::CaseInsensitive)) {
-        multiplier = 1024LL * 1024;
-    } else if (unit.startsWith(QLatin1Char('G'), Qt::CaseInsensitive)) {
-        multiplier = 1024LL * 1024 * 1024;
-    } else if (unit.startsWith(QLatin1Char('T'), Qt::CaseInsensitive)) {
-        multiplier = 1024LL * 1024 * 1024 * 1024;
+    ExplorerRsyncProgress progress;
+    progress.bytes = parseRsyncBytes(match.captured(1), match.captured(2));
+    progress.percent = std::clamp(match.captured(3).toInt(), 0, 100);
+    if (match.hasCaptured(4)) {
+        progress.speed = parseRsyncBytes(match.captured(4), match.captured(5));
     }
-    if (ok) {
-        job->rsyncBytes = bytes;
-    }
-    job->rsyncPercent = std::clamp(percent, 0, 100);
-    job->rsyncSpeed = static_cast<qint64>(rateValue * static_cast<double>(multiplier));
+    return progress;
 }
 
 } // namespace
+
+std::optional<ExplorerRsyncProgress> explorerTakeRsyncProgress(QByteArray &buffer) {
+    std::optional<ExplorerRsyncProgress> latest;
+    qsizetype start = 0;
+    // rsync puts '\r' before each update, not after it, so the newest one is
+    // the unterminated tail: parse it now instead of one update late.
+    for (qsizetype i = 0; i <= buffer.size(); ++i) {
+        const bool tail = i == buffer.size();
+        if (!tail && buffer.at(i) != '\r' && buffer.at(i) != '\n') {
+            continue;
+        }
+        std::optional<ExplorerRsyncProgress> progress =
+            parseRsyncProgress(QString::fromLocal8Bit(buffer.mid(start, i - start)));
+        if (progress.has_value()) {
+            if (!progress->speed.has_value() && latest.has_value()) {
+                progress->speed = latest->speed;
+            }
+            latest = progress;
+        }
+        if (!tail) {
+            start = i + 1;
+        }
+    }
+    buffer.remove(0, start);
+    return latest;
+}
 
 QString explorerRsyncSshCommand(const ExplorerConnection &connection, const QString &askpassPath) {
     Q_UNUSED(askpassPath);
@@ -121,6 +163,8 @@ QStringList explorerRsyncArguments(const ExplorerConnection &connection, const b
     QStringList args{
         QStringLiteral("--info=progress2"),
         QStringLiteral("--no-inc-recursive"),
+        // Plain digits for byte counts, without locale-dependent grouping.
+        QStringLiteral("--no-human-readable"),
         QStringLiteral("--protect-args"),
     };
     if (options.archive) {
@@ -205,24 +249,27 @@ QString ExplorerWidget::ensureRsyncAskpassScript() {
 }
 
 void ExplorerWidget::startRsyncJob(SftpTransferJob *job) {
+    const auto fail = [this, job](const QString &error) {
+        job->rsyncError = error;
+        QTimer::singleShot(0, this, [this, job] {
+            if (m_active.contains(job)) {
+                finishRsyncJob(job, -1, false);
+            }
+        });
+    };
     const QString askpass = ensureRsyncAskpassScript();
     if (askpass.isEmpty()) {
-        job->rsyncError = QStringLiteral("Impossibile creare lo script askpass per rsync.");
-        QTimer::singleShot(0, this, [this, job] {
-            if (m_active.contains(job)) {
-                finishRsyncJob(job, -1, false);
-            }
-        });
+        fail(QStringLiteral("Impossibile creare lo script askpass per rsync."));
         return;
     }
-    QString rsync = QStandardPaths::findExecutable(QStringLiteral("rsync"));
+    const QString rsync = QStandardPaths::findExecutable(QStringLiteral("rsync"));
     if (rsync.isEmpty()) {
-        job->rsyncError = QStringLiteral("rsync non trovato nel PATH.");
-        QTimer::singleShot(0, this, [this, job] {
-            if (m_active.contains(job)) {
-                finishRsyncJob(job, -1, false);
-            }
-        });
+        fail(QStringLiteral("rsync non trovato nel PATH."));
+        return;
+    }
+    // rsync creates the target itself but not the folders above it.
+    if (const QString parent = QFileInfo(job->local).absolutePath(); !job->upload && !QDir().mkpath(parent)) {
+        fail(QStringLiteral("Impossibile creare la cartella %1.").arg(parent));
         return;
     }
     const QString sshCommand = explorerRsyncSshCommand(m_connection, askpass);
@@ -275,21 +322,18 @@ void ExplorerWidget::handleRsyncOutput(SftpTransferJob *job) {
     if (job->rsyncProcess == nullptr) {
         return;
     }
-    job->rsyncStdout.append(job->rsyncProcess->readAllStandardOutput());
-    int start = 0;
-    for (int i = 0; i < job->rsyncStdout.size(); ++i) {
-        if (job->rsyncStdout.at(i) == '\r' || job->rsyncStdout.at(i) == '\n') {
-            const QString line = QString::fromLocal8Bit(job->rsyncStdout.mid(start, i - start));
-            parseRsyncProgress(job, line);
-            start = i + 1;
-        }
+    const QByteArray output = job->rsyncProcess->readAllStandardOutput();
+    if (output.isEmpty()) {
+        return;
     }
-    if (start > 0) {
-        job->rsyncStdout.remove(0, start);
+    job->rsyncStdout.append(output);
+    if (const std::optional<ExplorerRsyncProgress> progress = explorerTakeRsyncProgress(job->rsyncStdout)) {
+        job->rsyncBytes = progress->bytes;
+        job->rsyncPercent = progress->percent;
+        job->rsyncSpeed = progress->speed.value_or(job->rsyncSpeed);
     }
-    if (job->rsyncPercent >= 0) {
-        scheduleTransferPoll();
-    }
+    // Any output means rsync is past the connection phase, even if unreadable.
+    scheduleTransferPoll();
 }
 
 void ExplorerWidget::pollRsyncJob(SftpTransferJob *job) {
@@ -319,6 +363,8 @@ void ExplorerWidget::finishRsyncJob(SftpTransferJob *job, const int exitCode, co
     job->rsyncDone = true;
     if (job->rsyncProcess != nullptr) {
         handleRsyncOutput(job);
+        // Short jobs end before the poll timer fires; show their final speed.
+        pollRsyncJob(job);
         job->rsyncStderr.append(job->rsyncProcess->readAllStandardError());
     }
     QString error = job->rsyncError;
