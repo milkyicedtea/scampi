@@ -40,3 +40,8 @@ per-protocol files.
 - [x] Parse progress lines with any unit (B/s to PB/s, any case) and either
       locale's digit grouping and decimal point; request plain byte counts.
 - [x] Read each update as it arrives and leave «Avvio…» on the first output.
+
+## Task #24 — transfer columns fill the panel
+
+- [x] Split the table width by proportional shares, keep columns resizable, and
+      scroll sideways only below the minimum widths.

@@ -8,6 +8,7 @@
 #include <QUrl>
 #include <QWidget>
 
+#include <array>
 #include <functional>
 #include <memory>
 
@@ -256,6 +257,10 @@ private:
     void cancelJob(SftpTransferJob *job);
     void cancelSelectedTransfer();
     void cancelAllTransfers();
+    // Transfer table columns always fill the viewport, split by m_transferShares.
+    [[nodiscard]] int transferColumnsWidth() const;
+    void layoutTransferColumns(int first, int width);
+    void transferColumnResized(int column, int size);
     void updateTransferUi() const;
     void updateQueueLabel() const;
     [[nodiscard]] int nextFreeSlot() const;
@@ -279,6 +284,9 @@ private:
     QTimer *m_transferPollTimer = nullptr;
     QWidget *m_transferPanel = nullptr;
     QTableWidget *m_transferTable = nullptr;
+    // Fraction of the table width per TransferColumn; sums to 1.
+    std::array<double, TransferColumnCount> m_transferShares{0.10, 0.25, 0.20, 0.10, 0.17, 0.09, 0.09};
+    bool m_layingOutTransferColumns = false;
     QLabel *m_transferSummary = nullptr;
     QComboBox *m_protocolCombo = nullptr;
     QWidget *m_sftpOptions = nullptr;

@@ -236,7 +236,8 @@ background — la shell esiste già — senza autenticarsi due volte. Explorer s
   ferma il download; annullare una riga «↓ File manager» ferma l'intera copia
   nel file manager
 - coda trasferimenti ridimensionabile con progresso, velocità, orari di
-  inizio/fine, colonne ridimensionabili e annullamento
+  inizio/fine, colonne ridimensionabili che riempiono sempre il pannello e
+  annullamento
 - selettore di protocollo nella toolbar: **SFTP** usa il bridge SFTP nativo
   (trasferimenti seriali o due paralleli); **rsync** esegue il comando `rsync`
   di sistema su `ssh` per upload e download, con sincronizzazione di intere

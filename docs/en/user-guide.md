@@ -237,8 +237,8 @@ the shell already exists — instead of authenticating twice. Explorer supports:
   progress while each file downloads as a «↓ File manager» row in the transfer
   queue. Cancelling the copy in the file manager stops the download; cancelling
   a «↓ File manager» row stops the whole copy in the file manager
-- a resizable transfer queue with progress, speed, start/end times, and resizable
-  columns, plus cancellation
+- a resizable transfer queue with progress, speed, start/end times, and
+  resizable columns that always fill the panel, plus cancellation
 - a toolbar protocol selector: **SFTP** uses the native SFTP bridge (with
   serial or two-way parallel transfers); **rsync** runs the system `rsync` over
   `ssh` for uploads and downloads, including one-shot directory syncs, with

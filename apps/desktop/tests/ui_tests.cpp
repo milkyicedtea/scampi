@@ -212,6 +212,7 @@ private slots:
     void sftpBrowserSupportsDragAndDrop();
     void sftpBrowserPanesFilterAndKeyboard();
     void sftpTransferPanelResizableAndColumns();
+    void sftpTransferColumnsFillWidth();
     void explorerProtocolOptionsAndRsyncArgs();
     void explorerRsyncProgressFormats_data();
     void explorerRsyncProgressFormats();
@@ -898,8 +899,6 @@ void UiTests::sftpTransferPanelResizableAndColumns() {
     for (int column = 0; column < table->columnCount(); ++column) {
         QCOMPARE(header->sectionResizeMode(column), QHeaderView::Interactive);
     }
-    header->resizeSection(1, 333);
-    QCOMPARE(header->sectionSize(1), 333);
     QVERIFY(table->maximumHeight() > 128);
 
     auto *splitter = browser.findChild<QSplitter *>(QStringLiteral("sftpTransferSplitter"));
@@ -913,6 +912,75 @@ void UiTests::sftpTransferPanelResizableAndColumns() {
     splitter->setSizes({400, 220});
     QCoreApplication::processEvents();
     QVERIFY(panel->height() > 128);
+}
+
+void UiTests::sftpTransferColumnsFillWidth() {
+    ExplorerWidget browser(nullptr, QStringLiteral("Test"));
+    browser.resize(1000, 700);
+    browser.show();
+    auto *table = browser.findChild<QTableWidget *>(QStringLiteral("sftpTransferTable"));
+    auto *panel = browser.findChild<QWidget *>(QStringLiteral("sftpTransferPanel"));
+    QVERIFY(table != nullptr);
+    QVERIFY(panel != nullptr);
+    panel->show();
+    QCoreApplication::processEvents();
+    QHeaderView *header = table->horizontalHeader();
+    const int last = table->columnCount() - 1;
+
+    for (const int width : {1000, 1920, 777, 2560, 1000}) {
+        browser.resize(width, 700);
+        QCoreApplication::processEvents();
+        QCOMPARE(header->length(), table->viewport()->width());
+        QVERIFY(qAbs(header->sectionSize(TransferFile) - table->viewport()->width() * 0.25) <= 2);
+    }
+
+    // The vertical scroll bar takes its width from the columns.
+    const int withoutScrollBar = table->viewport()->width();
+    table->setRowCount(50);
+    QTRY_VERIFY(table->viewport()->width() < withoutScrollBar);
+    QCOMPARE(header->length(), table->viewport()->width());
+    table->setRowCount(0);
+    QTRY_COMPARE(table->viewport()->width(), withoutScrollBar);
+    QCOMPARE(header->length(), withoutScrollBar);
+
+    // Columns to the right absorb a resize; the ones to the left stay put.
+    const int direction = header->sectionSize(TransferDirection);
+    header->resizeSection(TransferFile, 333);
+    QCOMPARE(header->sectionSize(TransferFile), 333);
+    QCOMPARE(header->sectionSize(TransferDirection), direction);
+    QCOMPARE(header->length(), table->viewport()->width());
+
+    // The chosen proportion survives a window resize and back.
+    browser.resize(1920, 700);
+    QCoreApplication::processEvents();
+    QVERIFY(header->sectionSize(TransferFile) > 600);
+    QCOMPARE(header->length(), table->viewport()->width());
+    browser.resize(1000, 700);
+    QCoreApplication::processEvents();
+    QVERIFY(qAbs(header->sectionSize(TransferFile) - 333) <= 1);
+
+    // An oversized drag stops at the others' minimum, and undoing it restores them.
+    const int state = header->sectionSize(TransferState);
+    header->resizeSection(TransferFile, 5000);
+    QCOMPARE(header->length(), table->viewport()->width());
+    QCOMPARE(header->sectionSize(last), header->minimumSectionSize());
+    header->resizeSection(TransferFile, 333);
+    QVERIFY(qAbs(header->sectionSize(TransferState) - state) <= 2);
+
+    // The last column has nothing to its right, so it keeps filling the edge.
+    header->resizeSection(last, 400);
+    QCOMPARE(header->length(), table->viewport()->width());
+
+    // Too narrow for the minimum widths: scroll sideways instead of squashing.
+    table->setMinimumWidth(0);
+    table->setParent(nullptr);
+    table->resize(300, 200);
+    table->show();
+    QCoreApplication::processEvents();
+    for (int column = 0; column <= last; ++column) {
+        QCOMPARE(header->sectionSize(column), header->minimumSectionSize());
+    }
+    table->setParent(panel);
 }
 
 void UiTests::explorerProtocolOptionsAndRsyncArgs() {

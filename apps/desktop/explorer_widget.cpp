@@ -38,6 +38,7 @@
 #include <QPushButton>
 #include <QSet>
 #include <QStandardPaths>
+#include <QTableWidget>
 #include <QTimer>
 #include <QToolButton>
 #include <QTreeWidget>
@@ -923,6 +924,12 @@ QWidget *ExplorerWidget::buildPane(const SftpPane pane, QWidget *parent) {
 }
 
 bool ExplorerWidget::eventFilter(QObject *watched, QEvent *event) {
+    if (m_transferTable != nullptr && watched == m_transferTable->viewport()) {
+        if (event->type() == QEvent::Resize) {
+            layoutTransferColumns(0, transferColumnsWidth());
+        }
+        return QWidget::eventFilter(watched, event);
+    }
     for (const SftpPane pane : {SftpPane::Local, SftpPane::Remote}) {
         const PaneUi &ui = paneUi(pane);
         if (watched != ui.path && watched != ui.filter) {

@@ -8,19 +8,84 @@
 #include <QLineEdit>
 #include <QMenu>
 #include <QPushButton>
+#include <QScopedValueRollback>
 #include <QToolButton>
 #include <QSplitter>
 #include <QTableWidget>
 #include <QTimer>
 #include <QVBoxLayout>
 
+#include <algorithm>
+#include <numeric>
+
 namespace {
 
 constexpr int kTransferProgressIntervalMs = 50;
+constexpr int kTransferColumnMinimumWidth = 64;
 
 SftpPane otherPane(const SftpPane pane) { return pane == SftpPane::Local ? SftpPane::Remote : SftpPane::Local; }
 
 } // namespace
+
+int ExplorerWidget::transferColumnsWidth() const {
+    // Narrower than this the table scrolls sideways.
+    return std::max(m_transferTable->viewport()->width(), kTransferColumnMinimumWidth * TransferColumnCount);
+}
+
+// Splits `width` between the columns from `first` on, in proportion to their shares.
+void ExplorerWidget::layoutTransferColumns(const int first, int width) {
+    const QScopedValueRollback guard(m_layingOutTransferColumns, true);
+    std::array<int, TransferColumnCount> columns{};
+    std::iota(columns.begin(), columns.end(), 0);
+    // Smallest share first: columns held at the minimum width take their space
+    // before the wider ones split what is left, and the last one gets the rounding.
+    std::stable_sort(columns.begin() + first, columns.end(),
+                     [this](const int a, const int b) { return m_transferShares.at(a) < m_transferShares.at(b); });
+    double shares = std::accumulate(m_transferShares.begin() + first, m_transferShares.end(), 0.0);
+    for (int i = first; i < TransferColumnCount; ++i) {
+        const int column = columns.at(i);
+        const double share = m_transferShares.at(column);
+        const int size = i == TransferColumnCount - 1
+            ? width
+            : std::max(kTransferColumnMinimumWidth, qRound(width * share / shares));
+        m_transferTable->setColumnWidth(column, size);
+        width -= size;
+        shares -= share;
+    }
+}
+
+// The columns right of a dragged one absorb the change, so its edge follows the mouse.
+void ExplorerWidget::transferColumnResized(const int column, const int size) {
+    if (m_layingOutTransferColumns) {
+        return;
+    }
+    const int width = transferColumnsWidth();
+    const int left = m_transferTable->horizontalHeader()->sectionPosition(column);
+    const int following = TransferColumnCount - column - 1;
+    if (following == 0) {
+        layoutTransferColumns(column, width - left);
+        return;
+    }
+    const int accepted =
+        std::clamp(size, kTransferColumnMinimumWidth, width - left - (following * kTransferColumnMinimumWidth));
+    const int rest = width - left - accepted;
+    for (int i = 0; i < column; ++i) {
+        m_transferShares.at(i) = static_cast<double>(m_transferTable->columnWidth(i)) / width;
+    }
+    m_transferShares.at(column) = static_cast<double>(accepted) / width;
+    // Scaled rather than measured, so columns squeezed to the minimum keep
+    // their relative widths when the drag goes back.
+    const double scale = static_cast<double>(rest) / width /
+        std::accumulate(m_transferShares.begin() + column + 1, m_transferShares.end(), 0.0);
+    for (int i = column + 1; i < TransferColumnCount; ++i) {
+        m_transferShares.at(i) *= scale;
+    }
+    {
+        const QScopedValueRollback guard(m_layingOutTransferColumns, true);
+        m_transferTable->setColumnWidth(column, accepted);
+    }
+    layoutTransferColumns(column + 1, rest);
+}
 
 void ExplorerWidget::applyIcons() {
     const Palette &p = m_palette;
@@ -176,13 +241,11 @@ void ExplorerWidget::setupUi(const QString &title) {
     QHeaderView *transferHeaderView = m_transferTable->horizontalHeader();
     transferHeaderView->setSectionResizeMode(QHeaderView::Interactive);
     transferHeaderView->setStretchLastSection(false);
-    m_transferTable->setColumnWidth(TransferDirection, 90);
-    m_transferTable->setColumnWidth(TransferFile, 220);
-    m_transferTable->setColumnWidth(TransferProgress, 170);
-    m_transferTable->setColumnWidth(TransferSpeed, 90);
-    m_transferTable->setColumnWidth(TransferState, 140);
-    m_transferTable->setColumnWidth(TransferStarted, 80);
-    m_transferTable->setColumnWidth(TransferEnded, 80);
+    transferHeaderView->setMinimumSectionSize(kTransferColumnMinimumWidth);
+    connect(transferHeaderView, &QHeaderView::sectionResized, this,
+            [this](const int column, int, const int size) { transferColumnResized(column, size); });
+    // The viewport also narrows when the vertical scroll bar appears.
+    m_transferTable->viewport()->installEventFilter(this);
     transferLayout->addWidget(m_transferTable);
 
     m_transferPollTimer = new QTimer(this);
