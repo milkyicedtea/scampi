@@ -1,12 +1,12 @@
 #include "explorer_widget.hpp"
 
 #include <QAction>
-#include <QCheckBox>
 #include <QComboBox>
 #include <QHBoxLayout>
 #include <QHeaderView>
 #include <QLabel>
 #include <QLineEdit>
+#include <QMenu>
 #include <QPushButton>
 #include <QToolButton>
 #include <QSplitter>
@@ -26,6 +26,16 @@ void ExplorerWidget::applyIcons() {
     const Palette &p = m_palette;
     m_upload->setIcon(icon(QStringLiteral("upload")));
     m_download->setIcon(icon(QStringLiteral("download")));
+    if (m_rsyncOptions != nullptr) {
+        m_rsyncOptions->setIcon(icon(QStringLiteral("ellipsis-vertical")));
+        m_rsyncOptions->setStyleSheet(
+            QStringLiteral("QToolButton { background-color: %1; border: 1px solid %2; border-radius: 6px;"
+                           " padding: 0px; }"
+                           " QToolButton:hover { background-color: %2; }"
+                           " QToolButton:disabled { background-color: %3; border-color: %1; }"
+                           " QToolButton::menu-indicator { image: none; width: 0px; }")
+                .arg(p.surface0, p.surface1, p.mantle));
+    }
     // Square icon buttons matching the app's QPushButton look; the split search
     // button keeps a narrow arrow segment for its «Ricerca speculare» menu.
     const QString style = QStringLiteral("QToolButton { background-color: %1; border: 1px solid %2; border-radius: 6px;"
@@ -94,23 +104,28 @@ void ExplorerWidget::setupUi(const QString &title) {
     sftpOptionsLayout->addWidget(m_policy);
     toolbarLayout->addWidget(m_sftpOptions);
 
-    m_rsyncOptions = new QWidget(toolbar);
+    m_rsyncOptions = new QToolButton(toolbar);
     m_rsyncOptions->setObjectName(QStringLiteral("explorerRsyncOptions"));
-    auto *rsyncOptionsLayout = new QHBoxLayout(m_rsyncOptions);
-    rsyncOptionsLayout->setContentsMargins(0, 0, 0, 0);
-    rsyncOptionsLayout->setSpacing(6);
-    m_rsyncArchive = new QCheckBox(QStringLiteral("Archivio (-a)"), m_rsyncOptions);
+    m_rsyncOptions->setToolTip(QStringLiteral("Opzioni rsync"));
+    m_rsyncOptions->setIconSize(QSize(16, 16));
+    m_rsyncOptions->setFixedSize(32, 32);
+    m_rsyncOptions->setPopupMode(QToolButton::InstantPopup);
+    auto *rsyncMenu = new QMenu(m_rsyncOptions);
+    rsyncMenu->setObjectName(QStringLiteral("explorerRsyncMenu"));
+    rsyncMenu->setToolTipsVisible(true);
+    m_rsyncArchive = rsyncMenu->addAction(QStringLiteral("Archivio (-a)"));
     m_rsyncArchive->setObjectName(QStringLiteral("explorerRsyncArchive"));
+    m_rsyncArchive->setCheckable(true);
     m_rsyncArchive->setChecked(true);
     m_rsyncArchive->setToolTip(QStringLiteral("Preserva permessi, orari e link"));
-    m_rsyncCompress = new QCheckBox(QStringLiteral("Comprimi (-z)"), m_rsyncOptions);
+    m_rsyncCompress = rsyncMenu->addAction(QStringLiteral("Comprimi (-z)"));
     m_rsyncCompress->setObjectName(QStringLiteral("explorerRsyncCompress"));
-    m_rsyncDelete = new QCheckBox(QStringLiteral("Elimina extra (--delete)"), m_rsyncOptions);
+    m_rsyncCompress->setCheckable(true);
+    m_rsyncDelete = rsyncMenu->addAction(QStringLiteral("Elimina extra (--delete)"));
     m_rsyncDelete->setObjectName(QStringLiteral("explorerRsyncDelete"));
+    m_rsyncDelete->setCheckable(true);
     m_rsyncDelete->setToolTip(QStringLiteral("Solo per cartelle: rimuove i file non presenti nella sorgente"));
-    rsyncOptionsLayout->addWidget(m_rsyncArchive);
-    rsyncOptionsLayout->addWidget(m_rsyncCompress);
-    rsyncOptionsLayout->addWidget(m_rsyncDelete);
+    m_rsyncOptions->setMenu(rsyncMenu);
     toolbarLayout->addWidget(m_rsyncOptions);
     m_rsyncOptions->hide();
     layout->addWidget(toolbar);

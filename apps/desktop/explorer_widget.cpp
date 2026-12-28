@@ -3,7 +3,6 @@
 #include "explorer_format.hpp"
 
 #include <QAction>
-#include <QCheckBox>
 #include <QClipboard>
 #include <QComboBox>
 #include <QCryptographicHash>

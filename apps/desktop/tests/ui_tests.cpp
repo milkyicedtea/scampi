@@ -1,6 +1,7 @@
 #include <QtTest>
 
 #include <QAbstractSpinBox>
+#include <QAction>
 #include <QCheckBox>
 #include <QDragEnterEvent>
 #include <QDragMoveEvent>
@@ -918,10 +919,12 @@ void UiTests::explorerProtocolOptionsAndRsyncArgs() {
 
     auto *protocol = browser.findChild<QComboBox *>(QStringLiteral("explorerProtocol"));
     auto *sftpOptions = browser.findChild<QWidget *>(QStringLiteral("explorerSftpOptions"));
-    auto *rsyncOptions = browser.findChild<QWidget *>(QStringLiteral("explorerRsyncOptions"));
+    auto *rsyncOptions = browser.findChild<QToolButton *>(QStringLiteral("explorerRsyncOptions"));
     QVERIFY(protocol != nullptr);
     QVERIFY(sftpOptions != nullptr);
     QVERIFY(rsyncOptions != nullptr);
+    QVERIFY(rsyncOptions->menu() != nullptr);
+    QCOMPARE(rsyncOptions->menu()->actions().size(), 3);
     QCOMPARE(protocol->currentText(), QStringLiteral("SFTP"));
     QVERIFY(!sftpOptions->isHidden());
     QVERIFY(rsyncOptions->isHidden());
@@ -931,12 +934,16 @@ void UiTests::explorerProtocolOptionsAndRsyncArgs() {
     QVERIFY(sftpOptions->isHidden());
     QVERIFY(!rsyncOptions->isHidden());
 
-    auto *archive = browser.findChild<QCheckBox *>(QStringLiteral("explorerRsyncArchive"));
-    auto *compress = browser.findChild<QCheckBox *>(QStringLiteral("explorerRsyncCompress"));
-    auto *removeExtras = browser.findChild<QCheckBox *>(QStringLiteral("explorerRsyncDelete"));
+    auto *archive = browser.findChild<QAction *>(QStringLiteral("explorerRsyncArchive"));
+    auto *compress = browser.findChild<QAction *>(QStringLiteral("explorerRsyncCompress"));
+    auto *removeExtras = browser.findChild<QAction *>(QStringLiteral("explorerRsyncDelete"));
     QVERIFY(archive != nullptr);
     QVERIFY(compress != nullptr);
     QVERIFY(removeExtras != nullptr);
+    QVERIFY(archive->isCheckable());
+    QVERIFY(compress->isCheckable());
+    QVERIFY(removeExtras->isCheckable());
+    QVERIFY(archive->isChecked());
     archive->setChecked(false);
     compress->setChecked(true);
     removeExtras->setChecked(true);

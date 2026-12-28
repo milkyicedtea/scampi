@@ -15,7 +15,6 @@
 #include "theme.hpp"
 
 class QAction;
-class QCheckBox;
 class QComboBox;
 class QGraphicsOpacityEffect;
 class QLabel;
@@ -283,10 +282,10 @@ private:
     QLabel *m_transferSummary = nullptr;
     QComboBox *m_protocolCombo = nullptr;
     QWidget *m_sftpOptions = nullptr;
-    QWidget *m_rsyncOptions = nullptr;
-    QCheckBox *m_rsyncArchive = nullptr;
-    QCheckBox *m_rsyncCompress = nullptr;
-    QCheckBox *m_rsyncDelete = nullptr;
+    QToolButton *m_rsyncOptions = nullptr;
+    QAction *m_rsyncArchive = nullptr;
+    QAction *m_rsyncCompress = nullptr;
+    QAction *m_rsyncDelete = nullptr;
     QComboBox *m_policy = nullptr;
     QComboBox *m_symlinks = nullptr;
     QString m_rsyncAskpassPath;
