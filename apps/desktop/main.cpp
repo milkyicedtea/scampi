@@ -19,7 +19,7 @@
 #include <cstdio>
 
 #ifndef SCAMPI_VERSION
-#define SCAMPI_VERSION "0.1.2"
+#define SCAMPI_VERSION "0.1.3"
 #endif
 
 namespace {
