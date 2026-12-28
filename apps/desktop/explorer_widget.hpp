@@ -127,6 +127,9 @@ struct SftpTransferJob {
 
 void updateTransferSpeed(const SftpTransferJob *job, quint64 transferred);
 
+// Folder `name` in Scampi's cache: `~/.cache/scampi/<name>` on Linux.
+[[nodiscard]] QString explorerCacheDirectory(const QString &name);
+
 enum class SftpPane : quint8 {
     Local,
     Remote,

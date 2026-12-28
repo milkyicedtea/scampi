@@ -61,6 +61,7 @@ Long-lived Rust work runs outside the UI thread:
 | Settings | `~/.config/scampi/config.toml` |
 | Logs | `~/.local/share/scampi/logs/` |
 | Last session | `~/.config/scampi/last_session.json` |
+| Explorer cache | `~/.cache/scampi/` |
 | Legacy database | `~/.local/share/Remmona/remmona.db` |
 | Legacy QSettings | `~/.config/Remmona/Remmona.conf` |
 

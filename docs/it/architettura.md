@@ -62,6 +62,7 @@ Il lavoro Rust di lunga durata non blocca il thread UI:
 | Impostazioni | `~/.config/scampi/config.toml` |
 | Log | `~/.local/share/scampi/logs/` |
 | Ultima sessione | `~/.config/scampi/last_session.json` |
+| Cache di Explorer | `~/.cache/scampi/` |
 | Database legacy | `~/.local/share/Remmona/remmona.db` |
 | QSettings legacy | `~/.config/Remmona/Remmona.conf` |
 

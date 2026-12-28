@@ -217,6 +217,7 @@ private slots:
     void explorerRsyncProgressFormats_data();
     void explorerRsyncProgressFormats();
     void explorerRsyncProgressStream();
+    void explorerCacheDirectoryIsLowercase();
     void sftpDavServerStreamsAndCancels();
     void bitwardenDialogLoadsSavedSettings();
     void bitwardenDialogSyncDoesNotBlock();
@@ -1138,6 +1139,16 @@ void UiTests::explorerRsyncProgressStream() {
     buffer = "skipping non-regular file \"socket\"\n";
     QVERIFY(!explorerTakeRsyncProgress(buffer).has_value());
     QVERIFY(buffer.isEmpty());
+}
+
+void UiTests::explorerCacheDirectoryIsLowercase() {
+#ifdef Q_OS_WIN
+    QSKIP("Windows keeps its own cache layout");
+#endif
+    const QTemporaryDir cache;
+    const ScopedEnv env("XDG_CACHE_HOME", cache.path().toUtf8());
+    QCOMPARE(explorerCacheDirectory(QStringLiteral("sftp-open")),
+             cache.filePath(QStringLiteral("scampi/sftp-open")));
 }
 
 void UiTests::sftpDavServerStreamsAndCancels() {

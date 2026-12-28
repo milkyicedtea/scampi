@@ -257,9 +257,7 @@ void styleSftpTree(QTreeWidget *tree) {
     tree->setStyleSheet(QStringLiteral("QTreeWidget::item { padding: %1px 4px; }").arg(kSftpItemPadding));
 }
 
-QString dragCacheRoot() {
-    return QDir(QStandardPaths::writableLocation(QStandardPaths::CacheLocation)).filePath(QStringLiteral("sftp-drag"));
-}
+QString dragCacheRoot() { return explorerCacheDirectory(QStringLiteral("sftp-drag")); }
 
 // Local copy ready for an OS file manager; the OS copies from here after the drop.
 QString dragCachePath(const ScampiSsh *session, const QString &remotePath) {
@@ -310,8 +308,7 @@ void copyPathsToClipboard(const QStringList &paths) {
 
 // Local copy for "open": per session and remote path, so two servers never share a file.
 QString openCachePath(const ScampiSsh *session, const QString &remotePath) {
-    const QDir root(
-        QDir(QStandardPaths::writableLocation(QStandardPaths::CacheLocation)).filePath(QStringLiteral("sftp-open")));
+    const QDir root(explorerCacheDirectory(QStringLiteral("sftp-open")));
     const QDateTime cutoff = QDateTime::currentDateTime().addDays(-kOpenCacheDays);
     for (const QFileInfoList entries = root.entryInfoList(QDir::Dirs | QDir::NoDotAndDotDot);
          const QFileInfo &entry : entries) {
@@ -658,6 +655,18 @@ QString davScheme() {
 }
 
 } // namespace
+
+QString explorerCacheDirectory(const QString &name) {
+#ifdef Q_OS_WIN
+    const QDir root(QStandardPaths::writableLocation(QStandardPaths::CacheLocation));
+#else
+    // Lowercase like the config and data directories; CacheLocation would
+    // append the organization and application names («Scampi/Scampi»).
+    const QDir root(QDir(QStandardPaths::writableLocation(QStandardPaths::GenericCacheLocation))
+                        .filePath(QStringLiteral("scampi")));
+#endif
+    return root.filePath(name);
+}
 
 ExplorerWidget::ExplorerWidget(ScampiSsh *session, const QString &title, QWidget *parent, ExplorerConnection connection)
     : QWidget(parent)
@@ -1673,8 +1682,7 @@ QList<QUrl> ExplorerWidget::davUrls(const QVector<SftpDropEntry> &entries) const
 
 QString ExplorerWidget::davStagingRoot() {
     if (m_davStaging.isEmpty()) {
-        const QDir parent(
-            QDir(QStandardPaths::writableLocation(QStandardPaths::CacheLocation)).filePath(QStringLiteral("sftp-dav")));
+        const QDir parent(explorerCacheDirectory(QStringLiteral("sftp-dav")));
         // Roots left behind by a crash; live ones are touched by every download.
         const QDateTime cutoff = QDateTime::currentDateTime().addDays(-kDragCacheCleanupDays);
         for (const QFileInfoList old = parent.entryInfoList(QDir::Dirs | QDir::NoDotAndDotDot);
