@@ -211,6 +211,9 @@ impl BwCli {
             })
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
+        // CREATE_NO_WINDOW: otherwise every `bw` call flashes a console.
+        #[cfg(windows)]
+        command.creation_flags(0x0800_0000);
         if let Some(session) = session {
             command.env("BW_SESSION", session);
         }
