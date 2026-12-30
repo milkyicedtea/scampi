@@ -146,8 +146,12 @@ jobs:
     needs: verify
     uses: ./.github/workflows/appimage.yml
 
+  windows:
+    needs: verify
+    uses: ./.github/workflows/windows.yml
+
   release:
-    needs: [tarball, arch, deb-install, appimage]
+    needs: [tarball, arch, deb-install, appimage, windows]
     runs-on: ubuntu-latest
     permissions:
       contents: write

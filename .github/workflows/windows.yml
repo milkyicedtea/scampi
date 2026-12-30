@@ -1,0 +1,73 @@
+name: windows
+
+# Builds the installer and the portable zip with MSVC, then installs, starts and
+# uninstalls Scampi on a runner without Qt.
+# release.yml calls it for tags; pull requests that touch the Windows packaging
+# or the CMake files run it on their own.
+on:
+  workflow_call:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - packaging/windows/**
+      - CMakeLists.txt
+      - apps/desktop/CMakeLists.txt
+      - .github/workflows/windows.yml
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      # Qt SVG is part of the base install, not a module.
+      - uses: jurplel/install-qt-action@v4
+        with:
+          version: 6.8.3
+          arch: win64_msvc2022_64
+          cache: true
+      - name: Build installer and zip
+        env:
+          # The runner has no NASM; aws-lc-sys (russh) ships the assembled objects.
+          AWS_LC_SYS_PREBUILT_NASM: 1
+        run: packaging/windows/build.ps1
+      - uses: actions/upload-artifact@v7
+        with:
+          name: scampi-windows-x64
+          path: |
+            dist/scampi-*-windows-x64-setup.exe
+            dist/scampi-windows-x64.zip
+          if-no-files-found: error
+          retention-days: 7
+
+  # No Qt here: proves the package carries the Qt libraries and plugins it needs.
+  run:
+    needs: build
+    runs-on: windows-latest
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: scampi-windows-x64
+          path: dist
+      - name: Install, start and uninstall
+        # A missing DLL or a message box would otherwise wait for a click.
+        timeout-minutes: 5
+        run: |
+          # PowerShell does not wait for GUI programs by itself.
+          function Invoke-Gui($exe, $arguments) {
+            $process = Start-Process $exe -ArgumentList $arguments -Wait -PassThru
+            if ($process.ExitCode -ne 0) { throw "$exe exited with $($process.ExitCode)" }
+          }
+          $app = "$env:LOCALAPPDATA\Programs\Scampi"
+
+          Invoke-Gui (Get-Item dist/scampi-*-setup.exe).FullName "/S"
+          & "$app\bin\scampi-cli.exe" --help
+          if ($LASTEXITCODE -ne 0) { throw "scampi-cli.exe exited with $LASTEXITCODE" }
+          Invoke-Gui "$app\bin\scampi.exe" "--smoke-test", "--db", "$env:RUNNER_TEMP\smoke.db"
+
+          Invoke-Gui "$app\uninstall.exe" "/S"
+          if (Test-Path $app) { throw "the uninstaller left $app behind" }

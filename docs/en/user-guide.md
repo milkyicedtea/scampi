@@ -26,10 +26,13 @@ The Arch package is under `packaging/arch`.
 
 ### Windows
 
-Use the MSVC build instructions in `packaging/windows/README.md`. The current
-build script produces a portable `dist/scampi-windows-x64.zip`; the GUI is
-`scampi.exe` and the CLI is `scampi-cli.exe`. Optional `wfreerdp`/`mstsc`, `bw`,
-and `tailscale` tools are detected at runtime.
+Run `scampi-<version>-windows-x64-setup.exe` to install for the current user (no
+administrator rights needed), or extract the portable `scampi-windows-x64.zip`.
+Uninstalling keeps connections and settings. To build both packages, follow
+`packaging/windows/README.md`.
+
+The GUI is `scampi.exe` and the CLI is `scampi-cli.exe`. Optional
+`wfreerdp`/`mstsc`, `bw`, and `tailscale` tools are detected at runtime.
 
 ## First start and migration
 
