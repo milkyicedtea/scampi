@@ -22,7 +22,11 @@ else()
     set(RUST_CARGO_ARGS)
     set(RUST_TARGET_DIR "${CMAKE_SOURCE_DIR}/target/debug")
 endif()
-set(RUST_LIBRARY "${RUST_TARGET_DIR}/libscampi_bridge.a")
+if(MSVC)
+    set(RUST_LIBRARY "${RUST_TARGET_DIR}/scampi_bridge.lib")
+else()
+    set(RUST_LIBRARY "${RUST_TARGET_DIR}/libscampi_bridge.a")
+endif()
 
 add_custom_target(scampi_rust_bridge ALL
     COMMAND "${CARGO_EXECUTABLE}" build -p scampi-bridge ${RUST_CARGO_ARGS}
@@ -146,6 +150,8 @@ endif()
 install(TARGETS scampi RUNTIME DESTINATION bin)
 if(WIN32)
     install(PROGRAMS "${RUST_TARGET_DIR}/scampi-cli.exe" DESTINATION bin)
+    # The MSVC runtime DLLs, so Scampi runs without the VC++ redistributable.
+    include(InstallRequiredSystemLibraries)
 else()
     install(PROGRAMS "${RUST_TARGET_DIR}/scampi-cli" DESTINATION bin)
 endif()

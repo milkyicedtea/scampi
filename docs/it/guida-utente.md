@@ -26,10 +26,14 @@ Il pacchetto Arch è in `packaging/arch`.
 
 ### Windows
 
-Segui le istruzioni MSVC in `packaging/windows/README.md`. Lo script attuale
-produce un pacchetto portabile `dist/scampi-windows-x64.zip`; la GUI è
-`scampi.exe` e la CLI è `scampi-cli.exe`. `wfreerdp`/`mstsc`, `bw` e `tailscale`
-vengono rilevati a runtime.
+Avvia `scampi-<versione>-windows-x64-setup.exe` per installare per l'utente
+corrente (non servono diritti di amministratore), oppure estrai il pacchetto
+portabile `scampi-windows-x64.zip`. La disinstallazione conserva connessioni e
+impostazioni. Per creare entrambi i pacchetti segui
+`packaging/windows/README.md`.
+
+La GUI è `scampi.exe` e la CLI è `scampi-cli.exe`. `wfreerdp`/`mstsc`, `bw` e
+`tailscale` vengono rilevati a runtime.
 
 ## Primo avvio e migrazione
 
