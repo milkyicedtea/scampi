@@ -373,6 +373,10 @@ async fn run_command_with_timeout(command: &mut Command, timeout: Duration) -> O
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .kill_on_drop(true);
+    // CREATE_NO_WINDOW: Scampi has no console to share, so Windows would open
+    // one for every command.
+    #[cfg(windows)]
+    command.creation_flags(0x0800_0000);
     let child = command.spawn().ok()?;
     // Dropping the future drops the child, which `kill_on_drop` reaps.
     match tokio::time::timeout(timeout, child.wait_with_output()).await {
@@ -520,12 +524,11 @@ where
 #[cfg(target_os = "windows")]
 async fn collect_windows_netinfo() -> Option<NetInfo> {
     let script = "Get-NetIPConfiguration | Select-Object InterfaceAlias,@{n='IPv4';e={$_.IPv4Address.IPAddress}},@{n='Gateway';e={$_.IPv4DefaultGateway.NextHop}} | ConvertTo-Json -Compress";
-    let output = Command::new("powershell")
-        .args(["-NoProfile", "-NonInteractive", "-Command", script])
-        .kill_on_drop(true)
-        .output()
-        .await
-        .ok()?;
+    let output = run_command_with_timeout(
+        Command::new("powershell").args(["-NoProfile", "-NonInteractive", "-Command", script]),
+        Duration::from_secs(10),
+    )
+    .await?;
     if !output.status.success() {
         return None;
     }
